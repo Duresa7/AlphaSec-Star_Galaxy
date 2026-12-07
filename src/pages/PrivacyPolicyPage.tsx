@@ -47,8 +47,8 @@ export function PrivacyPolicyPage() {
 
         <h3>Authentication Tokens</h3>
         <p>
-          When you sign in, Supabase Auth issues a session token that is stored in your browser (via
-          cookies or local storage). This token is used to maintain your authenticated session
+          When you sign in, Supabase Auth issues a session token that is stored in your
+          browser&apos;s local storage. This token is used to maintain your authenticated session
           across page loads. We do not store or process this token independently; it is managed
           entirely by Supabase.
         </p>
@@ -60,6 +60,15 @@ export function PrivacyPolicyPage() {
           system, the pages you access within the Application, referring URLs, and the date and time
           of your requests. This information is collected automatically and is used for security
           monitoring, abuse prevention, and infrastructure maintenance.
+        </p>
+
+        <h3>Usage and Analytics Data</h3>
+        <p>
+          We use Google Analytics, loaded through Google Tag Manager, to understand how visitors use
+          the Application. When you visit, Google Analytics automatically collects information such
+          as the pages you view, how long you stay, how you arrived at the Application, your general
+          location (derived from your IP address), and your device, browser, and operating system.
+          This information is used in aggregate to measure traffic and improve the Application.
         </p>
 
         <h3>User-Generated Content (Administrator Accounts Only)</h3>
@@ -89,7 +98,8 @@ export function PrivacyPolicyPage() {
           </li>
           <li>
             <strong>Automatically:</strong> Server log data is collected automatically each time
-            your browser makes a request to our hosting servers.
+            your browser makes a request to our hosting servers, and usage data is collected by
+            Google Analytics as you browse the Application.
           </li>
           <li>
             <strong>Through your actions in the Application:</strong> If you are an authorized
@@ -117,10 +127,13 @@ export function PrivacyPolicyPage() {
             To monitor server logs for signs of unauthorized access, abuse, or security threats.
           </li>
           <li>To respond to requests for account deletion or other user rights requests.</li>
+          <li>
+            To understand, in aggregate, how the Application is used so that we can improve it.
+          </li>
         </ul>
         <p>
           We do not use your information for advertising, behavioral profiling, or marketing of any
-          kind. We do not build profiles about you based on your usage of the Application.
+          kind.
         </p>
       </section>
 
@@ -150,6 +163,38 @@ export function PrivacyPolicyPage() {
           The Application is hosted through a third-party infrastructure provider. That provider may
           process server log data (such as IP addresses and access timestamps) in the ordinary
           course of providing hosting services.
+        </p>
+
+        <h3>Content Delivery Networks</h3>
+        <p>
+          Some assets are loaded from third-party content delivery networks rather than served
+          directly by the Application. These include web fonts, a geometry decompression component
+          used to load 3D models, and a lighting environment file used by the galaxy map. Requests
+          to these networks necessarily reveal your IP address and basic browser details to their
+          operators. These requests deliver static assets only; they do not set cookies and are not
+          used to identify or track you.
+        </p>
+
+        <h3>Google Analytics</h3>
+        <p>
+          Usage data collected by Google Analytics is processed by Google LLC on our behalf. Google
+          may use this data as described in{' '}
+          <a
+            href="https://policies.google.com/technologies/partner-sites"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            How Google uses information from sites that use its services
+          </a>
+          . You can prevent Google Analytics from collecting your data by installing the{' '}
+          <a
+            href="https://tools.google.com/dlpage/gaoptout"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Google Analytics Opt-out Browser Add-on
+          </a>
+          .
         </p>
 
         <h3>PayPal</h3>
@@ -185,25 +230,41 @@ export function PrivacyPolicyPage() {
       </section>
 
       <section className="legal-page__section">
-        <h2>6. Cookies and Tracking Technologies</h2>
+        <h2>6. Cookies, Browser Storage, and Tracking Technologies</h2>
         <p>
-          We use only essential, strictly necessary cookies. Specifically, Supabase Auth places a
-          session cookie in your browser when you sign in. This cookie is required for the
-          Application to function correctly; without it, you cannot maintain an authenticated
-          session.
+          The Application stores a small amount of data in your browser&apos;s local and session
+          storage, all of which is strictly necessary to provide functionality you have requested:
+        </p>
+        <ul>
+          <li>
+            <strong>Session token:</strong> Placed in local storage by Supabase Auth when you sign
+            in, and required to maintain your authenticated session across page loads.
+          </li>
+          <li>
+            <strong>Pending sign-in details:</strong> Held in session storage for up to fifteen
+            minutes while a Google sign-in is completed, then discarded.
+          </li>
+          <li>
+            <strong>Display preferences:</strong> Your chosen light or dark theme, and a record that
+            you have already seen the introductory tour so it is not shown to you repeatedly.
+          </li>
+        </ul>
+        <h3>Analytics Cookies</h3>
+        <p>
+          Google Analytics sets first-party cookies (such as <code>_ga</code> and <code>_ga_*</code>
+          ) that distinguish visitors and sessions so that usage can be measured. These cookies are
+          not required for the Application to function, and you may block or delete them through
+          your browser settings without affecting your use of the Application.
         </p>
         <p>We do not use any of the following:</p>
         <ul>
-          <li>Analytics cookies or tracking services (such as Google Analytics)</li>
           <li>Advertising or retargeting cookies</li>
-          <li>Third-party tracking pixels or web beacons</li>
           <li>Social media tracking scripts</li>
-          <li>Any cookies that track your behavior across other websites</li>
+          <li>Any technology that tracks your behavior across other websites</li>
         </ul>
         <p>
-          You may clear or block cookies through your browser settings at any time. Blocking or
-          deleting the Supabase session cookie will sign you out of the Application and require you
-          to sign in again.
+          You may clear this data through your browser settings at any time. Clearing local and
+          session storage will sign you out of the Application and reset your display preferences.
         </p>
       </section>
 
