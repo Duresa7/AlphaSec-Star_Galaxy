@@ -36,6 +36,9 @@ const ArticleEditorPage = lazy(() =>
 const ArticleDashboardPage = lazy(() =>
   import('@/pages/ArticleDashboardPage').then((m) => ({ default: m.ArticleDashboardPage })),
 );
+const ResetPasswordPage = lazy(() =>
+  import('@/pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })),
+);
 const FeedbackPage = lazy(() =>
   import('@/pages/FeedbackPage').then((m) => ({ default: m.FeedbackPage })),
 );
@@ -73,6 +76,7 @@ function App() {
           <Route path="/privacy" element={<PrivacyPolicyPage />} />
           <Route path="/terms" element={<TermsPage />} />
           <Route path="/credits" element={<CreditsPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route
             path="/map-loading"
             element={

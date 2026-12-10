@@ -1,13 +1,14 @@
-import { useAuthForm, PASSWORD_RULES } from '@/hooks/useAuthForm';
+import { useAuthForm, PASSWORD_RULES, type AuthFormMode } from '@/hooks/useAuthForm';
 import { GoogleAuthButton } from '@/components/auth/GoogleAuthButton';
 
 interface AuthModalProps {
   open: boolean;
   onClose: () => void;
+  initialMode?: AuthFormMode;
 }
 
-export function AuthModal({ open, onClose }: AuthModalProps) {
-  const f = useAuthForm(onClose);
+export function AuthModal({ open, onClose, initialMode }: AuthModalProps) {
+  const f = useAuthForm(onClose, initialMode);
 
   if (!open) return null;
 
@@ -28,21 +29,29 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
         </button>
 
         <p className="auth-modal__eyebrow">Galaxy Map</p>
-        <h2 className="auth-modal__title">{f.mode === 'login' ? 'Sign In' : 'Create Account'}</h2>
+        <h2 className="auth-modal__title">
+          {f.mode === 'login'
+            ? 'Sign In'
+            : f.mode === 'signup'
+              ? 'Create Account'
+              : 'Reset Password'}
+        </h2>
 
         {f.successMessage && <div className="auth-modal__success">{f.successMessage}</div>}
 
         {f.error && <div className="auth-modal__error">{f.error}</div>}
 
-        <GoogleAuthButton
-          mode={f.mode}
-          loading={f.googleSubmitting}
-          disabled={f.submitting || f.googleSubmitting}
-          onClick={f.handleGoogleAuth}
-          containerClassName="auth-modal__oauth"
-          buttonClassName="auth-modal__oauth-button"
-          dividerClassName="auth-modal__divider"
-        />
+        {f.mode !== 'forgot' && (
+          <GoogleAuthButton
+            mode={f.mode}
+            loading={f.googleSubmitting}
+            disabled={f.submitting || f.googleSubmitting}
+            onClick={f.handleGoogleAuth}
+            containerClassName="auth-modal__oauth"
+            buttonClassName="auth-modal__oauth-button"
+            dividerClassName="auth-modal__divider"
+          />
+        )}
 
         <form onSubmit={f.handleSubmit} className="auth-modal__form">
           {f.mode === 'signup' && (
@@ -74,40 +83,51 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
             />
           </div>
 
-          <div className="auth-modal__field">
-            <label className="auth-modal__label">Password</label>
-            <input
-              type="password"
-              value={f.password}
-              onChange={(e) => f.setPassword(e.target.value)}
-              className="auth-modal__input"
-              placeholder={
-                f.mode === 'signup' ? 'Min 8 chars, mixed case, digit, special' : 'Your password'
-              }
-              required
-            />
-            {f.mode === 'signup' && f.password.length > 0 && (
-              <div className="auth-modal__strength">
-                <div className="auth-modal__strength-bar">
-                  <div
-                    className="auth-modal__strength-fill"
-                    style={{
-                      width: `${(f.passwordStrength / PASSWORD_RULES.length) * 100}%`,
-                      background:
-                        f.passwordStrength <= 2
-                          ? '#dc3545'
-                          : f.passwordStrength <= 4
-                            ? '#f0ad4e'
-                            : '#5cb85c',
-                    }}
-                  />
+          {f.mode !== 'forgot' && (
+            <div className="auth-modal__field">
+              <label className="auth-modal__label">Password</label>
+              <input
+                type="password"
+                value={f.password}
+                onChange={(e) => f.setPassword(e.target.value)}
+                className="auth-modal__input"
+                placeholder={
+                  f.mode === 'signup' ? 'Min 8 chars, mixed case, digit, special' : 'Your password'
+                }
+                required
+              />
+              {f.mode === 'signup' && f.password.length > 0 && (
+                <div className="auth-modal__strength">
+                  <div className="auth-modal__strength-bar">
+                    <div
+                      className="auth-modal__strength-fill"
+                      style={{
+                        width: `${(f.passwordStrength / PASSWORD_RULES.length) * 100}%`,
+                        background:
+                          f.passwordStrength <= 2
+                            ? '#dc3545'
+                            : f.passwordStrength <= 4
+                              ? '#f0ad4e'
+                              : '#5cb85c',
+                      }}
+                    />
+                  </div>
+                  <span className="auth-modal__strength-label">
+                    {f.passwordStrength <= 2 ? 'Weak' : f.passwordStrength <= 4 ? 'Fair' : 'Strong'}
+                  </span>
                 </div>
-                <span className="auth-modal__strength-label">
-                  {f.passwordStrength <= 2 ? 'Weak' : f.passwordStrength <= 4 ? 'Fair' : 'Strong'}
-                </span>
-              </div>
-            )}
-          </div>
+              )}
+              {f.mode === 'login' && (
+                <button
+                  type="button"
+                  className="auth-modal__forgot"
+                  onClick={() => f.switchMode('forgot')}
+                >
+                  Forgot password?
+                </button>
+              )}
+            </div>
+          )}
 
           {f.mode === 'signup' && (
             <div className="auth-modal__field">
@@ -141,12 +161,8 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
             </div>
           )}
 
-          <button
-            type="submit"
-            disabled={f.submitting || f.googleSubmitting}
-            className="auth-modal__submit"
-          >
-            {f.submitting ? 'Please wait...' : f.mode === 'login' ? 'Sign In' : 'Create Account'}
+          <button type="submit" disabled={f.submitDisabled} className="auth-modal__submit">
+            {f.submitLabel}
           </button>
         </form>
 
@@ -158,11 +174,18 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
                 Sign Up
               </button>
             </>
-          ) : (
+          ) : f.mode === 'signup' ? (
             <>
               Already have an account?{' '}
               <button type="button" onClick={() => f.switchMode('login')}>
                 Sign In
+              </button>
+            </>
+          ) : (
+            <>
+              Remembered it?{' '}
+              <button type="button" onClick={() => f.switchMode('login')}>
+                Back to sign in
               </button>
             </>
           )}

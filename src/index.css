@@ -2708,6 +2708,49 @@ body {
   color: #333;
 }
 
+.auth-modal__forgot {
+  align-self: flex-end;
+  margin-top: 6px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: rgba(17, 17, 17, 0.65);
+  font-family: inherit;
+  font-size: 0.78rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.auth-modal__forgot:hover {
+  color: #111;
+}
+
+.reset-password-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background:
+    radial-gradient(circle at 50% 20%, rgba(90, 110, 180, 0.25), transparent 55%), #0a0a0a;
+}
+
+.reset-password-page .auth-modal__submit {
+  width: 100%;
+}
+
+.reset-password-page__text {
+  margin: 12px 0 16px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: rgba(17, 17, 17, 0.7);
+}
+
+.reset-password-page__link {
+  display: block;
+  text-align: center;
+  text-decoration: none;
+}
+
 .auth-modal__field--checkbox {
   padding-top: 4px;
 }

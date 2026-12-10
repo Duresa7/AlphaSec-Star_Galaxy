@@ -26,6 +26,9 @@ const authState = vi.hoisted(() => ({
     refreshProfile: vi.fn(),
     updateEmail: vi.fn(),
     updatePassword: vi.fn(),
+    requestPasswordReset: vi.fn(),
+    verifyRecoveryToken: vi.fn(),
+    completePasswordReset: vi.fn(),
     deleteAccount: vi.fn(),
   } as AuthContextValue,
 }));
@@ -90,6 +93,9 @@ describe('route guards', () => {
       refreshProfile: vi.fn(),
       updateEmail: vi.fn(),
       updatePassword: vi.fn(),
+      requestPasswordReset: vi.fn(),
+      verifyRecoveryToken: vi.fn(),
+      completePasswordReset: vi.fn(),
       deleteAccount: vi.fn(),
     };
     roleState.value = {

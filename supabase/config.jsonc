@@ -83,6 +83,15 @@
       "max_frequency": "60s",
       "otp_length": 6,
       "otp_expiry": 3600,
+      // Production's recovery email, linking to the reset page instead of the default confirmation
+      // URL so the link works in any browser. Apply the same template to production in the same
+      // deploy as the reset page.
+      "template": {
+        "recovery": {
+          "subject": "Reset your Alpha Sec password",
+          "content_path": "./supabase/templates/recovery.html",
+        },
+      },
       "notification": {
         "password_changed": {
           "enabled": true,
