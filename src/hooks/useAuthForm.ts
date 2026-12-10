@@ -1,7 +1,6 @@
-import { useState, useCallback, useEffect, useMemo, type FormEvent } from 'react';
+import { useState, useCallback, useEffect, type FormEvent } from 'react';
 import { useAuth } from '@/hooks/useAuth';
-import { TURNSTILE_SITE_KEY } from '@/lib/turnstile';
-import type { CaptchaControls } from '@/components/auth/CaptchaCheck';
+import { useCaptcha } from '@/hooks/useCaptcha';
 
 export type AuthFormMode = 'login' | 'signup' | 'forgot';
 
@@ -74,42 +73,7 @@ export function useAuthForm(onSuccess: () => void, initialMode: AuthFormMode = '
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [resetCooldown, setResetCooldown] = useState(0);
-  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
-  const [captchaProblem, setCaptchaProblem] = useState(false);
-  const [captchaRound, setCaptchaRound] = useState(1);
-
-  const captchaRequired = TURNSTILE_SITE_KEY !== '';
-  const handleCaptchaToken = useCallback((token: string | null) => {
-    setCaptchaToken(token);
-    if (token) setCaptchaProblem(false);
-  }, []);
-  const handleCaptchaProblem = useCallback(() => setCaptchaProblem(true), []);
-  // A token works for one request only, so each attempt needs a fresh check.
-  const renewCaptcha = useCallback(() => {
-    setCaptchaToken(null);
-    setCaptchaProblem(false);
-    setCaptchaRound((round) => round + 1);
-  }, []);
-  const captcha = useMemo<CaptchaControls | null>(
-    () =>
-      captchaRequired
-        ? {
-            round: captchaRound,
-            problem: captchaProblem,
-            onToken: handleCaptchaToken,
-            onProblem: handleCaptchaProblem,
-            onRetry: renewCaptcha,
-          }
-        : null,
-    [
-      captchaRequired,
-      captchaRound,
-      captchaProblem,
-      handleCaptchaToken,
-      handleCaptchaProblem,
-      renewCaptcha,
-    ],
-  );
+  const captcha = useCaptcha();
 
   const coolingDown = resetCooldown > 0;
   useEffect(() => {
@@ -202,7 +166,7 @@ export function useAuthForm(onSuccess: () => void, initialMode: AuthFormMode = '
       setDisplayName(validatedSignup.displayName!);
     }
 
-    const token = captchaToken ?? undefined;
+    const token = captcha.token;
     setSubmitting(true);
     try {
       if (mode === 'forgot') {
@@ -241,22 +205,23 @@ export function useAuthForm(onSuccess: () => void, initialMode: AuthFormMode = '
       }
     } finally {
       setSubmitting(false);
-      if (captchaRequired) renewCaptcha();
+      captcha.renew();
     }
   };
 
   const resetCoolingDown = mode === 'forgot' && resetCooldown > 0;
-  const submitDisabled =
-    submitting || googleSubmitting || resetCoolingDown || (captchaRequired && !captchaToken);
+  const submitDisabled = submitting || googleSubmitting || resetCoolingDown || captcha.waiting;
   const submitLabel = submitting
     ? 'Please wait...'
-    : mode === 'login'
-      ? 'Sign In'
-      : mode === 'signup'
-        ? 'Create Account'
-        : resetCoolingDown
-          ? `Send again in ${resetCooldown}s`
-          : 'Send reset link';
+    : resetCoolingDown
+      ? `Send again in ${resetCooldown}s`
+      : captcha.waiting
+        ? 'Running security check…'
+        : mode === 'login'
+          ? 'Sign In'
+          : mode === 'signup'
+            ? 'Create Account'
+            : 'Send reset link';
 
   return {
     mode,
@@ -277,7 +242,7 @@ export function useAuthForm(onSuccess: () => void, initialMode: AuthFormMode = '
     submitLabel,
     submitDisabled,
     passwordStrength,
-    captcha,
+    captcha: captcha.controls,
     switchMode,
     handleGoogleAuth,
     handleSubmit,

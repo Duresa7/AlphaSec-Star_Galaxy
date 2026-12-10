@@ -2,8 +2,7 @@ import { useEffect, useState, useRef, useCallback, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js';
 import {
   AuthContext,
-  describeCaptchaProtectedError,
-  describePasswordUpdateError,
+  describeAuthError,
   getProfileFetchMode,
   shouldFetchProfileForEvent,
   startGoogleSignIn,
@@ -234,7 +233,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           AUTH_OPERATION_TIMEOUT_MS,
           'Sign-up timed out. Please try again.',
         );
-        if (error) return { error: describeCaptchaProtectedError(error) };
+        if (error) return { error: describeAuthError(error) };
         return { error: null };
       } catch (error) {
         return {
@@ -254,7 +253,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           AUTH_OPERATION_TIMEOUT_MS,
           'Sign-in timed out. Please try again.',
         );
-        if (error) return { error: describeCaptchaProtectedError(error) };
+        if (error) return { error: describeAuthError(error) };
 
         if (data.session) {
           setSession(data.session);
@@ -338,7 +337,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         AUTH_OPERATION_TIMEOUT_MS,
         'Password update timed out. Please try again.',
       );
-      if (error) return { error: describePasswordUpdateError(error) };
+      if (error) return { error: describeAuthError(error) };
       return { error: null };
     } catch (error) {
       return {
@@ -363,7 +362,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (PER_ADDRESS_EMAIL_INTERVAL.test(error.message)) return { status: 'sent' };
           return { status: 'rate_limited' };
         }
-        return { status: 'failed', error: describeCaptchaProtectedError(error) };
+        return { status: 'failed', error: describeAuthError(error) };
       } catch (error) {
         return {
           status: 'failed',
@@ -408,7 +407,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           AUTH_OPERATION_TIMEOUT_MS,
           'Password update timed out. Please try again.',
         );
-        if (error) return { error: describePasswordUpdateError(error) };
+        if (error) return { error: describeAuthError(error) };
       } catch (error) {
         return {
           error:

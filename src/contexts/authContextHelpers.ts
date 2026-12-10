@@ -82,7 +82,8 @@ interface LoggerLike {
 }
 
 // The auth backend's own messages for these are vague or identical, so explain them by code.
-const PASSWORD_UPDATE_ERROR_MESSAGES: Record<string, string> = {
+const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  captcha_failed: 'The security check failed. Please try again.',
   current_password_required: 'Enter your current password.',
   current_password_invalid: 'Your current password is incorrect.',
   reauthentication_needed:
@@ -90,14 +91,8 @@ const PASSWORD_UPDATE_ERROR_MESSAGES: Record<string, string> = {
   same_password: 'Your new password must be different from your current password.',
 };
 
-export function describePasswordUpdateError(error: Pick<AuthError, 'code' | 'message'>): string {
-  return (error.code && PASSWORD_UPDATE_ERROR_MESSAGES[error.code]) || error.message;
-}
-
-export function describeCaptchaProtectedError(error: Pick<AuthError, 'code' | 'message'>): string {
-  return error.code === 'captcha_failed'
-    ? 'The security check failed. Please try again.'
-    : error.message;
+export function describeAuthError(error: Pick<AuthError, 'code' | 'message'>): string {
+  return (error.code && AUTH_ERROR_MESSAGES[error.code]) || error.message;
 }
 
 export function getProfileFetchMode({

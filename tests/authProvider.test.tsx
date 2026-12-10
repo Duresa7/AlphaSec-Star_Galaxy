@@ -492,6 +492,13 @@ describe('AuthProvider', () => {
       );
     });
 
+    it('explains a failed security check on sign-up', async () => {
+      mocks.signUp.mockResolvedValueOnce({ error: CAPTCHA_FAILED } as never);
+      expect(await run('sign-up-with-captcha')).toBe(
+        'The security check failed. Please try again.',
+      );
+    });
+
     it('explains a failed security check on a recovery request', async () => {
       mocks.resetPasswordForEmail.mockResolvedValue({ error: CAPTCHA_FAILED });
       expect(await run('request-reset-with-captcha')).toBe(

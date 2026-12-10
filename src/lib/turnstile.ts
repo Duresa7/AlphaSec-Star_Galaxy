@@ -1,4 +1,3 @@
-// Cloudflare Turnstile, loaded on demand: https://developers.cloudflare.com/turnstile/get-started/client-side-rendering/
 export const TURNSTILE_SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY ?? '';
 
 const SCRIPT_URL = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
@@ -31,15 +30,15 @@ export function loadTurnstile(): Promise<TurnstileApi> {
 
   loading ??= new Promise<TurnstileApi>((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = SCRIPT_URL;
-    script.async = true;
-    script.onload = () =>
-      window.turnstile ? resolve(window.turnstile) : reject(new Error('Turnstile did not load'));
-    script.onerror = () => {
+    const fail = () => {
       loading = null;
       script.remove();
       reject(new Error('Turnstile did not load'));
     };
+    script.src = SCRIPT_URL;
+    script.async = true;
+    script.onload = () => (window.turnstile ? resolve(window.turnstile) : fail());
+    script.onerror = fail;
     document.head.appendChild(script);
   });
 

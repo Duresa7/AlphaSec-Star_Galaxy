@@ -1,15 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { loadTurnstile, TURNSTILE_SITE_KEY } from '@/lib/turnstile';
+import type { CaptchaControls } from '@/hooks/useCaptcha';
 
-export interface CaptchaControls {
-  round: number;
-  problem: boolean;
-  onToken: (token: string | null) => void;
-  onProblem: () => void;
-  onRetry: () => void;
-}
-
-function TurnstileWidget({ onToken, onProblem }: Pick<CaptchaControls, 'onToken' | 'onProblem'>) {
+function TurnstileWidget({ onToken, onFailure }: Pick<CaptchaControls, 'onToken' | 'onFailure'>) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -28,21 +21,22 @@ function TurnstileWidget({ onToken, onProblem }: Pick<CaptchaControls, 'onToken'
           'timeout-callback': () => onToken(null),
           'error-callback': () => {
             onToken(null);
-            onProblem();
+            onFailure();
             return true;
           },
         });
       },
       () => {
-        if (!cancelled) onProblem();
+        if (!cancelled) onFailure();
       },
     );
 
     return () => {
       cancelled = true;
       if (widgetId) window.turnstile?.remove(widgetId);
+      onToken(null);
     };
-  }, [onToken, onProblem]);
+  }, [onToken, onFailure]);
 
   return <div ref={containerRef} />;
 }
@@ -53,11 +47,11 @@ export function CaptchaCheck({ captcha }: { captcha: CaptchaControls | null }) {
   return (
     <div className="captcha-check">
       <TurnstileWidget
-        key={captcha.round}
+        key={captcha.widgetKey}
         onToken={captcha.onToken}
-        onProblem={captcha.onProblem}
+        onFailure={captcha.onFailure}
       />
-      {captcha.problem && (
+      {captcha.failed && (
         <p className="captcha-check__problem" role="alert">
           The security check couldn't finish. Check your connection, then try again.{' '}
           <button type="button" className="captcha-check__retry" onClick={captcha.onRetry}>

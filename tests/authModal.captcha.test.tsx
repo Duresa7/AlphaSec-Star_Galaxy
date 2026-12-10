@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, type RenderResult } from '@testing-library/react';
 import type { ComponentType } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PasswordResetRequestOutcome } from '@/contexts/authContextHelpers';
@@ -59,7 +59,11 @@ function submitButton(name: string) {
   return screen.getByRole('button', { name }) as HTMLButtonElement;
 }
 
+const WAITING_FOR_CHECK = 'Running security check…';
+
 describe.each(modals)('Security check in the %s', (_name, Modal) => {
+  let view: RenderResult;
+
   beforeEach(() => {
     mocks.widgets = [];
     mocks.signIn.mockReset();
@@ -68,11 +72,11 @@ describe.each(modals)('Security check in the %s', (_name, Modal) => {
     mocks.signUp.mockResolvedValue({ error: null });
     mocks.requestPasswordReset.mockReset();
     mocks.requestPasswordReset.mockResolvedValue({ status: 'sent' });
-    render(<Modal open onClose={() => {}} />);
+    view = render(<Modal open onClose={() => {}} />);
   });
 
   it('keeps the form from submitting until the check passes', async () => {
-    expect(submitButton('Sign In').disabled).toBe(true);
+    expect(submitButton(WAITING_FOR_CHECK).disabled).toBe(true);
 
     await passSecurityCheck(1, 'token-1');
 
@@ -129,7 +133,7 @@ describe.each(modals)('Security check in the %s', (_name, Modal) => {
     fireEvent.click(submitButton('Sign In'));
     expect(await screen.findByText('Invalid login credentials')).toBeTruthy();
 
-    expect(submitButton('Sign In').disabled).toBe(true);
+    expect(submitButton(WAITING_FOR_CHECK).disabled).toBe(true);
     await passSecurityCheck(2, 'token-2');
     fireEvent.click(submitButton('Sign In'));
 
@@ -139,6 +143,18 @@ describe.each(modals)('Security check in the %s', (_name, Modal) => {
         'Wr0ng-password!',
         'token-2',
       ),
+    );
+  });
+
+  it('still lets the member try when the check cannot run, leaving the decision to the server', async () => {
+    const widget = await securityCheck(1);
+    act(() => widget['error-callback']());
+    fill('you@example.com', 'member@example.com');
+    fill('Your password', 'Passw0rd!');
+    fireEvent.click(submitButton('Sign In'));
+
+    await waitFor(() =>
+      expect(mocks.signIn).toHaveBeenCalledWith('member@example.com', 'Passw0rd!', undefined),
     );
   });
 
@@ -156,10 +172,20 @@ describe.each(modals)('Security check in the %s', (_name, Modal) => {
     expect(submitButton('Sign In').disabled).toBe(false);
   });
 
-  it('waits for a new token when the old one expires', async () => {
+  it('says it is waiting for a new token when the old one expires', async () => {
     await passSecurityCheck(1, 'token-1');
     act(() => mocks.widgets[0]['expired-callback']());
 
-    expect(submitButton('Sign In').disabled).toBe(true);
+    expect(submitButton(WAITING_FOR_CHECK).disabled).toBe(true);
+  });
+
+  it('drops the token when the modal closes, so a reopened form runs a new check', async () => {
+    await passSecurityCheck(1, 'token-1');
+    view.rerender(<Modal open={false} onClose={() => {}} />);
+    view.rerender(<Modal open onClose={() => {}} />);
+
+    expect(submitButton(WAITING_FOR_CHECK).disabled).toBe(true);
+    await passSecurityCheck(2, 'token-2');
+    expect(submitButton('Sign In').disabled).toBe(false);
   });
 });
