@@ -189,6 +189,40 @@ function Probe() {
       >
         complete-reset
       </button>
+      <button
+        onClick={() =>
+          void auth
+            .signIn('user@example.com', 'password', 'captcha-token')
+            .then(({ error }) => setResult(error ?? 'ok'))
+        }
+      >
+        sign-in-with-captcha
+      </button>
+      <button
+        onClick={() =>
+          void auth
+            .signUp({
+              email: 'new@example.com',
+              password: 'NewPassw0rd!',
+              displayName: 'New Member',
+              captchaToken: 'captcha-token',
+            })
+            .then(({ error }) => setResult(error ?? 'ok'))
+        }
+      >
+        sign-up-with-captcha
+      </button>
+      <button
+        onClick={() =>
+          void auth
+            .requestPasswordReset('member@example.com', 'captcha-token')
+            .then((outcome) =>
+              setResult(outcome.status === 'failed' ? outcome.error : outcome.status),
+            )
+        }
+      >
+        request-reset-with-captcha
+      </button>
       <div data-testid="result">{result}</div>
     </div>
   );
@@ -411,6 +445,73 @@ describe('AuthProvider', () => {
     });
   });
 
+  describe('CAPTCHA tokens', () => {
+    const CAPTCHA_FAILED = {
+      code: 'captcha_failed',
+      message: 'captcha protection: request disallowed (invalid-input-response)',
+    };
+
+    async function run(button: string) {
+      render(
+        <AuthProvider>
+          <Probe />
+        </AuthProvider>,
+      );
+      fireEvent.click(screen.getByText(button));
+      await waitFor(() => expect(screen.getByTestId('result').textContent).not.toBe(''));
+      return screen.getByTestId('result').textContent;
+    }
+
+    it('sends the token with a password sign-in', async () => {
+      expect(await run('sign-in-with-captcha')).toBe('ok');
+      expect(mocks.signInWithPassword).toHaveBeenCalledWith({
+        email: 'user@example.com',
+        password: 'password',
+        options: { captchaToken: 'captcha-token' },
+      });
+    });
+
+    it('sends the token with a sign-up', async () => {
+      expect(await run('sign-up-with-captcha')).toBe('ok');
+      expect(mocks.signUp).toHaveBeenCalledWith(
+        expect.objectContaining({
+          options: expect.objectContaining({ captchaToken: 'captcha-token' }),
+        }),
+      );
+    });
+
+    it('sends the token with a recovery request', async () => {
+      expect(await run('request-reset-with-captcha')).toBe('sent');
+      expect(mocks.resetPasswordForEmail).toHaveBeenCalledWith('member@example.com', {
+        captchaToken: 'captcha-token',
+      });
+    });
+
+    it('explains a failed security check on sign-in', async () => {
+      mocks.state.signInResult = Promise.resolve({
+        data: { session: null },
+        error: CAPTCHA_FAILED,
+      } as never);
+      expect(await run('sign-in-with-captcha')).toBe(
+        'The security check failed. Please try again.',
+      );
+    });
+
+    it('explains a failed security check on sign-up', async () => {
+      mocks.signUp.mockResolvedValueOnce({ error: CAPTCHA_FAILED } as never);
+      expect(await run('sign-up-with-captcha')).toBe(
+        'The security check failed. Please try again.',
+      );
+    });
+
+    it('explains a failed security check on a recovery request', async () => {
+      mocks.resetPasswordForEmail.mockResolvedValue({ error: CAPTCHA_FAILED });
+      expect(await run('request-reset-with-captcha')).toBe(
+        'The security check failed. Please try again.',
+      );
+    });
+  });
+
   describe('password recovery', () => {
     async function run(button: string) {
       render(
@@ -425,7 +526,9 @@ describe('AuthProvider', () => {
 
     it('requests a recovery email and reports it as sent', async () => {
       expect(await run('request-reset')).toBe('sent');
-      expect(mocks.resetPasswordForEmail).toHaveBeenCalledWith('member@example.com');
+      expect(mocks.resetPasswordForEmail).toHaveBeenCalledWith('member@example.com', {
+        captchaToken: undefined,
+      });
     });
 
     // The backend refuses a quick repeat only for addresses that have an account.

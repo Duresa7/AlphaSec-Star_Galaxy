@@ -1,5 +1,5 @@
 import { waitForEmailTo } from './mailpit';
-import { anonClient, createMember } from './supabase';
+import { anonClient, createMember, TEST_CAPTCHA_TOKEN } from './supabase';
 
 const WARM_UP_TIMEOUT_MS = 30_000;
 
@@ -10,7 +10,9 @@ export default async function waitForProjectEmailTemplates(): Promise<void> {
 
   while (Date.now() < deadline) {
     const member = await createMember();
-    const { error } = await anonClient().auth.resetPasswordForEmail(member.email);
+    const { error } = await anonClient().auth.resetPasswordForEmail(member.email, {
+      captchaToken: TEST_CAPTCHA_TOKEN,
+    });
     if (error) throw error;
     if ((await waitForEmailTo(member.email)).HTML.includes('/reset-password?token_hash=')) return;
     await new Promise((resolve) => setTimeout(resolve, 1_000));

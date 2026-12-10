@@ -68,8 +68,8 @@ describe.each(modals)('Forgot password in the %s', (_name, Modal) => {
     expect(await screen.findByText(SENT_MESSAGE)).toBeTruthy();
 
     expect(mocks.requestPasswordReset.mock.calls).toEqual([
-      ['member@example.com'],
-      ['nobody@example.com'],
+      ['member@example.com', undefined],
+      ['nobody@example.com', undefined],
     ]);
   });
 

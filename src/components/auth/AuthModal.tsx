@@ -1,3 +1,4 @@
+import { CaptchaCheck } from '@/components/auth/CaptchaCheck';
 import { useAuthForm, PASSWORD_RULES, type AuthFormMode } from '@/hooks/useAuthForm';
 import { GoogleAuthButton } from '@/components/auth/GoogleAuthButton';
 
@@ -160,6 +161,8 @@ export function AuthModal({ open, onClose, initialMode }: AuthModalProps) {
               )}
             </div>
           )}
+
+          <CaptchaCheck captcha={f.captcha} />
 
           <button type="submit" disabled={f.submitDisabled} className="auth-modal__submit">
             {f.submitLabel}

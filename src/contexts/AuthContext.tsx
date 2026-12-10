@@ -2,13 +2,14 @@ import { useEffect, useState, useRef, useCallback, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js';
 import {
   AuthContext,
-  describePasswordUpdateError,
+  describeAuthError,
   getProfileFetchMode,
   shouldFetchProfileForEvent,
   startGoogleSignIn,
   syncPendingGoogleAuthSession,
   type AuthResolutionEvent,
   type GoogleSignInOptions,
+  type SignUpRequest,
   type PasswordResetCompletion,
   type PasswordResetRequestOutcome,
   type ProfileFetchMode,
@@ -209,7 +210,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [session, fetchProfile]);
 
   const signUp = useCallback(
-    async (email: string, password: string, displayName: string, galaxyMapRequested?: boolean) => {
+    async ({ email, password, displayName, galaxyMapRequested, captchaToken }: SignUpRequest) => {
       if (!supabaseConfigured) return { error: 'Supabase is not configured' };
       try {
         const { error } = await withTimeout(
@@ -221,12 +222,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 display_name: displayName,
                 galaxy_map_requested: galaxyMapRequested ?? false,
               },
+              captchaToken,
             },
           }),
           AUTH_OPERATION_TIMEOUT_MS,
           'Sign-up timed out. Please try again.',
         );
-        if (error) return { error: error.message };
+        if (error) return { error: describeAuthError(error) };
         return { error: null };
       } catch (error) {
         return {
@@ -238,15 +240,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const signIn = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string, captchaToken?: string) => {
       if (!supabaseConfigured) return { error: 'Supabase is not configured' };
       try {
         const { data, error } = await withTimeout(
-          supabase.auth.signInWithPassword({ email, password }),
+          supabase.auth.signInWithPassword({ email, password, options: { captchaToken } }),
           AUTH_OPERATION_TIMEOUT_MS,
           'Sign-in timed out. Please try again.',
         );
-        if (error) return { error: error.message };
+        if (error) return { error: describeAuthError(error) };
 
         if (data.session) {
           setSession(data.session);
@@ -330,7 +332,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         AUTH_OPERATION_TIMEOUT_MS,
         'Password update timed out. Please try again.',
       );
-      if (error) return { error: describePasswordUpdateError(error) };
+      if (error) return { error: describeAuthError(error) };
       return { error: null };
     } catch (error) {
       return {
@@ -341,11 +343,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const requestPasswordReset = useCallback(
-    async (email: string): Promise<PasswordResetRequestOutcome> => {
+    async (email: string, captchaToken?: string): Promise<PasswordResetRequestOutcome> => {
       if (!supabaseConfigured) return { status: 'failed', error: 'Supabase is not configured' };
       try {
         const { error } = await withTimeout(
-          supabase.auth.resetPasswordForEmail(email),
+          supabase.auth.resetPasswordForEmail(email, { captchaToken }),
           AUTH_OPERATION_TIMEOUT_MS,
           'Sending the reset email timed out. Please try again.',
         );
@@ -355,7 +357,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (PER_ADDRESS_EMAIL_INTERVAL.test(error.message)) return { status: 'sent' };
           return { status: 'rate_limited' };
         }
-        return { status: 'failed', error: error.message };
+        return { status: 'failed', error: describeAuthError(error) };
       } catch (error) {
         return {
           status: 'failed',
@@ -400,7 +402,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           AUTH_OPERATION_TIMEOUT_MS,
           'Password update timed out. Please try again.',
         );
-        if (error) return { error: describePasswordUpdateError(error) };
+        if (error) return { error: describeAuthError(error) };
       } catch (error) {
         return {
           error:

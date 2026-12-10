@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, type FormEvent } from 'react';
 import { useAuth } from '@/hooks/useAuth';
+import { useCaptcha } from '@/hooks/useCaptcha';
 
 export type AuthFormMode = 'login' | 'signup' | 'forgot';
 
@@ -72,6 +73,7 @@ export function useAuthForm(onSuccess: () => void, initialMode: AuthFormMode = '
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [resetCooldown, setResetCooldown] = useState(0);
+  const captcha = useCaptcha();
 
   const coolingDown = resetCooldown > 0;
   useEffect(() => {
@@ -164,10 +166,11 @@ export function useAuthForm(onSuccess: () => void, initialMode: AuthFormMode = '
       setDisplayName(validatedSignup.displayName!);
     }
 
+    const token = captcha.token;
     setSubmitting(true);
     try {
       if (mode === 'forgot') {
-        const outcome = await requestPasswordReset(email);
+        const outcome = await requestPasswordReset(email, token);
         if (outcome.status === 'sent') {
           setSuccessMessage(RESET_EMAIL_SENT_MESSAGE);
           setResetCooldown(RESET_EMAIL_COOLDOWN_SECONDS);
@@ -177,19 +180,20 @@ export function useAuthForm(onSuccess: () => void, initialMode: AuthFormMode = '
           );
         }
       } else if (mode === 'login') {
-        const { error: err } = await signIn(email, password);
+        const { error: err } = await signIn(email, password, token);
         if (err) {
           setError(err);
           return;
         }
         onSuccess();
       } else {
-        const { error: err } = await signUp(
+        const { error: err } = await signUp({
           email,
           password,
-          validatedSignup.displayName!,
+          displayName: validatedSignup.displayName!,
           galaxyMapRequested,
-        );
+          captchaToken: token,
+        });
         if (err) {
           setError(err);
           return;
@@ -201,20 +205,23 @@ export function useAuthForm(onSuccess: () => void, initialMode: AuthFormMode = '
       }
     } finally {
       setSubmitting(false);
+      captcha.renew();
     }
   };
 
   const resetCoolingDown = mode === 'forgot' && resetCooldown > 0;
-  const submitDisabled = submitting || googleSubmitting || resetCoolingDown;
+  const submitDisabled = submitting || googleSubmitting || resetCoolingDown || captcha.waiting;
   const submitLabel = submitting
     ? 'Please wait...'
-    : mode === 'login'
-      ? 'Sign In'
-      : mode === 'signup'
-        ? 'Create Account'
-        : resetCoolingDown
-          ? `Send again in ${resetCooldown}s`
-          : 'Send reset link';
+    : resetCoolingDown
+      ? `Send again in ${resetCooldown}s`
+      : captcha.waiting
+        ? 'Running security check…'
+        : mode === 'login'
+          ? 'Sign In'
+          : mode === 'signup'
+            ? 'Create Account'
+            : 'Send reset link';
 
   return {
     mode,
@@ -235,6 +242,7 @@ export function useAuthForm(onSuccess: () => void, initialMode: AuthFormMode = '
     submitLabel,
     submitDisabled,
     passwordStrength,
+    captcha: captcha.controls,
     switchMode,
     handleGoogleAuth,
     handleSubmit,

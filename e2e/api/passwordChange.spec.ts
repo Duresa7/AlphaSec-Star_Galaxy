@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { anonClient, createMember, signedInClient } from '../support/supabase';
+import { createMember, signedInClient } from '../support/supabase';
 
 const NEW_PASSWORD = 'Changed-Passw0rd!';
 
@@ -22,9 +22,5 @@ test('a password change needs the correct current password', async () => {
   });
   expect(withCurrent.error).toBeNull();
 
-  const signIn = await anonClient().auth.signInWithPassword({
-    email: member.email,
-    password: NEW_PASSWORD,
-  });
-  expect(signIn.error).toBeNull();
+  await expect(signedInClient(member.email, NEW_PASSWORD)).resolves.toBeTruthy();
 });

@@ -37,6 +37,14 @@ export type RecoveryTokenOutcome =
 export type PasswordResetCompletion =
   { error: string } | { error: null; otherSessionsSignedOut: boolean };
 
+export interface SignUpRequest {
+  email: string;
+  password: string;
+  displayName: string;
+  galaxyMapRequested?: boolean;
+  captchaToken?: string;
+}
+
 export interface AuthContextValue {
   session: Session | null;
   profile: UserProfile | null;
@@ -46,13 +54,12 @@ export interface AuthContextValue {
   profileRefreshing: boolean;
   profileError: string | null;
   supabaseConfigured: boolean;
-  signUp: (
+  signUp: (signUp: SignUpRequest) => Promise<{ error: string | null }>;
+  signIn: (
     email: string,
     password: string,
-    displayName: string,
-    galaxyMapRequested?: boolean,
+    captchaToken?: string,
   ) => Promise<{ error: string | null }>;
-  signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signInWithGoogle: (options: GoogleSignInOptions) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -61,7 +68,10 @@ export interface AuthContextValue {
     newPassword: string,
     currentPassword: string,
   ) => Promise<{ error: string | null }>;
-  requestPasswordReset: (email: string) => Promise<PasswordResetRequestOutcome>;
+  requestPasswordReset: (
+    email: string,
+    captchaToken?: string,
+  ) => Promise<PasswordResetRequestOutcome>;
   verifyRecoveryToken: (tokenHash: string) => Promise<RecoveryTokenOutcome>;
   completePasswordReset: (newPassword: string) => Promise<PasswordResetCompletion>;
   deleteAccount: () => Promise<{ error: string | null }>;
@@ -74,7 +84,8 @@ interface LoggerLike {
 }
 
 // The auth backend's own messages for these are vague or identical, so explain them by code.
-const PASSWORD_UPDATE_ERROR_MESSAGES: Record<string, string> = {
+const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  captcha_failed: 'The security check failed. Please try again.',
   current_password_required: 'Enter your current password.',
   current_password_invalid: 'Your current password is incorrect.',
   reauthentication_needed:
@@ -82,8 +93,8 @@ const PASSWORD_UPDATE_ERROR_MESSAGES: Record<string, string> = {
   same_password: 'Your new password must be different from your current password.',
 };
 
-export function describePasswordUpdateError(error: Pick<AuthError, 'code' | 'message'>): string {
-  return (error.code && PASSWORD_UPDATE_ERROR_MESSAGES[error.code]) || error.message;
+export function describeAuthError(error: Pick<AuthError, 'code' | 'message'>): string {
+  return (error.code && AUTH_ERROR_MESSAGES[error.code]) || error.message;
 }
 
 export function getProfileFetchMode({

@@ -66,9 +66,9 @@
     "minimum_password_length": 8,
     "password_requirements": "lower_upper_letters_digits_symbols",
 
-    // Cloudflare's official always-pass Turnstile test secret. Switched on by the CAPTCHA work.
+    // Cloudflare's official always-pass Turnstile test secret, which accepts any token.
     "captcha": {
-      "enabled": false,
+      "enabled": true,
       "provider": "turnstile",
       "secret": "1x0000000000000000000000000000000AA",
     },
