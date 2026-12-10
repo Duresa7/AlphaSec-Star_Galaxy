@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { AuthChangeEvent, Session, SupabaseClient } from '@supabase/supabase-js';
+import type { AuthChangeEvent, AuthError, Session, SupabaseClient } from '@supabase/supabase-js';
 import type { UserProfile } from '@/types';
 import { withTimeout } from '@/utils/withTimeout';
 import {
@@ -47,7 +47,10 @@ export interface AuthContextValue {
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   updateEmail: (newEmail: string) => Promise<{ error: string | null }>;
-  updatePassword: (newPassword: string) => Promise<{ error: string | null }>;
+  updatePassword: (
+    newPassword: string,
+    currentPassword: string,
+  ) => Promise<{ error: string | null }>;
   deleteAccount: () => Promise<{ error: string | null }>;
 }
 
@@ -55,6 +58,19 @@ export const AuthContext = createContext<AuthContextValue | null>(null);
 
 interface LoggerLike {
   error: (...args: unknown[]) => void;
+}
+
+// The auth backend's own messages for these are vague or identical, so explain them by code.
+const PASSWORD_UPDATE_ERROR_MESSAGES: Record<string, string> = {
+  current_password_required: 'Enter your current password.',
+  current_password_invalid: 'Your current password is incorrect.',
+  reauthentication_needed:
+    'For your security, sign out and sign back in, then change your password.',
+  same_password: 'Your new password must be different from your current password.',
+};
+
+export function describePasswordUpdateError(error: Pick<AuthError, 'code' | 'message'>): string {
+  return (error.code && PASSWORD_UPDATE_ERROR_MESSAGES[error.code]) || error.message;
 }
 
 export function getProfileFetchMode({

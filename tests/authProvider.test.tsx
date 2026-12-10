@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
@@ -37,7 +38,9 @@ const mocks = vi.hoisted(() => {
     signInWithPassword: vi.fn(() => state.signInResult),
     signOut: vi.fn(() => state.signOutResult),
     signUp: vi.fn(async () => ({ error: null })),
-    updateUser: vi.fn(async () => ({ error: null })),
+    updateUser: vi.fn(async (): Promise<{ error: { code: string; message: string } | null }> => ({
+      error: null,
+    })),
     from: vi.fn((table: string) => {
       if (table !== 'profiles') {
         throw new Error(`Unexpected table: ${table}`);
@@ -126,6 +129,7 @@ function session(userId: string) {
 
 function Probe() {
   const auth = useAuth();
+  const [result, setResult] = useState('');
 
   return (
     <div>
@@ -135,6 +139,16 @@ function Probe() {
       <div data-testid="resolved">{String(auth.authResolved)}</div>
       <button onClick={() => void auth.signIn('user@example.com', 'password')}>sign-in</button>
       <button onClick={() => void auth.signOut()}>sign-out</button>
+      <button
+        onClick={() =>
+          void auth
+            .updatePassword('NewPassw0rd!', 'OldPassw0rd!')
+            .then(({ error }) => setResult(error ?? 'ok'))
+        }
+      >
+        update-password
+      </button>
+      <div data-testid="result">{result}</div>
     </div>
   );
 }
@@ -156,6 +170,8 @@ describe('AuthProvider', () => {
     mocks.subscription.unsubscribe.mockClear();
     mocks.clearPendingGoogleAuthIntent.mockClear();
     mocks.syncPendingGoogleAuthSession.mockClear();
+    mocks.updateUser.mockReset();
+    mocks.updateUser.mockResolvedValue({ error: null });
   });
 
   it('bootstraps the session and profile from getSession', async () => {
@@ -307,5 +323,46 @@ describe('AuthProvider', () => {
         supabaseConfigured: true,
       }),
     );
+  });
+
+  describe('updatePassword', () => {
+    async function updatePassword() {
+      render(
+        <AuthProvider>
+          <Probe />
+        </AuthProvider>,
+      );
+      fireEvent.click(screen.getByText('update-password'));
+      await waitFor(() => expect(screen.getByTestId('result').textContent).not.toBe(''));
+      return screen.getByTestId('result').textContent;
+    }
+
+    it('sends the current password with the new one', async () => {
+      expect(await updatePassword()).toBe('ok');
+      expect(mocks.updateUser).toHaveBeenCalledWith({
+        password: 'NewPassw0rd!',
+        current_password: 'OldPassw0rd!',
+      });
+    });
+
+    it.each([
+      ['current_password_required', 'Enter your current password.'],
+      ['current_password_invalid', 'Your current password is incorrect.'],
+      [
+        'reauthentication_needed',
+        'For your security, sign out and sign back in, then change your password.',
+      ],
+      ['same_password', 'Your new password must be different from your current password.'],
+    ])('explains the %s error', async (code, message) => {
+      mocks.updateUser.mockResolvedValue({ error: { code, message: 'backend message' } });
+      expect(await updatePassword()).toBe(message);
+    });
+
+    it('passes other errors through unchanged', async () => {
+      mocks.updateUser.mockResolvedValue({
+        error: { code: 'weak_password', message: 'Password is too weak.' },
+      });
+      expect(await updatePassword()).toBe('Password is too weak.');
+    });
   });
 });

@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, useCallback, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js';
 import {
   AuthContext,
+  describePasswordUpdateError,
   getProfileFetchMode,
   shouldFetchProfileForEvent,
   startGoogleSignIn,
@@ -316,15 +317,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const updatePassword = useCallback(async (newPassword: string) => {
+  const updatePassword = useCallback(async (newPassword: string, currentPassword: string) => {
     if (!supabaseConfigured) return { error: 'Supabase is not configured' };
     try {
       const { error } = await withTimeout(
-        supabase.auth.updateUser({ password: newPassword }),
+        supabase.auth.updateUser({ password: newPassword, current_password: currentPassword }),
         AUTH_OPERATION_TIMEOUT_MS,
         'Password update timed out. Please try again.',
       );
-      if (error) return { error: error.message };
+      if (error) return { error: describePasswordUpdateError(error) };
       return { error: null };
     } catch (error) {
       return {

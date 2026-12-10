@@ -169,10 +169,17 @@ export type AuditAction =
   | 'display_name_changed'
   | 'email_changed'
   | 'password_changed'
+  | 'password_reset_completed'
   | 'account_deleted'
   | 'faction_created'
   | 'faction_updated'
   | 'faction_deleted';
+
+// Actions members may record about their own account, through log_own_action.
+export type SelfServiceAuditAction = Extract<
+  AuditAction,
+  'password_changed' | 'email_changed' | 'password_reset_completed'
+>;
 
 export interface AuditLogEntry {
   id: number;

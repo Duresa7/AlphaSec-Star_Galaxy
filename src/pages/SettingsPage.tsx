@@ -14,7 +14,7 @@ import {
 } from '@/components/news/settings/SettingsSectionNav';
 import { ThemeSettingsSection } from '@/components/news/settings/ThemeSettingsSection';
 import { useNewsThemeContext } from '@/components/news/theme/newsTheme';
-import { updateDisplayName, logAction } from '@/data/supabaseStorage';
+import { updateDisplayName, logAction, logOwnAction } from '@/data/supabaseStorage';
 import { useAuth } from '@/hooks/useAuth';
 import { PASSWORD_RULES } from '@/hooks/useAuthForm';
 import { getUserIdentity } from '@/utils/getUserIdentity';
@@ -37,6 +37,7 @@ function SettingsPageContent() {
   const [emailSaving, setEmailSaving] = useState(false);
   const [emailMsg, setEmailMsg] = useState<SettingsMessage>(null);
 
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordSaving, setPasswordSaving] = useState(false);
@@ -85,11 +86,7 @@ function SettingsPageContent() {
     if (error) {
       setEmailMsg({ type: 'error', text: error });
     } else {
-      if (session?.user?.id) {
-        await logAction('email_changed', 'user', session.user.id, profile?.display_name ?? '', {
-          newEmail: trimmedEmail,
-        });
-      }
+      await logOwnAction('email_changed', { newEmail: trimmedEmail });
       setEmailMsg({
         type: 'success',
         text: 'Check your new email for a confirmation link.',
@@ -115,17 +112,16 @@ function SettingsPageContent() {
       return;
     }
     setPasswordSaving(true);
-    const { error } = await updatePassword(newPassword);
+    const { error } = await updatePassword(newPassword, currentPassword);
     if (error) {
       setPasswordMsg({ type: 'error', text: error });
     } else {
-      if (session?.user?.id) {
-        await logAction('password_changed', 'user', session.user.id, profile?.display_name ?? '');
-      }
+      await logOwnAction('password_changed');
       setPasswordMsg({
         type: 'success',
         text: 'Password updated successfully.',
       });
+      setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
     }
@@ -170,6 +166,8 @@ function SettingsPageContent() {
               onEmailSubmit={handleEmailSubmit}
               emailSaving={emailSaving}
               emailMsg={emailMsg}
+              currentPassword={currentPassword}
+              onCurrentPasswordChange={(e) => setCurrentPassword(e.target.value)}
               newPassword={newPassword}
               confirmPassword={confirmPassword}
               onNewPasswordChange={(e) => setNewPassword(e.target.value)}
