@@ -1,10 +1,14 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PasswordResetCompletion, RecoveryTokenOutcome } from '@/contexts/authContextHelpers';
 
 const mocks = vi.hoisted(() => ({
-  verifyRecoveryToken: vi.fn(async (): Promise<{ error: string | null }> => ({ error: null })),
-  completePasswordReset: vi.fn(async (): Promise<{ error: string | null }> => ({ error: null })),
+  verifyRecoveryToken: vi.fn(async (): Promise<RecoveryTokenOutcome> => ({ status: 'verified' })),
+  completePasswordReset: vi.fn(async (): Promise<PasswordResetCompletion> => ({
+    error: null,
+    otherSessionsSignedOut: true,
+  })),
   logOwnAction: vi.fn(async () => {}),
 }));
 
@@ -60,9 +64,9 @@ function submitNewPassword(password: string, confirm = password) {
 describe('ResetPasswordPage', () => {
   beforeEach(() => {
     mocks.verifyRecoveryToken.mockReset();
-    mocks.verifyRecoveryToken.mockResolvedValue({ error: null });
+    mocks.verifyRecoveryToken.mockResolvedValue({ status: 'verified' });
     mocks.completePasswordReset.mockReset();
-    mocks.completePasswordReset.mockResolvedValue({ error: null });
+    mocks.completePasswordReset.mockResolvedValue({ error: null, otherSessionsSignedOut: true });
     mocks.logOwnAction.mockClear();
   });
 
@@ -75,7 +79,7 @@ describe('ResetPasswordPage', () => {
   });
 
   it('shows that the link is being checked', async () => {
-    const verification = deferred<{ error: string | null }>();
+    const verification = deferred<RecoveryTokenOutcome>();
     mocks.verifyRecoveryToken.mockReturnValue(verification.promise);
     renderPage();
 
@@ -83,14 +87,12 @@ describe('ResetPasswordPage', () => {
 
     expect(await screen.findByText('Checking your reset link...')).toBeTruthy();
     expect(mocks.verifyRecoveryToken).toHaveBeenCalledWith('hash-123');
-    verification.resolve({ error: null });
+    verification.resolve({ status: 'verified' });
     expect(await screen.findByPlaceholderText('New password')).toBeTruthy();
   });
 
   it('explains an expired or used link and offers a new one', async () => {
-    mocks.verifyRecoveryToken.mockResolvedValue({
-      error: 'This reset link has expired or has already been used.',
-    });
+    mocks.verifyRecoveryToken.mockResolvedValue({ status: 'expired' });
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 
@@ -104,6 +106,16 @@ describe('ResetPasswordPage', () => {
       showAuthModal: true,
       authMode: 'forgot',
     });
+  });
+
+  it('lets the member retry when the link could not be checked', async () => {
+    mocks.verifyRecoveryToken.mockResolvedValueOnce({ status: 'failed', error: 'Network down.' });
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+
+    expect(await screen.findByText('Network down.')).toBeTruthy();
+    await continueToForm();
+    expect(mocks.verifyRecoveryToken).toHaveBeenCalledTimes(2);
   });
 
   it('refuses to show the form without a recovery link', () => {
@@ -135,9 +147,20 @@ describe('ResetPasswordPage', () => {
     expect(await screen.findByText('Your password has been reset.')).toBeTruthy();
     expect(mocks.completePasswordReset).toHaveBeenCalledWith('NewPassw0rd!');
     expect(mocks.logOwnAction).toHaveBeenCalledWith('password_reset_completed');
+    expect(screen.getByText(/every other device has been signed out/)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Continue to AlphaSec' }).getAttribute('href')).toBe(
       '/',
     );
+  });
+
+  it('warns when other devices could not be signed out', async () => {
+    mocks.completePasswordReset.mockResolvedValue({ error: null, otherSessionsSignedOut: false });
+    renderPage();
+    await continueToForm();
+
+    submitNewPassword('NewPassw0rd!');
+
+    expect(await screen.findByText(/couldn't sign out your other devices/)).toBeTruthy();
   });
 
   it('keeps the form open when the new password is refused', async () => {

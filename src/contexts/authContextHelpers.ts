@@ -31,6 +31,12 @@ export interface GoogleSignInOptions {
 export type PasswordResetRequestOutcome =
   { status: 'sent' } | { status: 'rate_limited' } | { status: 'failed'; error: string };
 
+export type RecoveryTokenOutcome =
+  { status: 'verified' } | { status: 'expired' } | { status: 'failed'; error: string };
+
+export type PasswordResetCompletion =
+  { error: string } | { error: null; otherSessionsSignedOut: boolean };
+
 export interface AuthContextValue {
   session: Session | null;
   profile: UserProfile | null;
@@ -56,8 +62,8 @@ export interface AuthContextValue {
     currentPassword: string,
   ) => Promise<{ error: string | null }>;
   requestPasswordReset: (email: string) => Promise<PasswordResetRequestOutcome>;
-  verifyRecoveryToken: (tokenHash: string) => Promise<{ error: string | null }>;
-  completePasswordReset: (newPassword: string) => Promise<{ error: string | null }>;
+  verifyRecoveryToken: (tokenHash: string) => Promise<RecoveryTokenOutcome>;
+  completePasswordReset: (newPassword: string) => Promise<PasswordResetCompletion>;
   deleteAccount: () => Promise<{ error: string | null }>;
 }
 

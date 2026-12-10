@@ -4,9 +4,12 @@ import { logOwnAction } from '@/data/supabaseStorage';
 import { useAuth } from '@/hooks/useAuth';
 import { PASSWORD_RULES, validateNewPassword } from '@/hooks/useAuthForm';
 
-type ResetStep = 'awaiting' | 'verifying' | 'form' | 'success' | 'invalid';
-
-const MISSING_LINK_MESSAGE = 'This reset link is missing or incomplete.';
+type ResetStep =
+  | { name: 'awaiting'; error?: string }
+  | { name: 'verifying' }
+  | { name: 'form' }
+  | { name: 'success'; otherSessionsSignedOut: boolean }
+  | { name: 'invalid'; reason: string };
 
 export function ResetPasswordPage() {
   const navigate = useNavigate();
@@ -14,8 +17,11 @@ export function ResetPasswordPage() {
   const { verifyRecoveryToken, completePasswordReset } = useAuth();
   const tokenHash = searchParams.get('type') === 'recovery' ? searchParams.get('token_hash') : null;
 
-  const [step, setStep] = useState<ResetStep>(tokenHash ? 'awaiting' : 'invalid');
-  const [invalidReason, setInvalidReason] = useState(MISSING_LINK_MESSAGE);
+  const [step, setStep] = useState<ResetStep>(
+    tokenHash
+      ? { name: 'awaiting' }
+      : { name: 'invalid', reason: 'This reset link is missing or incomplete.' },
+  );
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -25,15 +31,19 @@ export function ResetPasswordPage() {
   // The link is only used on this click, so an email scanner opening it can't spend it.
   const handleContinue = async () => {
     if (!tokenHash) return;
-    setStep('verifying');
-    const { error: verifyError } = await verifyRecoveryToken(tokenHash);
-    if (verifyError) {
-      setInvalidReason(verifyError);
-      setStep('invalid');
-      return;
+    setStep({ name: 'verifying' });
+    const outcome = await verifyRecoveryToken(tokenHash);
+    if (outcome.status === 'expired') {
+      setStep({
+        name: 'invalid',
+        reason: 'This reset link has expired or has already been used.',
+      });
+    } else if (outcome.status === 'failed') {
+      setStep({ name: 'awaiting', error: outcome.error });
+    } else {
+      navigate('/reset-password', { replace: true });
+      setStep({ name: 'form' });
     }
-    navigate('/reset-password', { replace: true });
-    setStep('form');
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -43,14 +53,14 @@ export function ResetPasswordPage() {
     if (validationError) return;
 
     setSubmitting(true);
-    const { error: resetError } = await completePasswordReset(password);
+    const result = await completePasswordReset(password);
     setSubmitting(false);
-    if (resetError) {
-      setError(resetError);
+    if (result.error !== null) {
+      setError(result.error);
       return;
     }
     await logOwnAction('password_reset_completed');
-    setStep('success');
+    setStep({ name: 'success', otherSessionsSignedOut: result.otherSessionsSignedOut });
   };
 
   return (
@@ -59,8 +69,9 @@ export function ResetPasswordPage() {
         <p className="auth-modal__eyebrow">AlphaSec United</p>
         <h1 className="auth-modal__title">Reset Password</h1>
 
-        {step === 'awaiting' && (
+        {step.name === 'awaiting' && (
           <>
+            {step.error && <div className="auth-modal__error">{step.error}</div>}
             <p className="reset-password-page__text">
               Continue to choose a new password for your account.
             </p>
@@ -70,13 +81,13 @@ export function ResetPasswordPage() {
           </>
         )}
 
-        {step === 'verifying' && (
+        {step.name === 'verifying' && (
           <p className="reset-password-page__text">Checking your reset link...</p>
         )}
 
-        {step === 'invalid' && (
+        {step.name === 'invalid' && (
           <>
-            <div className="auth-modal__error">{invalidReason}</div>
+            <div className="auth-modal__error">{step.reason}</div>
             <button
               type="button"
               className="auth-modal__submit"
@@ -87,7 +98,7 @@ export function ResetPasswordPage() {
           </>
         )}
 
-        {step === 'form' && (
+        {step.name === 'form' && (
           <form onSubmit={handleSubmit} className="auth-modal__form">
             {error && <div className="auth-modal__error">{error}</div>}
             <div className="auth-modal__field">
@@ -142,11 +153,13 @@ export function ResetPasswordPage() {
           </form>
         )}
 
-        {step === 'success' && (
+        {step.name === 'success' && (
           <>
             <div className="auth-modal__success">Your password has been reset.</div>
             <p className="reset-password-page__text">
-              You're signed in, and every other device has been signed out.
+              {step.otherSessionsSignedOut
+                ? "You're signed in, and every other device has been signed out."
+                : "You're signed in, but we couldn't sign out your other devices. Sign out on them yourself if you can."}
             </p>
             <Link to="/" className="auth-modal__submit reset-password-page__link">
               Continue to AlphaSec

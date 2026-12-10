@@ -161,22 +161,8 @@ export function AuthModal({ open, onClose, initialMode }: AuthModalProps) {
             </div>
           )}
 
-          <button
-            type="submit"
-            disabled={
-              f.submitting || f.googleSubmitting || (f.mode === 'forgot' && f.resetCooldown > 0)
-            }
-            className="auth-modal__submit"
-          >
-            {f.submitting
-              ? 'Please wait...'
-              : f.mode === 'login'
-                ? 'Sign In'
-                : f.mode === 'signup'
-                  ? 'Create Account'
-                  : f.resetCooldown > 0
-                    ? `Send again in ${f.resetCooldown}s`
-                    : 'Send reset link'}
+          <button type="submit" disabled={f.submitDisabled} className="auth-modal__submit">
+            {f.submitLabel}
           </button>
         </form>
 

@@ -6,12 +6,19 @@ import { auditRowsFor, createMember, signedInClient } from './support/supabase';
 
 const NEW_PASSWORD = 'Recovered-Passw0rd!';
 
-async function requestResetLink(page: Page, email: string): Promise<string> {
+async function submitForgotForm(page: Page, email: string) {
   await page.goto('/');
   await page.getByRole('button', { name: 'Sign In' }).click();
   await page.getByRole('button', { name: 'Forgot password?' }).click();
   await page.getByPlaceholder('you@example.com').fill(email);
   await page.getByRole('button', { name: 'Send reset link' }).click();
+  await expect(page.getByRole('button', { name: /Send again in|Send reset link/ })).toBeEnabled({
+    enabled: false,
+  });
+}
+
+async function requestResetLink(page: Page, email: string): Promise<string> {
+  await submitForgotForm(page, email);
   await expect(page.getByText(/If an account exists for that email/)).toBeVisible();
   return firstLinkIn(await waitForEmailTo(email));
 }
@@ -65,4 +72,17 @@ test('a used reset link explains itself and offers a new one', async ({ page, br
   ).toBeVisible();
   await secondUse.getByRole('button', { name: 'Request a new link' }).click();
   await expect(secondUse.getByRole('button', { name: 'Send reset link' })).toBeVisible();
+});
+
+test('the forgot form answers alike for real and unknown addresses, even on a quick repeat', async ({
+  page,
+}) => {
+  const member = await createMember();
+  const unknown = `nobody-${Date.now()}@example.com`;
+
+  for (const email of [member.email, member.email, unknown, unknown]) {
+    await submitForgotForm(page, email);
+    await expect(page.getByText(/If an account exists for that email/)).toBeVisible();
+    await expect(page.getByText(/Too many reset emails/)).toHaveCount(0);
+  }
 });

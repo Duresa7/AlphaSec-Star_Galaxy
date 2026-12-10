@@ -9,8 +9,10 @@ import {
   syncPendingGoogleAuthSession,
   type AuthResolutionEvent,
   type GoogleSignInOptions,
+  type PasswordResetCompletion,
   type PasswordResetRequestOutcome,
   type ProfileFetchMode,
+  type RecoveryTokenOutcome,
 } from '@/contexts/authContextHelpers';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { deleteAccount as deleteAccountRequest } from '@/data/supabaseStorage';
@@ -23,6 +25,8 @@ const AUTH_OPERATION_TIMEOUT_MS = 15_000;
 const INITIAL_AUTH_TIMEOUT_MS = 7_000;
 const SESSION_BOOTSTRAP_TIMEOUT_MS = 4_000;
 const GOOGLE_AUTH_REDIRECT_TIMEOUT_MS = 20_000;
+// The auth backend's message when one address asks for another email too soon.
+const PER_ADDRESS_EMAIL_INTERVAL = /only request this after/i;
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
@@ -341,12 +345,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!supabaseConfigured) return { status: 'failed', error: 'Supabase is not configured' };
       try {
         const { error } = await withTimeout(
-          supabase.auth.resetPasswordForEmail(email, {}),
+          supabase.auth.resetPasswordForEmail(email),
           AUTH_OPERATION_TIMEOUT_MS,
           'Sending the reset email timed out. Please try again.',
         );
         if (!error) return { status: 'sent' };
-        if (error.code === 'over_email_send_rate_limit') return { status: 'rate_limited' };
+        if (error.code === 'over_email_send_rate_limit') {
+          // A quick repeat is refused only for addresses with an account; the first email is on its way.
+          if (PER_ADDRESS_EMAIL_INTERVAL.test(error.message)) return { status: 'sent' };
+          return { status: 'rate_limited' };
+        }
         return { status: 'failed', error: error.message };
       } catch (error) {
         return {
@@ -358,42 +366,63 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const verifyRecoveryToken = useCallback(async (tokenHash: string) => {
-    if (!supabaseConfigured) return { error: 'Supabase is not configured' };
-    try {
-      const { error } = await withTimeout(
-        supabase.auth.verifyOtp({ token_hash: tokenHash, type: 'recovery' }),
-        AUTH_OPERATION_TIMEOUT_MS,
-        'Checking the reset link timed out. Please try again.',
-      );
-      if (error) return { error: 'This reset link has expired or has already been used.' };
-      return { error: null };
-    } catch (error) {
-      return {
-        error: error instanceof Error ? error.message : 'Unable to check the reset link.',
-      };
-    }
-  }, []);
+  const verifyRecoveryToken = useCallback(
+    async (tokenHash: string): Promise<RecoveryTokenOutcome> => {
+      if (!supabaseConfigured) return { status: 'failed', error: 'Supabase is not configured' };
+      try {
+        const { error } = await withTimeout(
+          supabase.auth.verifyOtp({ token_hash: tokenHash, type: 'recovery' }),
+          AUTH_OPERATION_TIMEOUT_MS,
+          'Checking the reset link timed out. Please try again.',
+        );
+        if (!error) return { status: 'verified' };
+        if (error.code === 'otp_expired') return { status: 'expired' };
+        return {
+          status: 'failed',
+          error: "We couldn't check your reset link. Check your connection and try again.",
+        };
+      } catch (error) {
+        return {
+          status: 'failed',
+          error: error instanceof Error ? error.message : 'Unable to check the reset link.',
+        };
+      }
+    },
+    [],
+  );
 
-  const completePasswordReset = useCallback(async (newPassword: string) => {
-    if (!supabaseConfigured) return { error: 'Supabase is not configured' };
-    try {
-      const { error } = await withTimeout(
-        supabase.auth.updateUser({ password: newPassword }),
-        AUTH_OPERATION_TIMEOUT_MS,
-        'Password update timed out. Please try again.',
-      );
-      if (error) return { error: describePasswordUpdateError(error) };
-      const { error: signOutError } = await supabase.auth.signOut({ scope: 'others' });
-      if (signOutError) logger.error('Failed to sign out other sessions:', signOutError);
-      return { error: null };
-    } catch (error) {
-      return {
-        error:
-          error instanceof Error ? error.message : 'Unable to reset password. Please try again.',
-      };
-    }
-  }, []);
+  const completePasswordReset = useCallback(
+    async (newPassword: string): Promise<PasswordResetCompletion> => {
+      if (!supabaseConfigured) return { error: 'Supabase is not configured' };
+      try {
+        const { error } = await withTimeout(
+          supabase.auth.updateUser({ password: newPassword }),
+          AUTH_OPERATION_TIMEOUT_MS,
+          'Password update timed out. Please try again.',
+        );
+        if (error) return { error: describePasswordUpdateError(error) };
+      } catch (error) {
+        return {
+          error:
+            error instanceof Error ? error.message : 'Unable to reset password. Please try again.',
+        };
+      }
+
+      try {
+        const { error } = await withTimeout(
+          supabase.auth.signOut({ scope: 'others' }),
+          AUTH_OPERATION_TIMEOUT_MS,
+          'Signing out other devices timed out.',
+        );
+        if (error) throw error;
+        return { error: null, otherSessionsSignedOut: true };
+      } catch (error) {
+        logger.error('Failed to sign out other sessions:', error);
+        return { error: null, otherSessionsSignedOut: false };
+      }
+    },
+    [],
+  );
 
   const deleteAccount = useCallback(async () => {
     if (!supabaseConfigured) return { error: 'Supabase is not configured' };

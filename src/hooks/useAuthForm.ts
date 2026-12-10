@@ -204,6 +204,18 @@ export function useAuthForm(onSuccess: () => void, initialMode: AuthFormMode = '
     }
   };
 
+  const resetCoolingDown = mode === 'forgot' && resetCooldown > 0;
+  const submitDisabled = submitting || googleSubmitting || resetCoolingDown;
+  const submitLabel = submitting
+    ? 'Please wait...'
+    : mode === 'login'
+      ? 'Sign In'
+      : mode === 'signup'
+        ? 'Create Account'
+        : resetCoolingDown
+          ? `Send again in ${resetCooldown}s`
+          : 'Send reset link';
+
   return {
     mode,
     email,
@@ -220,7 +232,8 @@ export function useAuthForm(onSuccess: () => void, initialMode: AuthFormMode = '
     submitting,
     googleSubmitting,
     successMessage,
-    resetCooldown,
+    submitLabel,
+    submitDisabled,
     passwordStrength,
     switchMode,
     handleGoogleAuth,

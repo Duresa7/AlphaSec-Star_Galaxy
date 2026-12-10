@@ -167,7 +167,11 @@ function Probe() {
       </button>
       <button
         onClick={() =>
-          void auth.verifyRecoveryToken('token-hash').then(({ error }) => setResult(error ?? 'ok'))
+          void auth
+            .verifyRecoveryToken('token-hash')
+            .then((outcome) =>
+              setResult(outcome.status === 'failed' ? outcome.error : outcome.status),
+            )
         }
       >
         verify-recovery
@@ -176,7 +180,11 @@ function Probe() {
         onClick={() =>
           void auth
             .completePasswordReset('NewPassw0rd!')
-            .then(({ error }) => setResult(error ?? 'ok'))
+            .then((outcome) =>
+              setResult(
+                outcome.error ?? `ok, others signed out: ${outcome.otherSessionsSignedOut}`,
+              ),
+            )
         }
       >
         complete-reset
@@ -417,32 +425,53 @@ describe('AuthProvider', () => {
 
     it('requests a recovery email and reports it as sent', async () => {
       expect(await run('request-reset')).toBe('sent');
-      expect(mocks.resetPasswordForEmail).toHaveBeenCalledWith('member@example.com', {});
+      expect(mocks.resetPasswordForEmail).toHaveBeenCalledWith('member@example.com');
     });
 
-    it('reports a rate-limited recovery request', async () => {
+    // The backend refuses a quick repeat only for addresses that have an account.
+    it('reports a quick repeat for the same address as sent, so it reveals nothing', async () => {
       mocks.resetPasswordForEmail.mockResolvedValue({
-        error: { code: 'over_email_send_rate_limit', message: 'Too many' },
+        error: {
+          code: 'over_email_send_rate_limit',
+          message: 'For security purposes, you can only request this after 59 seconds.',
+        },
+      });
+      expect(await run('request-reset')).toBe('sent');
+    });
+
+    it('reports the project-wide email limit as rate limited', async () => {
+      mocks.resetPasswordForEmail.mockResolvedValue({
+        error: { code: 'over_email_send_rate_limit', message: 'Email rate limit exceeded' },
       });
       expect(await run('request-reset')).toBe('rate_limited');
     });
 
     it('verifies a recovery link by its token hash', async () => {
-      expect(await run('verify-recovery')).toBe('ok');
+      expect(await run('verify-recovery')).toBe('verified');
       expect(mocks.verifyOtp).toHaveBeenCalledWith({ token_hash: 'token-hash', type: 'recovery' });
     });
 
     it('explains an expired or used recovery link', async () => {
       mocks.verifyOtp.mockResolvedValue({ error: { code: 'otp_expired', message: 'expired' } });
+      expect(await run('verify-recovery')).toBe('expired');
+    });
+
+    it('tells a failed check apart from an expired link', async () => {
+      mocks.verifyOtp.mockResolvedValue({ error: { code: '', message: 'Failed to fetch' } });
       expect(await run('verify-recovery')).toBe(
-        'This reset link has expired or has already been used.',
+        "We couldn't check your reset link. Check your connection and try again.",
       );
     });
 
     it('sets the new password, then signs out every other session', async () => {
-      expect(await run('complete-reset')).toBe('ok');
+      expect(await run('complete-reset')).toBe('ok, others signed out: true');
       expect(mocks.updateUser).toHaveBeenCalledWith({ password: 'NewPassw0rd!' });
       expect(mocks.signOut).toHaveBeenCalledWith({ scope: 'others' });
+    });
+
+    it('says so when other sessions could not be signed out', async () => {
+      mocks.state.signOutResult = Promise.resolve({ error: { message: 'network' } } as never);
+      expect(await run('complete-reset')).toBe('ok, others signed out: false');
     });
 
     it('keeps other sessions when the new password is refused', async () => {
