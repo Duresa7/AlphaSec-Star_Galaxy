@@ -104,6 +104,11 @@
     },
   },
 
+  // Deployed like delete-account: the function checks the caller's token itself.
+  "functions": {
+    "send-password-reset": { "verify_jwt": false },
+  },
+
   "edge_runtime": {
     "enabled": true,
     "policy": "per_worker",

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { withTimeout } from '@/utils/withTimeout';
 import { logger } from '@/utils/logger';
@@ -536,6 +537,19 @@ export async function deleteAccount(): Promise<{ error: string | null }> {
       error: err instanceof Error ? err.message : 'Failed to delete account',
     };
   }
+}
+
+const RESET_EMAIL_FAILED = "We couldn't send the reset email. Check your connection and try again.";
+
+export async function sendPasswordResetEmail(userId: string): Promise<{ error: string | null }> {
+  if (!supabaseConfigured) return { error: 'Supabase not configured' };
+  const { error } = await supabase.functions.invoke('send-password-reset', { body: { userId } });
+  if (!error) return { error: null };
+  if (error instanceof FunctionsHttpError) {
+    const body = await error.context.json().catch(() => null);
+    if (typeof body?.error === 'string') return { error: body.error };
+  }
+  return { error: RESET_EMAIL_FAILED };
 }
 
 export async function updateUserRole(

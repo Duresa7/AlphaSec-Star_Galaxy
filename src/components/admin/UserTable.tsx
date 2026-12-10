@@ -83,6 +83,63 @@ function SortHeader({
   );
 }
 
+type ResetEmailOutcome = { error: string | null };
+
+function SendResetEmailAction({
+  user,
+  onSend,
+}: {
+  user: UserManagementProfile;
+  onSend: (userId: string) => Promise<ResetEmailOutcome>;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [outcome, setOutcome] = useState<ResetEmailOutcome | null>(null);
+
+  const send = async () => {
+    setConfirming(false);
+    setSending(true);
+    setOutcome(null);
+    setOutcome(await onSend(user.id));
+    setSending(false);
+  };
+
+  return (
+    <>
+      <Popover open={confirming} onOpenChange={setConfirming}>
+        <PopoverTrigger asChild>
+          <button type="button" className="adm-btn" disabled={sending}>
+            {sending ? 'Sending…' : 'Send reset email'}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="adm-menu adm-confirm">
+          <p className="adm-confirm__text">
+            Send {user.display_name} a link to choose a new password?
+          </p>
+          <div className="adm-confirm__actions">
+            <button type="button" className="adm-btn" onClick={() => setConfirming(false)}>
+              Cancel
+            </button>
+            <button type="button" className="adm-btn adm-btn--primary" onClick={send}>
+              Send email
+            </button>
+          </div>
+        </PopoverContent>
+      </Popover>
+      {outcome &&
+        (outcome.error ? (
+          <p role="alert" className="adm-row-note adm-row-note--error">
+            {outcome.error}
+          </p>
+        ) : (
+          <p role="status" className="adm-row-note">
+            Reset email sent.
+          </p>
+        ))}
+    </>
+  );
+}
+
 interface UserTableProps {
   users: UserManagementProfile[];
   pendingRequests: UserManagementProfile[];
@@ -93,6 +150,7 @@ interface UserTableProps {
   roleUpdating: string | null;
   isFiltered: boolean;
   onRoleChange: (userId: string, role: UserRole) => void;
+  onSendResetEmail: (userId: string) => Promise<ResetEmailOutcome>;
 }
 
 export function UserTable({
@@ -105,6 +163,7 @@ export function UserTable({
   roleUpdating,
   isFiltered,
   onRoleChange,
+  onSendResetEmail,
 }: UserTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>('joined');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
@@ -291,54 +350,57 @@ export function UserTable({
                       ) : !user.can_manage ? (
                         <span className="adm-label">Restricted</span>
                       ) : (
-                        <Popover
-                          open={roleMenuFor === user.id}
-                          onOpenChange={(open) => setRoleMenuFor(open ? user.id : null)}
-                        >
-                          <PopoverTrigger asChild>
-                            <button
-                              type="button"
-                              className="adm-btn"
-                              disabled={roleUpdating === user.id}
-                            >
-                              {roleUpdating === user.id ? (
-                                'Updating…'
-                              ) : (
-                                <>
-                                  Set role
-                                  <ChevronDown size={12} />
-                                </>
-                              )}
-                            </button>
-                          </PopoverTrigger>
-                          <PopoverContent align="end" className="adm-menu">
-                            <div className="adm-menu-label">Assign role</div>
-                            {assignableRoles.map((role) => (
+                        <div className="adm-row-actions">
+                          <SendResetEmailAction user={user} onSend={onSendResetEmail} />
+                          <Popover
+                            open={roleMenuFor === user.id}
+                            onOpenChange={(open) => setRoleMenuFor(open ? user.id : null)}
+                          >
+                            <PopoverTrigger asChild>
                               <button
-                                key={role}
                                 type="button"
-                                className={cn(
-                                  'adm-menu-item',
-                                  role === user.role && 'adm-menu-item--active',
-                                )}
-                                onClick={() => {
-                                  setRoleMenuFor(null);
-                                  if (role !== user.role) {
-                                    onRoleChange(user.id, role);
-                                  }
-                                }}
+                                className="adm-btn"
+                                disabled={roleUpdating === user.id}
                               >
-                                <span
-                                  className="h-2 w-2 shrink-0 rounded-full"
-                                  style={{ background: ROLE_COLORS[role] }}
-                                  aria-hidden
-                                />
-                                <span className="flex-1">{ROLE_LABELS[role]}</span>
-                                {role === user.role && <Check size={13} />}
+                                {roleUpdating === user.id ? (
+                                  'Updating…'
+                                ) : (
+                                  <>
+                                    Set role
+                                    <ChevronDown size={12} />
+                                  </>
+                                )}
                               </button>
-                            ))}
-                          </PopoverContent>
-                        </Popover>
+                            </PopoverTrigger>
+                            <PopoverContent align="end" className="adm-menu">
+                              <div className="adm-menu-label">Assign role</div>
+                              {assignableRoles.map((role) => (
+                                <button
+                                  key={role}
+                                  type="button"
+                                  className={cn(
+                                    'adm-menu-item',
+                                    role === user.role && 'adm-menu-item--active',
+                                  )}
+                                  onClick={() => {
+                                    setRoleMenuFor(null);
+                                    if (role !== user.role) {
+                                      onRoleChange(user.id, role);
+                                    }
+                                  }}
+                                >
+                                  <span
+                                    className="h-2 w-2 shrink-0 rounded-full"
+                                    style={{ background: ROLE_COLORS[role] }}
+                                    aria-hidden
+                                  />
+                                  <span className="flex-1">{ROLE_LABELS[role]}</span>
+                                  {role === user.role && <Check size={13} />}
+                                </button>
+                              ))}
+                            </PopoverContent>
+                          </Popover>
+                        </div>
                       )}
                     </td>
                   </tr>
