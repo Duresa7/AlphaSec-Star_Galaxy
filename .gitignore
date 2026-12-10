@@ -144,6 +144,12 @@ Thumbs.db
 .mcp/
 .playwright-mcp/
 supabase/.temp/
+supabase/.branches/
+
+# Playwright
+test-results/
+playwright-report/
+blob-report/
 
 
 nul

@@ -20,3 +20,24 @@ From a product standpoint, this repository is a combined frontend for:
 ## Technology
 
 The application is built with React, TypeScript, Vite, Three.js, React Three Fiber, Zustand, Supabase, Tailwind CSS, React Router, Framer Motion, and Tiptap.
+
+## Local Backend and End-to-End Tests
+
+A local copy of the Supabase backend runs in Docker, so auth and database changes can be tested without touching production. It never reads the production `.env`.
+
+Requires Docker.
+
+```sh
+npm run local:start   # start the stack and write .env.localstack.local
+npm run local:reset   # rebuild the database from the schema and seed the test accounts
+npm run dev:local     # run the app against the stack at http://127.0.0.1:5180
+npm run test:e2e      # run the Playwright tests (starts the app if needed)
+npm run local:stop    # stop the stack
+```
+
+The first `npx playwright install chromium` downloads the test browser.
+
+- **Schema:** `supabase/baseline.sql` (the schema before the first recorded migration), then every file in `supabase/migrations`, then `supabase/seed.sql`.
+- **Test accounts:** `member@`, `galaxy-member@`, `admin@` and `bossman@example.com` with the password `LocalPassw0rd!`, plus `google-member@example.com`, which has only a Google identity.
+- **Email:** every email the stack sends is caught by Mailpit at http://127.0.0.1:54324. Tests read it through `e2e/support/mailpit.ts`.
+- **Auth settings:** `supabase/config.jsonc` mirrors production's password rules, current-password and reauthentication requirements, link expiry, email interval and password-changed notification. CAPTCHA uses Cloudflare's official Turnstile test keys.
