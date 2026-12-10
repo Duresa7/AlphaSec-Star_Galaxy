@@ -104,9 +104,8 @@
     },
   },
 
-  // Matches the deployed delete-account setting: each function checks the caller's token itself.
+  // Deployed like delete-account: the function checks the caller's token itself.
   "functions": {
-    "delete-account": { "verify_jwt": false },
     "send-password-reset": { "verify_jwt": false },
   },
 

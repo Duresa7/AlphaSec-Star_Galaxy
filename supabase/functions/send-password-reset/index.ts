@@ -7,6 +7,8 @@ const CORS_ALLOWED_METHODS = 'POST, OPTIONS';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // The auth backend's message when one address asks for another email too soon.
 const PER_ADDRESS_EMAIL_INTERVAL = /only request this after/i;
+// The SQLSTATE of an exception raised by a database function's own checks.
+const RAISED_EXCEPTION = 'P0001';
 
 function parseAllowedOrigins(raw: string | undefined): string[] {
   if (!raw) return DEFAULT_ALLOWED_ORIGINS;
@@ -43,12 +45,6 @@ function jsonResponse(origin: string | null, status: number, body: unknown): Res
   return new Response(JSON.stringify(body), { status, headers });
 }
 
-// Same rules as role changes: an admin may manage members and galaxy members, a bossman anyone.
-function canManage(actorRole: string, targetRole: string): boolean {
-  if (actorRole === 'bossman') return true;
-  return actorRole === 'admin' && (targetRole === 'user' || targetRole === 'galaxy_user');
-}
-
 Deno.serve(async (req: Request) => {
   const origin = req.headers.get('origin');
 
@@ -83,6 +79,7 @@ Deno.serve(async (req: Request) => {
     const token = authHeader.replace(/^Bearer\s+/i, '');
 
     const userClient = createClient(supabaseUrl, supabasePublishableKey, {
+      global: { headers: { Authorization: authHeader } },
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
 
@@ -107,28 +104,31 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const adminClient = createClient(supabaseUrl, supabaseSecretKey, {
-      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    });
+    const noPermission = () =>
+      jsonResponse(origin, 403, {
+        error: "You don't have permission to send a reset email to this account.",
+      });
 
-    const { data: profiles, error: profilesError } = await adminClient
-      .from('profiles')
-      .select('id, role, display_name')
-      .in('id', [caller.id, targetId]);
+    // The caller's own view of user management carries the same can_manage rule as role changes.
+    const { data: manageable, error: manageableError } = await userClient.rpc(
+      'fetch_user_management_profiles',
+    );
 
-    if (profilesError) {
-      console.error('Failed to load profiles:', profilesError.message);
+    if (manageableError) {
+      if (manageableError.code === RAISED_EXCEPTION) return noPermission();
+      console.error('Failed to load user management profiles:', manageableError.message);
       return jsonResponse(origin, 500, { error: 'Failed to send the reset email.' });
     }
 
-    const callerProfile = profiles.find((profile) => profile.id === caller.id);
-    const targetProfile = profiles.find((profile) => profile.id === targetId);
+    const targetProfile = (
+      manageable as { id: string; display_name: string; can_manage: boolean }[]
+    ).find((profile) => profile.id === targetId);
 
-    if (!callerProfile || !targetProfile || !canManage(callerProfile.role, targetProfile.role)) {
-      return jsonResponse(origin, 403, {
-        error: "You don't have permission to send a reset email to this account.",
-      });
-    }
+    if (!targetProfile?.can_manage) return noPermission();
+
+    const adminClient = createClient(supabaseUrl, supabaseSecretKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
 
     const { data: targetAuth, error: targetError } =
       await adminClient.auth.admin.getUserById(targetId);

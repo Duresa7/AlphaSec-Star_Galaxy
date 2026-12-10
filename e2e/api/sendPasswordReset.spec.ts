@@ -57,15 +57,23 @@ test.describe('send-password-reset', () => {
     const otherAdmin = await createMemberWithRole('admin');
     const otherBossman = await createMemberWithRole('bossman');
 
+    const member = await createMemberWithRole('user');
+    const galaxyMember = await createMemberWithRole('galaxy_user');
+
     await expectSentTo(otherAdmin, await sendResetEmail(await asBossman(), otherAdmin.id));
     await expectSentTo(otherBossman, await sendResetEmail(await asBossman(), otherBossman.id));
+    await expectSentTo(member, await sendResetEmail(await asBossman(), member.id));
+    await expectSentTo(galaxyMember, await sendResetEmail(await asBossman(), galaxyMember.id));
   });
 
   test('nobody can send a reset to themselves', async () => {
     const admin = await createMemberWithRole('admin');
-    const token = await accessTokenFor(admin.email, admin.password);
+    const bossman = await createMemberWithRole('bossman');
 
-    expect((await sendResetEmail(token, admin.id)).status).toBe(403);
+    for (const self of [admin, bossman]) {
+      const token = await accessTokenFor(self.email, self.password);
+      expect((await sendResetEmail(token, self.id)).status).toBe(403);
+    }
   });
 
   test('members and signed-out callers are refused', async () => {
@@ -78,6 +86,7 @@ test.describe('send-password-reset', () => {
     );
     expect(asMember.status).toBe(403);
     expect((await sendResetEmail(null, target.id)).status).toBe(401);
+    expect((await sendResetEmail('not-a-valid-token', target.id)).status).toBe(401);
   });
 
   test('a Google-only account gets a clear refusal', async () => {
@@ -85,6 +94,17 @@ test.describe('send-password-reset', () => {
 
     expect(google.status).toBe(409);
     expect(google.body.error).toMatch(/Google/);
+  });
+
+  test('a repeat send within a minute is refused with a clear message', async () => {
+    const member = await createMember();
+
+    await expectSentTo(member, await sendResetEmail(await asAdmin(), member.id));
+    const repeat = await sendResetEmail(await asAdmin(), member.id);
+
+    expect(repeat.status).toBe(429);
+    expect(repeat.body.error).toMatch(/moments ago/);
+    expect(JSON.stringify(repeat.body)).not.toMatch(new RegExp(`${member.email}|token_hash`));
   });
 
   test('the response never reveals the address and every send is audited', async () => {

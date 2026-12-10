@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { UserRole } from '../../src/types';
 import { accounts, SEEDED_PASSWORD } from './accounts';
 
 const url = () => process.env.VITE_SUPABASE_URL!;
@@ -59,10 +60,7 @@ export async function auditRowsFor(userId: string): Promise<AuditRow[]> {
   return (data as AuditRow[]).filter((row) => row.user_id === userId || row.entity_id === userId);
 }
 
-// A fresh account with a given role, promoted the way a bossman does it in the app.
-export async function createMemberWithRole(
-  role: 'user' | 'galaxy_user' | 'admin' | 'bossman',
-): Promise<TestMember> {
+export async function createMemberWithRole(role: UserRole): Promise<TestMember> {
   const member = await createMember();
   if (role !== 'user') {
     const bossman = await signedInClient(accounts.bossman.email);

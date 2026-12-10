@@ -541,7 +541,6 @@ export async function deleteAccount(): Promise<{ error: string | null }> {
 
 const RESET_EMAIL_FAILED = "We couldn't send the reset email. Check your connection and try again.";
 
-// The server looks up the member's address itself, so the caller never sees it.
 export async function sendPasswordResetEmail(userId: string): Promise<{ error: string | null }> {
   if (!supabaseConfigured) return { error: 'Supabase not configured' };
   const { error } = await supabase.functions.invoke('send-password-reset', { body: { userId } });

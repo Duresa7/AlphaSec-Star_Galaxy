@@ -16,5 +16,7 @@ export default async function waitForProjectEmailTemplates(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
 
-  throw new Error(`The local auth server did not load supabase/templates within 30s`);
+  throw new Error(
+    `The local auth server did not load supabase/templates within ${WARM_UP_TIMEOUT_MS / 1000}s`,
+  );
 }
