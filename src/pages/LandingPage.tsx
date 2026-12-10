@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router';
 import { useAuth } from '@/hooks/useAuth';
 import { useParticleBackground } from '@/hooks/useParticleBackground';
 import { AuthModal } from '@/components/auth/AuthModal';
+import type { AuthFormMode } from '@/hooks/useAuthForm';
 import { NotificationBell } from '@/components/NotificationBell';
 import { Footer } from '@/components/Footer';
 import { getUserIdentity } from '@/utils/getUserIdentity';
@@ -113,7 +114,10 @@ export function LandingPage() {
   const particleCanvasRef = useParticleBackground();
   const { session, profile, signOut } = useAuth();
   const location = useLocation();
-  const locationState = location.state as { showAuthModal?: boolean } | null;
+  const locationState = location.state as {
+    showAuthModal?: boolean;
+    authMode?: AuthFormMode;
+  } | null;
   const [showAuthModal, setShowAuthModal] = useState(locationState?.showAuthModal ?? false);
 
   const { displayName } = getUserIdentity(session, profile, 'Signed In');
@@ -238,7 +242,11 @@ export function LandingPage() {
         )}
       </div>
 
-      <AuthModal open={showAuthModal} onClose={() => setShowAuthModal(false)} />
+      <AuthModal
+        open={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        initialMode={locationState?.authMode}
+      />
 
       <Footer />
     </section>

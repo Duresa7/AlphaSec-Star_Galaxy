@@ -27,6 +27,10 @@ export interface GoogleSignInOptions {
   redirectTo?: string;
 }
 
+// The same outcome whether or not the address has an account, so the form can't reveal who does.
+export type PasswordResetRequestOutcome =
+  { status: 'sent' } | { status: 'rate_limited' } | { status: 'failed'; error: string };
+
 export interface AuthContextValue {
   session: Session | null;
   profile: UserProfile | null;
@@ -51,6 +55,9 @@ export interface AuthContextValue {
     newPassword: string,
     currentPassword: string,
   ) => Promise<{ error: string | null }>;
+  requestPasswordReset: (email: string) => Promise<PasswordResetRequestOutcome>;
+  verifyRecoveryToken: (tokenHash: string) => Promise<{ error: string | null }>;
+  completePasswordReset: (newPassword: string) => Promise<{ error: string | null }>;
   deleteAccount: () => Promise<{ error: string | null }>;
 }
 

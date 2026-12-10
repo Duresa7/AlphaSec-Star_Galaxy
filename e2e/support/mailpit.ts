@@ -32,3 +32,9 @@ export async function waitForEmailTo(address: string): Promise<MailpitMessage> {
 
   throw new Error(`No email to ${address} within ${EMAIL_TIMEOUT_MS}ms`);
 }
+
+export function firstLinkIn(message: MailpitMessage): string {
+  const href = message.HTML.match(/href="([^"]+)"/)?.[1];
+  if (!href) throw new Error(`No link in email "${message.Subject}"`);
+  return href.replace(/&amp;/g, '&');
+}

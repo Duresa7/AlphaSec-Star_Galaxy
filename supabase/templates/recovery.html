@@ -1,0 +1,12 @@
+<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  max-width: 480px; margin: 0 auto; padding: 40px 20px;">
+    <h2 style="color: #ffffff; font-size: 24px; margin-bottom: 8px;">Alpha Sec</h2>
+    <p style="color: #a0a0a0; font-size: 14px; margin-bottom: 32px;">Password reset</p>
+    <p style="color: #d0d0d0; font-size: 15px; line-height: 1.6;">We received a request to reset your
+  password. Click the button below to choose a new one.</p>
+    <a href="{{ .SiteURL }}/reset-password?token_hash={{ .TokenHash }}&type=recovery" style="display: inline-block; margin: 24px 0; padding: 12px 32px;
+   background: #3b82f6; color: #ffffff; text-decoration: none; border-radius: 6px; font-size: 14px;
+  font-weight: 600;">Reset Password</a>
+    <p style="color: #707070; font-size: 13px; line-height: 1.5;">If you didn't request this, you can
+  safely ignore this email.</p>
+  </div>

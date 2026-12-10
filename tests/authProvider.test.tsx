@@ -38,6 +38,12 @@ const mocks = vi.hoisted(() => {
     signInWithPassword: vi.fn(() => state.signInResult),
     signOut: vi.fn(() => state.signOutResult),
     signUp: vi.fn(async () => ({ error: null })),
+    resetPasswordForEmail: vi.fn(
+      async (): Promise<{ error: { code: string; message: string } | null }> => ({ error: null }),
+    ),
+    verifyOtp: vi.fn(async (): Promise<{ error: { code: string; message: string } | null }> => ({
+      error: null,
+    })),
     updateUser: vi.fn(async (): Promise<{ error: { code: string; message: string } | null }> => ({
       error: null,
     })),
@@ -76,6 +82,8 @@ vi.mock('@/lib/supabase', () => ({
       signOut: mocks.signOut,
       signUp: mocks.signUp,
       updateUser: mocks.updateUser,
+      resetPasswordForEmail: mocks.resetPasswordForEmail,
+      verifyOtp: mocks.verifyOtp,
     },
   },
 }));
@@ -148,6 +156,31 @@ function Probe() {
       >
         update-password
       </button>
+      <button
+        onClick={() =>
+          void auth
+            .requestPasswordReset('member@example.com')
+            .then((outcome) => setResult(outcome.status))
+        }
+      >
+        request-reset
+      </button>
+      <button
+        onClick={() =>
+          void auth.verifyRecoveryToken('token-hash').then(({ error }) => setResult(error ?? 'ok'))
+        }
+      >
+        verify-recovery
+      </button>
+      <button
+        onClick={() =>
+          void auth
+            .completePasswordReset('NewPassw0rd!')
+            .then(({ error }) => setResult(error ?? 'ok'))
+        }
+      >
+        complete-reset
+      </button>
       <div data-testid="result">{result}</div>
     </div>
   );
@@ -172,6 +205,10 @@ describe('AuthProvider', () => {
     mocks.syncPendingGoogleAuthSession.mockClear();
     mocks.updateUser.mockReset();
     mocks.updateUser.mockResolvedValue({ error: null });
+    mocks.resetPasswordForEmail.mockReset();
+    mocks.resetPasswordForEmail.mockResolvedValue({ error: null });
+    mocks.verifyOtp.mockReset();
+    mocks.verifyOtp.mockResolvedValue({ error: null });
   });
 
   it('bootstraps the session and profile from getSession', async () => {
@@ -363,6 +400,59 @@ describe('AuthProvider', () => {
         error: { code: 'weak_password', message: 'Password is too weak.' },
       });
       expect(await updatePassword()).toBe('Password is too weak.');
+    });
+  });
+
+  describe('password recovery', () => {
+    async function run(button: string) {
+      render(
+        <AuthProvider>
+          <Probe />
+        </AuthProvider>,
+      );
+      fireEvent.click(screen.getByText(button));
+      await waitFor(() => expect(screen.getByTestId('result').textContent).not.toBe(''));
+      return screen.getByTestId('result').textContent;
+    }
+
+    it('requests a recovery email and reports it as sent', async () => {
+      expect(await run('request-reset')).toBe('sent');
+      expect(mocks.resetPasswordForEmail).toHaveBeenCalledWith('member@example.com', {});
+    });
+
+    it('reports a rate-limited recovery request', async () => {
+      mocks.resetPasswordForEmail.mockResolvedValue({
+        error: { code: 'over_email_send_rate_limit', message: 'Too many' },
+      });
+      expect(await run('request-reset')).toBe('rate_limited');
+    });
+
+    it('verifies a recovery link by its token hash', async () => {
+      expect(await run('verify-recovery')).toBe('ok');
+      expect(mocks.verifyOtp).toHaveBeenCalledWith({ token_hash: 'token-hash', type: 'recovery' });
+    });
+
+    it('explains an expired or used recovery link', async () => {
+      mocks.verifyOtp.mockResolvedValue({ error: { code: 'otp_expired', message: 'expired' } });
+      expect(await run('verify-recovery')).toBe(
+        'This reset link has expired or has already been used.',
+      );
+    });
+
+    it('sets the new password, then signs out every other session', async () => {
+      expect(await run('complete-reset')).toBe('ok');
+      expect(mocks.updateUser).toHaveBeenCalledWith({ password: 'NewPassw0rd!' });
+      expect(mocks.signOut).toHaveBeenCalledWith({ scope: 'others' });
+    });
+
+    it('keeps other sessions when the new password is refused', async () => {
+      mocks.updateUser.mockResolvedValue({
+        error: { code: 'same_password', message: 'same' },
+      });
+      expect(await run('complete-reset')).toBe(
+        'Your new password must be different from your current password.',
+      );
+      expect(mocks.signOut).not.toHaveBeenCalled();
     });
   });
 });

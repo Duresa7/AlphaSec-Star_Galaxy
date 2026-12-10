@@ -1,7 +1,14 @@
-import { useState, useCallback, type FormEvent } from 'react';
+import { useState, useCallback, useEffect, type FormEvent } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 
-type Mode = 'login' | 'signup';
+export type AuthFormMode = 'login' | 'signup' | 'forgot';
+
+// Matches the auth backend's minimum interval between emails to one address.
+const RESET_EMAIL_COOLDOWN_SECONDS = 60;
+const RESET_EMAIL_SENT_MESSAGE =
+  "If an account exists for that email, we've sent a link to reset your password. If you signed up with Google, use Continue with Google instead.";
+const RESET_EMAIL_RATE_LIMITED_MESSAGE =
+  'Too many reset emails have been requested. Please wait a few minutes and try again.';
 
 const PASSWORD_RULES = [
   { test: (p: string) => p.length >= 8, label: '8+ characters' },
@@ -33,25 +40,28 @@ export function validateSignupSubmission({
     return { error: null, displayName: normalizedDisplayName };
   }
 
-  const nextPassword = password ?? '';
-  const failedRules = PASSWORD_RULES.filter((r) => !r.test(nextPassword));
-  if (failedRules.length > 0) {
-    return {
-      error: `Password requires: ${failedRules.map((r) => r.label).join(', ')}`,
-      displayName: null,
-    };
-  }
-
-  if (nextPassword !== (confirmPassword ?? '')) {
-    return { error: 'Passwords do not match', displayName: null };
+  const passwordError = validateNewPassword(password ?? '', confirmPassword ?? '');
+  if (passwordError) {
+    return { error: passwordError, displayName: null };
   }
 
   return { error: null, displayName: normalizedDisplayName };
 }
 
-export function useAuthForm(onSuccess: () => void) {
-  const { signIn, signUp, signInWithGoogle } = useAuth();
-  const [mode, setMode] = useState<Mode>('login');
+export function validateNewPassword(password: string, confirmPassword: string): string | null {
+  const failedRules = PASSWORD_RULES.filter((r) => !r.test(password));
+  if (failedRules.length > 0) {
+    return `Password requires: ${failedRules.map((r) => r.label).join(', ')}`;
+  }
+  if (password !== confirmPassword) {
+    return 'Passwords do not match';
+  }
+  return null;
+}
+
+export function useAuthForm(onSuccess: () => void, initialMode: AuthFormMode = 'login') {
+  const { signIn, signUp, signInWithGoogle, requestPasswordReset } = useAuth();
+  const [mode, setMode] = useState<AuthFormMode>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -61,6 +71,17 @@ export function useAuthForm(onSuccess: () => void) {
   const [submitting, setSubmitting] = useState(false);
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [resetCooldown, setResetCooldown] = useState(0);
+
+  const coolingDown = resetCooldown > 0;
+  useEffect(() => {
+    if (!coolingDown) return;
+    const interval = window.setInterval(
+      () => setResetCooldown((seconds) => Math.max(0, seconds - 1)),
+      1000,
+    );
+    return () => window.clearInterval(interval);
+  }, [coolingDown]);
 
   const resetForm = useCallback((options?: { keepSuccessMessage?: boolean }) => {
     setEmail('');
@@ -75,7 +96,7 @@ export function useAuthForm(onSuccess: () => void) {
   }, []);
 
   const switchMode = useCallback(
-    (newMode: Mode, options?: { keepSuccessMessage?: boolean }) => {
+    (newMode: AuthFormMode, options?: { keepSuccessMessage?: boolean }) => {
       setMode(newMode);
       resetForm(options);
     },
@@ -105,7 +126,7 @@ export function useAuthForm(onSuccess: () => void) {
     setGoogleSubmitting(true);
     try {
       const { error: err } = await signInWithGoogle({
-        mode,
+        mode: mode === 'signup' ? 'signup' : 'login',
         displayName: validatedSignup.displayName ?? undefined,
         galaxyMapRequested: mode === 'signup' ? galaxyMapRequested : undefined,
         redirectTo: window.location.href,
@@ -145,7 +166,17 @@ export function useAuthForm(onSuccess: () => void) {
 
     setSubmitting(true);
     try {
-      if (mode === 'login') {
+      if (mode === 'forgot') {
+        const outcome = await requestPasswordReset(email);
+        if (outcome.status === 'sent') {
+          setSuccessMessage(RESET_EMAIL_SENT_MESSAGE);
+          setResetCooldown(RESET_EMAIL_COOLDOWN_SECONDS);
+        } else {
+          setError(
+            outcome.status === 'rate_limited' ? RESET_EMAIL_RATE_LIMITED_MESSAGE : outcome.error,
+          );
+        }
+      } else if (mode === 'login') {
         const { error: err } = await signIn(email, password);
         if (err) {
           setError(err);
@@ -189,6 +220,7 @@ export function useAuthForm(onSuccess: () => void) {
     submitting,
     googleSubmitting,
     successMessage,
+    resetCooldown,
     passwordStrength,
     switchMode,
     handleGoogleAuth,

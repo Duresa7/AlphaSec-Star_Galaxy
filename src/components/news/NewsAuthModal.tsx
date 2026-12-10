@@ -29,27 +29,35 @@ export function NewsAuthModal({ open, onClose }: NewsAuthModalProps) {
 
         <p className="news-auth__eyebrow">AlphaSec United</p>
         <h2 className="news-auth__title">
-          {f.mode === 'login' ? 'Sign in to continue' : 'Create your account'}
+          {f.mode === 'login'
+            ? 'Sign in to continue'
+            : f.mode === 'signup'
+              ? 'Create your account'
+              : 'Reset your password'}
         </h2>
         <p className="news-auth__subtitle">
           {f.mode === 'login'
             ? 'Sign in to like articles and join the conversation.'
-            : 'Join the community to interact with articles.'}
+            : f.mode === 'signup'
+              ? 'Join the community to interact with articles.'
+              : "Enter your email and we'll send you a link to choose a new password."}
         </p>
 
         {f.successMessage && <div className="news-auth__success">{f.successMessage}</div>}
 
         {f.error && <div className="news-auth__error">{f.error}</div>}
 
-        <GoogleAuthButton
-          mode={f.mode}
-          loading={f.googleSubmitting}
-          disabled={f.submitting || f.googleSubmitting}
-          onClick={f.handleGoogleAuth}
-          containerClassName="news-auth__oauth"
-          buttonClassName="news-auth__oauth-button"
-          dividerClassName="news-auth__divider"
-        />
+        {f.mode !== 'forgot' && (
+          <GoogleAuthButton
+            mode={f.mode}
+            loading={f.googleSubmitting}
+            disabled={f.submitting || f.googleSubmitting}
+            onClick={f.handleGoogleAuth}
+            containerClassName="news-auth__oauth"
+            buttonClassName="news-auth__oauth-button"
+            dividerClassName="news-auth__divider"
+          />
+        )}
 
         <form onSubmit={f.handleSubmit} className="news-auth__form">
           {f.mode === 'signup' && (
@@ -81,40 +89,51 @@ export function NewsAuthModal({ open, onClose }: NewsAuthModalProps) {
             />
           </div>
 
-          <div className="news-auth__field">
-            <label className="news-auth__label">Password</label>
-            <input
-              type="password"
-              value={f.password}
-              onChange={(e) => f.setPassword(e.target.value)}
-              className="news-auth__input"
-              placeholder={
-                f.mode === 'signup' ? 'Min 8 chars, mixed case, digit, special' : 'Your password'
-              }
-              required
-            />
-            {f.mode === 'signup' && f.password.length > 0 && (
-              <div className="news-auth__strength">
-                <div className="news-auth__strength-bar">
-                  <div
-                    className="news-auth__strength-fill"
-                    style={{
-                      width: `${(f.passwordStrength / PASSWORD_RULES.length) * 100}%`,
-                      background:
-                        f.passwordStrength <= 2
-                          ? '#dc3545'
-                          : f.passwordStrength <= 4
-                            ? '#f0ad4e'
-                            : '#1a73e8',
-                    }}
-                  />
+          {f.mode !== 'forgot' && (
+            <div className="news-auth__field">
+              <label className="news-auth__label">Password</label>
+              <input
+                type="password"
+                value={f.password}
+                onChange={(e) => f.setPassword(e.target.value)}
+                className="news-auth__input"
+                placeholder={
+                  f.mode === 'signup' ? 'Min 8 chars, mixed case, digit, special' : 'Your password'
+                }
+                required
+              />
+              {f.mode === 'signup' && f.password.length > 0 && (
+                <div className="news-auth__strength">
+                  <div className="news-auth__strength-bar">
+                    <div
+                      className="news-auth__strength-fill"
+                      style={{
+                        width: `${(f.passwordStrength / PASSWORD_RULES.length) * 100}%`,
+                        background:
+                          f.passwordStrength <= 2
+                            ? '#dc3545'
+                            : f.passwordStrength <= 4
+                              ? '#f0ad4e'
+                              : '#1a73e8',
+                      }}
+                    />
+                  </div>
+                  <span className="news-auth__strength-label">
+                    {f.passwordStrength <= 2 ? 'Weak' : f.passwordStrength <= 4 ? 'Fair' : 'Strong'}
+                  </span>
                 </div>
-                <span className="news-auth__strength-label">
-                  {f.passwordStrength <= 2 ? 'Weak' : f.passwordStrength <= 4 ? 'Fair' : 'Strong'}
-                </span>
-              </div>
-            )}
-          </div>
+              )}
+              {f.mode === 'login' && (
+                <button
+                  type="button"
+                  className="news-auth__forgot"
+                  onClick={() => f.switchMode('forgot')}
+                >
+                  Forgot password?
+                </button>
+              )}
+            </div>
+          )}
 
           {f.mode === 'signup' && (
             <div className="news-auth__field">
@@ -132,10 +151,20 @@ export function NewsAuthModal({ open, onClose }: NewsAuthModalProps) {
 
           <button
             type="submit"
-            disabled={f.submitting || f.googleSubmitting}
+            disabled={
+              f.submitting || f.googleSubmitting || (f.mode === 'forgot' && f.resetCooldown > 0)
+            }
             className="news-auth__submit"
           >
-            {f.submitting ? 'Please wait...' : f.mode === 'login' ? 'Sign In' : 'Create Account'}
+            {f.submitting
+              ? 'Please wait...'
+              : f.mode === 'login'
+                ? 'Sign In'
+                : f.mode === 'signup'
+                  ? 'Create Account'
+                  : f.resetCooldown > 0
+                    ? `Send again in ${f.resetCooldown}s`
+                    : 'Send reset link'}
           </button>
         </form>
 
@@ -147,11 +176,18 @@ export function NewsAuthModal({ open, onClose }: NewsAuthModalProps) {
                 Sign Up
               </button>
             </>
-          ) : (
+          ) : f.mode === 'signup' ? (
             <>
               Already have an account?{' '}
               <button type="button" onClick={() => f.switchMode('login')}>
                 Sign In
+              </button>
+            </>
+          ) : (
+            <>
+              Remembered it?{' '}
+              <button type="button" onClick={() => f.switchMode('login')}>
+                Back to sign in
               </button>
             </>
           )}

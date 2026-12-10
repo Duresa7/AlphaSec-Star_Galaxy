@@ -1703,6 +1703,24 @@
   text-decoration: underline;
 }
 
+.news-auth__forgot {
+  align-self: flex-end;
+  margin-top: 6px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--news-text);
+  font-family: var(--news-font-ui);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.news-auth__forgot:hover {
+  opacity: 1;
+}
+
 /* ── Like Button ──────────────────────────────────────────── */
 
 .like-btn {

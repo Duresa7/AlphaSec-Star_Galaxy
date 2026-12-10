@@ -10,6 +10,7 @@ const ROUTE_TITLES = [
   { path: '/map-loading', title: 'Loading Map' },
   { path: '/map', title: 'Map' },
   { path: '/settings', title: 'Settings' },
+  { path: '/reset-password', title: 'Reset Password' },
   { path: '/admin/audit', title: 'Audit Log' },
   { path: '/admin/users', title: 'User Management' },
   { path: '/admin', title: 'Admin' },
