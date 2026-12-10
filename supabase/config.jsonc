@@ -17,14 +17,15 @@
     "shadow_port": 54320,
     "major_version": 17,
     // The migrations folder starts from a schema that already existed, so the stack loads that
-    // baseline first and then every migration in order, as seed files. Migrations stay disabled so
-    // the CLI never treats this local setup as a source for pushing to production.
+    // baseline first, then every migration in order, then the changes production has outside the
+    // migration history, all as seed files. Migrations stay disabled so the CLI never treats this
+    // local setup as a source for pushing to production.
     "migrations": {
       "enabled": false,
     },
     "seed": {
       "enabled": true,
-      "sql_paths": ["./baseline.sql", "./migrations/*.sql", "./seed.sql"],
+      "sql_paths": ["./baseline.sql", "./migrations/*.sql", "./production_drift.sql", "./seed.sql"],
     },
   },
 

@@ -37,7 +37,7 @@ npm run local:stop    # stop the stack
 
 The first `npx playwright install chromium` downloads the test browser.
 
-- **Schema:** `supabase/baseline.sql` (the schema before the first recorded migration), then every file in `supabase/migrations`, then `supabase/seed.sql`.
+- **Schema:** `supabase/baseline.sql` (the schema before the first recorded migration), then every file in `supabase/migrations`, then `supabase/production_drift.sql` (changes production has that no migration records), then `supabase/seed.sql`.
 - **Test accounts:** `member@`, `galaxy-member@`, `admin@` and `bossman@example.com` with the password `LocalPassw0rd!`, plus `google-member@example.com`, which has only a Google identity.
 - **Email:** every email the stack sends is caught by Mailpit at http://127.0.0.1:54324. Tests read it through `e2e/support/mailpit.ts`.
 - **Auth settings:** `supabase/config.jsonc` mirrors production's password rules, current-password and reauthentication requirements, link expiry, email interval and password-changed notification. CAPTCHA uses Cloudflare's official Turnstile test keys.
