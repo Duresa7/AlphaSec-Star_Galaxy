@@ -1,0 +1,108 @@
+{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  // Local-only stack for development and end-to-end tests. Production is configured in the
+  // Supabase dashboard; nothing in this file is pushed to it.
+  "project_id": "alphasec-star-galaxy",
+
+  "api": {
+    "enabled": true,
+    "port": 54321,
+    "schemas": ["public", "graphql_public"],
+    "extra_search_path": ["public", "extensions"],
+    "max_rows": 1000,
+  },
+
+  "db": {
+    "port": 54322,
+    "shadow_port": 54320,
+    "major_version": 17,
+    // The migrations folder starts from a schema that already existed, so the stack loads that
+    // baseline first, then every migration in order, then the changes production has outside the
+    // migration history, all as seed files. Migrations stay disabled so the CLI never treats this
+    // local setup as a source for pushing to production.
+    "migrations": {
+      "enabled": false,
+    },
+    "seed": {
+      "enabled": true,
+      "sql_paths": ["./baseline.sql", "./migrations/*.sql", "./production_drift.sql", "./seed.sql"],
+    },
+  },
+
+  "realtime": {
+    "enabled": true,
+  },
+
+  "studio": {
+    "enabled": true,
+    "port": 54323,
+    "api_url": "http://127.0.0.1",
+  },
+
+  // Mailpit catches every email the stack sends: http://127.0.0.1:54324
+  "local_smtp": {
+    "enabled": true,
+    "port": 54324,
+  },
+
+  "storage": {
+    "enabled": true,
+    "file_size_limit": "50MiB",
+  },
+
+  "auth": {
+    "enabled": true,
+    // The app served by `npm run dev:local` and the Playwright tests.
+    "site_url": "http://127.0.0.1:5180",
+    "additional_redirect_urls": ["http://127.0.0.1:5180/**", "http://localhost:5180/**"],
+    "jwt_expiry": 3600,
+    "enable_refresh_token_rotation": true,
+    "refresh_token_reuse_interval": 10,
+    "enable_signup": true,
+    "enable_anonymous_sign_ins": false,
+    "enable_manual_linking": false,
+
+    // Mirrors production.
+    "minimum_password_length": 8,
+    "password_requirements": "lower_upper_letters_digits_symbols",
+
+    // Cloudflare's official always-pass Turnstile test secret. Switched on by the CAPTCHA work.
+    "captcha": {
+      "enabled": false,
+      "provider": "turnstile",
+      "secret": "1x0000000000000000000000000000000AA",
+    },
+
+    "email": {
+      "enabled": true,
+      "double_confirm_changes": true,
+      // Mirrors production.
+      "enable_confirmations": true,
+      "secure_password_change": true,
+      "require_current_password": true,
+      "max_frequency": "60s",
+      "otp_length": 6,
+      "otp_expiry": 3600,
+      "notification": {
+        "password_changed": {
+          "enabled": true,
+        },
+      },
+    },
+
+    "sms": {
+      "enabled": false,
+    },
+  },
+
+  "edge_runtime": {
+    "enabled": true,
+    "policy": "per_worker",
+    "inspector_port": 8083,
+    "deno_version": 2,
+  },
+
+  "analytics": {
+    "enabled": false,
+  },
+}
