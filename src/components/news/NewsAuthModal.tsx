@@ -1,3 +1,4 @@
+import { CaptchaCheck } from '@/components/auth/CaptchaCheck';
 import { useAuthForm, PASSWORD_RULES } from '@/hooks/useAuthForm';
 import { GoogleAuthButton } from '@/components/auth/GoogleAuthButton';
 
@@ -148,6 +149,8 @@ export function NewsAuthModal({ open, onClose }: NewsAuthModalProps) {
               />
             </div>
           )}
+
+          <CaptchaCheck captcha={f.captcha} />
 
           <button type="submit" disabled={f.submitDisabled} className="news-auth__submit">
             {f.submitLabel}

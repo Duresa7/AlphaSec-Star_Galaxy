@@ -3,6 +3,9 @@ import type { UserRole } from '../../src/types';
 import { accounts, SEEDED_PASSWORD } from './accounts';
 
 const url = () => process.env.VITE_SUPABASE_URL!;
+
+// The token Cloudflare's Turnstile test widget hands out; the local stack's test secret accepts it.
+export const TEST_CAPTCHA_TOKEN = 'XXXX.DUMMY.TOKEN.XXXX';
 const clientOptions = { auth: { persistSession: false, autoRefreshToken: false } };
 
 export function anonClient(): SupabaseClient {
@@ -16,7 +19,11 @@ function adminClient(): SupabaseClient {
 
 export async function signedInClient(email: string, password = SEEDED_PASSWORD) {
   const client = anonClient();
-  const { error } = await client.auth.signInWithPassword({ email, password });
+  const { error } = await client.auth.signInWithPassword({
+    email,
+    password,
+    options: { captchaToken: TEST_CAPTCHA_TOKEN },
+  });
   if (error) throw error;
   return client;
 }

@@ -51,8 +51,13 @@ export interface AuthContextValue {
     password: string,
     displayName: string,
     galaxyMapRequested?: boolean,
+    captchaToken?: string,
   ) => Promise<{ error: string | null }>;
-  signIn: (email: string, password: string) => Promise<{ error: string | null }>;
+  signIn: (
+    email: string,
+    password: string,
+    captchaToken?: string,
+  ) => Promise<{ error: string | null }>;
   signInWithGoogle: (options: GoogleSignInOptions) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -61,7 +66,10 @@ export interface AuthContextValue {
     newPassword: string,
     currentPassword: string,
   ) => Promise<{ error: string | null }>;
-  requestPasswordReset: (email: string) => Promise<PasswordResetRequestOutcome>;
+  requestPasswordReset: (
+    email: string,
+    captchaToken?: string,
+  ) => Promise<PasswordResetRequestOutcome>;
   verifyRecoveryToken: (tokenHash: string) => Promise<RecoveryTokenOutcome>;
   completePasswordReset: (newPassword: string) => Promise<PasswordResetCompletion>;
   deleteAccount: () => Promise<{ error: string | null }>;
@@ -84,6 +92,12 @@ const PASSWORD_UPDATE_ERROR_MESSAGES: Record<string, string> = {
 
 export function describePasswordUpdateError(error: Pick<AuthError, 'code' | 'message'>): string {
   return (error.code && PASSWORD_UPDATE_ERROR_MESSAGES[error.code]) || error.message;
+}
+
+export function describeCaptchaProtectedError(error: Pick<AuthError, 'code' | 'message'>): string {
+  return error.code === 'captcha_failed'
+    ? 'The security check failed. Please try again.'
+    : error.message;
 }
 
 export function getProfileFetchMode({
