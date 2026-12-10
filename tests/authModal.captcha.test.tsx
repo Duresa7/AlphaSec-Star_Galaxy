@@ -104,13 +104,13 @@ describe.each(modals)('Security check in the %s', (_name, Modal) => {
     fireEvent.click(submitButton('Create Account'));
 
     await waitFor(() =>
-      expect(mocks.signUp).toHaveBeenCalledWith(
-        'new@example.com',
-        'NewPassw0rd!',
-        'New Member',
-        false,
-        'token-1',
-      ),
+      expect(mocks.signUp).toHaveBeenCalledWith({
+        email: 'new@example.com',
+        password: 'NewPassw0rd!',
+        displayName: 'New Member',
+        galaxyMapRequested: false,
+        captchaToken: 'token-1',
+      }),
     );
   });
 

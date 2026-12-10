@@ -187,13 +187,13 @@ export function useAuthForm(onSuccess: () => void, initialMode: AuthFormMode = '
         }
         onSuccess();
       } else {
-        const { error: err } = await signUp(
+        const { error: err } = await signUp({
           email,
           password,
-          validatedSignup.displayName!,
+          displayName: validatedSignup.displayName!,
           galaxyMapRequested,
-          token,
-        );
+          captchaToken: token,
+        });
         if (err) {
           setError(err);
           return;

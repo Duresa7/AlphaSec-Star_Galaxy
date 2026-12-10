@@ -201,7 +201,12 @@ function Probe() {
       <button
         onClick={() =>
           void auth
-            .signUp('new@example.com', 'NewPassw0rd!', 'New Member', false, 'captcha-token')
+            .signUp({
+              email: 'new@example.com',
+              password: 'NewPassw0rd!',
+              displayName: 'New Member',
+              captchaToken: 'captcha-token',
+            })
             .then(({ error }) => setResult(error ?? 'ok'))
         }
       >

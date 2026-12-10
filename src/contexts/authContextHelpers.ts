@@ -37,6 +37,14 @@ export type RecoveryTokenOutcome =
 export type PasswordResetCompletion =
   { error: string } | { error: null; otherSessionsSignedOut: boolean };
 
+export interface SignUpRequest {
+  email: string;
+  password: string;
+  displayName: string;
+  galaxyMapRequested?: boolean;
+  captchaToken?: string;
+}
+
 export interface AuthContextValue {
   session: Session | null;
   profile: UserProfile | null;
@@ -46,13 +54,7 @@ export interface AuthContextValue {
   profileRefreshing: boolean;
   profileError: string | null;
   supabaseConfigured: boolean;
-  signUp: (
-    email: string,
-    password: string,
-    displayName: string,
-    galaxyMapRequested?: boolean,
-    captchaToken?: string,
-  ) => Promise<{ error: string | null }>;
+  signUp: (signUp: SignUpRequest) => Promise<{ error: string | null }>;
   signIn: (
     email: string,
     password: string,

@@ -9,6 +9,7 @@ import {
   syncPendingGoogleAuthSession,
   type AuthResolutionEvent,
   type GoogleSignInOptions,
+  type SignUpRequest,
   type PasswordResetCompletion,
   type PasswordResetRequestOutcome,
   type ProfileFetchMode,
@@ -209,13 +210,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [session, fetchProfile]);
 
   const signUp = useCallback(
-    async (
-      email: string,
-      password: string,
-      displayName: string,
-      galaxyMapRequested?: boolean,
-      captchaToken?: string,
-    ) => {
+    async ({ email, password, displayName, galaxyMapRequested, captchaToken }: SignUpRequest) => {
       if (!supabaseConfigured) return { error: 'Supabase is not configured' };
       try {
         const { error } = await withTimeout(
