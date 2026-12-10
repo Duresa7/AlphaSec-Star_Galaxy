@@ -23,7 +23,7 @@ The application is built with React, TypeScript, Vite, Three.js, React Three Fib
 
 ## Local Backend and End-to-End Tests
 
-A local copy of the Supabase backend runs in Docker, so auth and database changes can be tested without touching production. It never reads the production `.env`.
+A local copy of the Supabase backend runs in Docker, so auth and database changes can be tested without touching production. Its settings live in the gitignored `.env.localstack.local`, which overrides `.env`, and `dev:local` refuses to start unless the Supabase URL is local.
 
 Requires Docker.
 

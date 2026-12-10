@@ -1,31 +1,34 @@
 // Reads emails captured by the local stack's Mailpit (https://mailpit.axllent.org/docs/api-v1/).
 export interface MailpitMessage {
-  ID: string;
   Subject: string;
   HTML: string;
-  Text: string;
 }
 
-const mailpitUrl = () => process.env.MAILPIT_URL ?? 'http://127.0.0.1:54324';
+const EMAIL_TIMEOUT_MS = 10_000;
 
-async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(`${mailpitUrl()}${path}`);
-  if (!response.ok) throw new Error(`Mailpit ${path} returned ${response.status}`);
-  return (await response.json()) as T;
+async function mailpit(path: string, method = 'GET'): Promise<Response> {
+  const response = await fetch(`${process.env.MAILPIT_URL}${path}`, { method });
+  if (!response.ok) throw new Error(`Mailpit ${method} ${path} returned ${response.status}`);
+  return response;
 }
 
-// Waits for the newest email sent to `address`.
-export async function waitForEmailTo(address: string, timeoutMs = 10_000): Promise<MailpitMessage> {
+export async function deleteAllEmails(): Promise<void> {
+  await mailpit('/api/v1/messages', 'DELETE');
+}
+
+export async function waitForEmailTo(address: string): Promise<MailpitMessage> {
   const query = encodeURIComponent(`to:"${address}"`);
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + EMAIL_TIMEOUT_MS;
 
   while (Date.now() < deadline) {
-    const { messages } = await getJson<{ messages: { ID: string }[] }>(
-      `/api/v1/search?query=${query}&limit=1`,
-    );
-    if (messages.length > 0) return getJson<MailpitMessage>(`/api/v1/message/${messages[0].ID}`);
+    const search = await mailpit(`/api/v1/search?query=${query}&limit=1`);
+    const { messages } = (await search.json()) as { messages: { ID: string }[] };
+    if (messages.length > 0) {
+      const message = await mailpit(`/api/v1/message/${messages[0].ID}`);
+      return (await message.json()) as MailpitMessage;
+    }
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
 
-  throw new Error(`No email to ${address} within ${timeoutMs}ms`);
+  throw new Error(`No email to ${address} within ${EMAIL_TIMEOUT_MS}ms`);
 }

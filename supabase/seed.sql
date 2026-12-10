@@ -3,14 +3,14 @@
 
 begin;
 
-with accounts (id, email, display_name, provider) as (
-  values
-    ('00000000-0000-4000-8000-000000000001'::uuid, 'member@example.com', 'Test Member', 'email'),
-    ('00000000-0000-4000-8000-000000000002'::uuid, 'galaxy-member@example.com', 'Test Galaxy Member', 'email'),
-    ('00000000-0000-4000-8000-000000000003'::uuid, 'admin@example.com', 'Test Admin', 'email'),
-    ('00000000-0000-4000-8000-000000000004'::uuid, 'bossman@example.com', 'Test Bossman', 'email'),
-    ('00000000-0000-4000-8000-000000000005'::uuid, 'google-member@example.com', 'Test Google Member', 'google')
-)
+create temp table seed_accounts (id, email, display_name, role, provider, provider_id) on commit drop as
+values
+  ('00000000-0000-4000-8000-000000000001'::uuid, 'member@example.com', 'Test Member', 'user', 'email', null),
+  ('00000000-0000-4000-8000-000000000002'::uuid, 'galaxy-member@example.com', 'Test Galaxy Member', 'galaxy_user', 'email', null),
+  ('00000000-0000-4000-8000-000000000003'::uuid, 'admin@example.com', 'Test Admin', 'admin', 'email', null),
+  ('00000000-0000-4000-8000-000000000004'::uuid, 'bossman@example.com', 'Test Bossman', 'bossman', 'email', null),
+  ('00000000-0000-4000-8000-000000000005'::uuid, 'google-member@example.com', 'Test Google Member', 'user', 'google', '100000000000000000005');
+
 insert into auth.users (
   instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
   raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
@@ -25,27 +25,21 @@ select
   jsonb_build_object('display_name', display_name),
   now(), now(),
   '', '', '', '', '', '', '', ''
-from accounts;
+from seed_accounts;
 
 insert into auth.identities (id, user_id, provider_id, provider, identity_data, last_sign_in_at, created_at, updated_at)
 select
-  gen_random_uuid(),
-  u.id,
-  case when u.raw_app_meta_data ->> 'provider' = 'google' then '100000000000000000005' else u.id::text end,
-  u.raw_app_meta_data ->> 'provider',
-  jsonb_build_object(
-    'sub', case when u.raw_app_meta_data ->> 'provider' = 'google' then '100000000000000000005' else u.id::text end,
-    'email', u.email,
-    'email_verified', true
-  ),
+  gen_random_uuid(), id, coalesce(provider_id, id::text), provider,
+  jsonb_build_object('sub', coalesce(provider_id, id::text), 'email', email, 'email_verified', true),
   now(), now(), now()
-from auth.users u
-where u.id::text like '00000000-0000-4000-8000-%';
+from seed_accounts;
 
+-- Profiles are created by the on_auth_user_created trigger with the 'user' role.
 set local app.allow_profile_role_update = 'true';
 
-update public.profiles set role = 'galaxy_user' where id = '00000000-0000-4000-8000-000000000002';
-update public.profiles set role = 'admin' where id = '00000000-0000-4000-8000-000000000003';
-update public.profiles set role = 'bossman' where id = '00000000-0000-4000-8000-000000000004';
+update public.profiles p
+set role = a.role
+from seed_accounts a
+where p.id = a.id and a.role <> 'user';
 
 commit;
