@@ -18,6 +18,8 @@ interface AccountSettingsSectionProps {
   onEmailSubmit: FormEventHandler<HTMLFormElement>;
   emailSaving: boolean;
   emailMsg: SettingsMessage;
+  currentPassword: string;
+  onCurrentPasswordChange: ChangeEventHandler<HTMLInputElement>;
   newPassword: string;
   confirmPassword: string;
   onNewPasswordChange: ChangeEventHandler<HTMLInputElement>;
@@ -57,6 +59,8 @@ export function AccountSettingsSection({
   onEmailSubmit,
   emailSaving,
   emailMsg,
+  currentPassword,
+  onCurrentPasswordChange,
   newPassword,
   confirmPassword,
   onNewPasswordChange,
@@ -133,6 +137,18 @@ export function AccountSettingsSection({
           <h3 className="settings-page__section-title">Change Password</h3>
           <MessageBanner message={passwordMsg} />
           <form onSubmit={onPasswordSubmit} className="settings-page__form">
+            <div className="settings-page__field">
+              <label className="settings-page__label">Current Password</label>
+              <input
+                type="password"
+                value={currentPassword}
+                onChange={onCurrentPasswordChange}
+                className="settings-page__input"
+                placeholder="Your current password"
+                autoComplete="current-password"
+                required
+              />
+            </div>
             <div className="settings-page__field">
               <label className="settings-page__label">New Password</label>
               <input

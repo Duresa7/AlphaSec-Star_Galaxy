@@ -8,6 +8,7 @@ import type {
   Faction,
   Planet,
   AuditAction,
+  SelfServiceAuditAction,
   AuditLogEntry,
   UserManagementProfile,
   ShipModelType,
@@ -399,6 +400,18 @@ export async function logAction(
     entity_id: entityId,
     entity_name: entityName,
     details: details ?? null,
+  });
+  if (error) logger.error('Failed to log audit action:', error);
+}
+
+export async function logOwnAction(
+  action: SelfServiceAuditAction,
+  details?: Record<string, unknown>,
+): Promise<void> {
+  if (!supabaseConfigured) return;
+  const { error } = await supabase.rpc('log_own_action', {
+    p_action: action,
+    p_details: details ?? null,
   });
   if (error) logger.error('Failed to log audit action:', error);
 }
