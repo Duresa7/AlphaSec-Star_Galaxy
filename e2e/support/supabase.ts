@@ -24,17 +24,22 @@ export interface TestMember {
   id: string;
   email: string;
   password: string;
+  displayName: string;
 }
 
 // A confirmed member of their own, so a test can change their password freely.
 export async function createMember(): Promise<TestMember> {
   const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const member = { email: `member-${unique}@example.com`, password: SEEDED_PASSWORD };
+  const member = {
+    email: `member-${unique}@example.com`,
+    password: SEEDED_PASSWORD,
+    displayName: `Member ${unique}`,
+  };
   const { data, error } = await adminClient().auth.admin.createUser({
     email: member.email,
     password: member.password,
     email_confirm: true,
-    user_metadata: { display_name: `Member ${unique}` },
+    user_metadata: { display_name: member.displayName },
   });
   if (error) throw error;
   return { id: data.user.id, ...member };
@@ -52,4 +57,23 @@ export async function auditRowsFor(userId: string): Promise<AuditRow[]> {
   const { data, error } = await client.rpc('fetch_audit_logs_page', { p_limit: 100 });
   if (error) throw error;
   return (data as AuditRow[]).filter((row) => row.user_id === userId || row.entity_id === userId);
+}
+
+// A fresh account with a given role, promoted the way a bossman does it in the app.
+export async function createMemberWithRole(
+  role: 'user' | 'galaxy_user' | 'admin' | 'bossman',
+): Promise<TestMember> {
+  const member = await createMember();
+  if (role !== 'user') {
+    const bossman = await signedInClient(accounts.bossman.email);
+    const { error } = await bossman.rpc('set_user_role', { p_user_id: member.id, p_role: role });
+    if (error) throw error;
+  }
+  return member;
+}
+
+export async function accessTokenFor(email: string, password = SEEDED_PASSWORD): Promise<string> {
+  const client = await signedInClient(email, password);
+  const { data } = await client.auth.getSession();
+  return data.session!.access_token;
 }

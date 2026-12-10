@@ -20,6 +20,7 @@ import {
   fetchAuditLogPage,
   fetchAuditLogTotal,
   fetchUserManagementProfiles,
+  sendPasswordResetEmail,
   updateUserRole,
 } from '@/data/supabaseStorage';
 import { AuditLogTable } from '@/components/admin/AuditLogTable';
@@ -726,6 +727,7 @@ export function AdminPage() {
                   roleUpdating={roleUpdating}
                   isFiltered={isSearchActive || !!roleFilter}
                   onRoleChange={handleRoleChange}
+                  onSendResetEmail={sendPasswordResetEmail}
                 />
               </>
             )}

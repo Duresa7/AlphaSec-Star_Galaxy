@@ -170,6 +170,7 @@ export type AuditAction =
   | 'email_changed'
   | 'password_changed'
   | 'password_reset_completed'
+  | 'password_reset_sent'
   | 'account_deleted'
   | 'faction_created'
   | 'faction_updated'
