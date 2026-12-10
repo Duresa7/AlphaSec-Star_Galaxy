@@ -14,7 +14,7 @@ import {
 } from '@/components/news/settings/SettingsSectionNav';
 import { ThemeSettingsSection } from '@/components/news/settings/ThemeSettingsSection';
 import { useNewsThemeContext } from '@/components/news/theme/newsTheme';
-import { updateDisplayName, logAction, logOwnAction } from '@/data/supabaseStorage';
+import { updateDisplayName, logOwnAction } from '@/data/supabaseStorage';
 import { useAuth } from '@/hooks/useAuth';
 import { PASSWORD_RULES } from '@/hooks/useAuthForm';
 import { getUserIdentity } from '@/utils/getUserIdentity';
@@ -64,9 +64,7 @@ function SettingsPageContent() {
     if (error) {
       setDisplayNameMsg({ type: 'error', text: error });
     } else {
-      await logAction('display_name_changed', 'user', session.user.id, trimmed, {
-        previous: profile?.display_name,
-      });
+      await logOwnAction('display_name_changed', { previous: profile?.display_name });
       await refreshProfile();
       setDisplayNameMsg({ type: 'success', text: 'Display name updated.' });
     }

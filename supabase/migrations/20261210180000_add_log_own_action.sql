@@ -14,8 +14,12 @@ begin
     raise exception 'Not authenticated';
   end if;
 
-  if p_action is null
-     or p_action not in ('password_changed', 'email_changed', 'password_reset_completed') then
+  if p_action is null or p_action not in (
+    'password_changed',
+    'email_changed',
+    'password_reset_completed',
+    'display_name_changed'
+  ) then
     raise exception 'Action % cannot be recorded by members', p_action;
   end if;
 

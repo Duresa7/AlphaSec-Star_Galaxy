@@ -21,6 +21,21 @@ test.describe('log_own_action', () => {
     ]);
   });
 
+  test('records a display name change', async () => {
+    const member = await createMember();
+    const client = await signedInClient(member.email, member.password);
+
+    const { error } = await client.rpc('log_own_action', {
+      p_action: 'display_name_changed',
+      p_details: { previous: 'Earlier Name' },
+    });
+
+    expect(error).toBeNull();
+    expect(await auditRowsFor(member.id)).toEqual([
+      expect.objectContaining({ user_id: member.id, action: 'display_name_changed' }),
+    ]);
+  });
+
   test('refuses actions outside the allowlist', async () => {
     const member = await createMember();
     const client = await signedInClient(member.email, member.password);

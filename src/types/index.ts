@@ -178,7 +178,7 @@ export type AuditAction =
 // Actions members may record about their own account, through log_own_action.
 export type SelfServiceAuditAction = Extract<
   AuditAction,
-  'password_changed' | 'email_changed' | 'password_reset_completed'
+  'password_changed' | 'email_changed' | 'password_reset_completed' | 'display_name_changed'
 >;
 
 export interface AuditLogEntry {

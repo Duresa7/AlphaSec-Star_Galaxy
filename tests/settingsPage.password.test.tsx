@@ -117,6 +117,21 @@ describe('Settings password change', () => {
     expect(mocks.logAction).not.toHaveBeenCalled();
   });
 
+  it('records a display name change through the self-service audit function', async () => {
+    renderSettings();
+    fireEvent.change(screen.getByPlaceholderText('Your display name'), {
+      target: { value: 'Renamed Member' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Name' }));
+
+    await waitFor(() =>
+      expect(mocks.logOwnAction).toHaveBeenCalledWith('display_name_changed', {
+        previous: 'Test Member',
+      }),
+    );
+    expect(mocks.logAction).not.toHaveBeenCalled();
+  });
+
   it('keeps hiding the password section for Google-only accounts', () => {
     mocks.auth.session = sessionWithProviders(['google']);
     renderSettings();
