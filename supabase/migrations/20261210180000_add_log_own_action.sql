@@ -14,14 +14,25 @@ begin
     raise exception 'Not authenticated';
   end if;
 
-  if p_action not in ('password_changed', 'email_changed', 'password_reset_completed') then
+  if p_action is null
+     or p_action not in ('password_changed', 'email_changed', 'password_reset_completed') then
     raise exception 'Action % cannot be recorded by members', p_action;
   end if;
 
+  if p_details is not null
+     and (jsonb_typeof(p_details) <> 'object' or length(p_details::text) > 1024) then
+    raise exception 'Details must be a JSON object of at most 1024 characters';
+  end if;
+
   insert into public.audit_logs (user_id, action, entity_type, entity_id, entity_name, details)
-  select v_user_id, p_action, 'user', v_user_id::text, profiles.display_name, p_details
-  from public.profiles
-  where profiles.id = v_user_id;
+  values (
+    v_user_id,
+    p_action,
+    'user',
+    v_user_id::text,
+    coalesce((select display_name from public.profiles where id = v_user_id), ''),
+    p_details
+  );
 end;
 $$;
 

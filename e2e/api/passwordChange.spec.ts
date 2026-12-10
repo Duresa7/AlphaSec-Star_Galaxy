@@ -5,7 +5,7 @@ const NEW_PASSWORD = 'Changed-Passw0rd!';
 
 test('a password change needs the correct current password', async () => {
   const member = await createMember();
-  const { client } = await signedInClient(member.email, member.password);
+  const client = await signedInClient(member.email, member.password);
 
   const withoutCurrent = await client.auth.updateUser({ password: NEW_PASSWORD });
   expect(withoutCurrent.error?.code).toBe('current_password_required');
