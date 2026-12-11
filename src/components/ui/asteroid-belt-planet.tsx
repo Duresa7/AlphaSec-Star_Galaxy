@@ -26,6 +26,12 @@ type Hex = string;
 
 export type StippleMode = 'dither' | 'halftone' | 'none';
 
+/** "cratered" is a grey moon; "canyons" is a desert world of mesas, cliffs and winding canyons. */
+export type PlanetSurface = 'cratered' | 'canyons';
+
+/** A dark lane in the belt: [where, as a fraction across the belt; width; depth, 0..1]. */
+export type BeltGap = [number, number, number];
+
 export type BeltPlanetParams = {
   // ---- palette ------------------------------------------------------------
   /** The light colour: lit rock, dust and stars. */
@@ -40,6 +46,8 @@ export type BeltPlanetParams = {
   size: number;
 
   // ---- planet ----------------------------------------------------------------
+  /** What the ground looks like. */
+  surface: PlanetSurface;
   /** Crater count. 0 is a smooth ball, 2 is saturated. */
   craters: number;
   /** Depth of the crater relief in the lighting. */
@@ -52,6 +60,8 @@ export type BeltPlanetParams = {
   lightAngle: number;
   /** How far the light sits in front of the scene: 0 is side-lit with a deep terminator, 1 is nearly full. */
   lightFront: number;
+  /** Hazy glow along the planet's sunlit edge. 0 is airless. */
+  atmosphere: number;
 
   // ---- belt ------------------------------------------------------------------
   /** Inner edge of the belt, in planet radii. */
@@ -74,6 +84,10 @@ export type BeltPlanetParams = {
   haze: number;
   /** How strongly the belt shadows the planet. */
   beltShadow: number;
+  /** Dark lanes across the belt, at most six. */
+  gaps: BeltGap[];
+  /** Fine banding into many thin ringlets. 0 is a smooth belt, 1 is strongly banded. */
+  ringlets: number;
 
   // ---- motion ----------------------------------------------------------------
   /** Global time scale. 0 freezes the orbit. */
@@ -134,12 +148,14 @@ const BELT_PLANET_DEFAULTS: BeltPlanetParams = {
   center: [0.66, 0.47],
   size: 0.94,
 
+  surface: 'cratered',
   craters: 1,
   relief: 1,
   maria: 0.6,
   spin: 1,
   lightAngle: 140,
   lightFront: 0.22,
+  atmosphere: 0,
 
   beltInner: 1.22,
   beltOuter: 2.45,
@@ -151,6 +167,11 @@ const BELT_PLANET_DEFAULTS: BeltPlanetParams = {
   dust: 1,
   haze: 1,
   beltShadow: 0.85,
+  gaps: [
+    [0.38, 0.035, 0.45],
+    [0.63, 0.02, 0.3],
+  ],
+  ringlets: 0,
 
   speed: 1,
 
@@ -214,18 +235,35 @@ function rng(seed: number) {
 /** Orbital rate constant: rad/s at radius r is ORBIT_K * r^-1.5 (Kepler), so the inside laps the outside. */
 const ORBIT_K = 0.24;
 
-/** Radial density of the belt, 0..1: soft edges and two faint gaps. The shader uses the same curve. */
-function beltDensity(r: number, inner: number, outer: number) {
-  const t = (r - inner) / Math.max(outer - inner, 1e-3);
+const MAX_GAPS = 6;
+const RINGLET_FREQ = 34;
+
+function smoothstep(a: number, b: number, x: number) {
+  const u = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return u * u * (3 - 2 * u);
+}
+
+function hash11(n: number) {
+  const s = Math.sin(n * 12.9898) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+/** 0 or 1 in bands across the belt, from smoothed 1D noise: where the ringlets thin out. */
+function ringletBand(t: number) {
+  const x = t * RINGLET_FREQ;
+  const i = Math.floor(x);
+  const f = x - i;
+  const n = hash11(i) + (hash11(i + 1) - hash11(i)) * f * f * (3 - 2 * f);
+  return smoothstep(0.45, 0.62, n);
+}
+
+/** Radial density of the belt, 0..1: soft edges, dark gaps and ringlets. The shader uses the same curve. */
+function beltDensity(r: number, p: BeltPlanetParams) {
+  const t = (r - p.beltInner) / Math.max(p.beltOuter - p.beltInner, 1e-3);
   if (t < 0 || t > 1) return 0;
-  const ss = (a: number, b: number, x: number) => {
-    const u = Math.max(0, Math.min(1, (x - a) / (b - a)));
-    return u * u * (3 - 2 * u);
-  };
-  let e = ss(0, 0.12, t) * (1 - ss(0.72, 1, t));
-  e *= 1 - 0.45 * Math.exp(-(((t - 0.38) / 0.035) ** 2));
-  e *= 1 - 0.3 * Math.exp(-(((t - 0.63) / 0.02) ** 2));
-  return e;
+  let e = smoothstep(0, 0.12, t) * (1 - smoothstep(0.72, 1, t));
+  for (const [at, width, depth] of p.gaps) e *= 1 - depth * Math.exp(-(((t - at) / width) ** 2));
+  return e * (1 - p.ringlets * ringletBand(t));
 }
 
 /** Truncated power law: many small rocks, a handful of big ones. u in [0, 1). */
@@ -279,6 +317,7 @@ function dragStep(dx: number, dy: number, fling: number, tiltOffset: number): [n
 }
 
 const STIPPLES: StippleMode[] = ['dither', 'halftone', 'none'];
+const SURFACES: PlanetSurface[] = ['cratered', 'canyons'];
 
 /** Keep every numeric parameter in a range the shaders are tuned for. */
 function sanitize(p: BeltPlanetParams): BeltPlanetParams {
@@ -290,12 +329,14 @@ function sanitize(p: BeltPlanetParams): BeltPlanetParams {
     ...p,
     center: [c(p.center?.[0], -0.5, 1.5, D.center[0]), c(p.center?.[1], -0.5, 1.5, D.center[1])],
     size: c(p.size, 0.2, 2, D.size),
+    surface: SURFACES.includes(p.surface) ? p.surface : D.surface,
     craters: c(p.craters, 0, 2, D.craters),
     relief: c(p.relief, 0, 3, D.relief),
     maria: c(p.maria, 0, 1, D.maria),
     spin: c(p.spin, -10, 10, D.spin),
     lightAngle: c(p.lightAngle, -360, 360, D.lightAngle),
     lightFront: c(p.lightFront, 0, 2, D.lightFront),
+    atmosphere: c(p.atmosphere, 0, 3, D.atmosphere),
     beltInner: inner,
     beltOuter: c(p.beltOuter, inner + 0.2, 6, Math.max(D.beltOuter, inner + 0.2)),
     thickness: c(p.thickness, 0, 0.6, D.thickness),
@@ -306,6 +347,14 @@ function sanitize(p: BeltPlanetParams): BeltPlanetParams {
     dust: c(p.dust, 0, 3, D.dust),
     haze: c(p.haze, 0, 3, D.haze),
     beltShadow: c(p.beltShadow, 0, 1, D.beltShadow),
+    gaps: (Array.isArray(p.gaps) ? p.gaps : D.gaps)
+      .slice(0, MAX_GAPS)
+      .map(([at, width, depth]) => [
+        c(at, 0, 1, 0.5),
+        c(width, 0.002, 0.5, 0.02),
+        c(depth, 0, 1, 0),
+      ]),
+    ringlets: c(p.ringlets, 0, 1, D.ringlets),
     speed: c(p.speed, 0, 20, D.speed),
     stipple: STIPPLES.includes(p.stipple) ? p.stipple : D.stipple,
     stippleSize: c(p.stippleSize, 1, 12, D.stippleSize),
@@ -460,6 +509,8 @@ const COMMON = /* glsl */ `
 uniform vec3 uLight;
 uniform float uIn;
 uniform float uOut;
+uniform vec3 uGaps[${MAX_GAPS}];
+uniform float uRinglets;
 float hash13(vec3 p3) {
   p3 = fract(p3 * 0.1031);
   p3 += dot(p3, p3.zyx + 31.32);
@@ -472,13 +523,22 @@ float noise3(vec3 p) {
   float b = mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), u.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), u.x), u.y);
   return mix(a, b, u.z);
 }
+float hash11(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+float ringletBand(float t) {
+  float x = t * ${RINGLET_FREQ.toFixed(1)};
+  float i = floor(x), f = fract(x);
+  float n = mix(hash11(i), hash11(i + 1.0), f * f * (3.0 - 2.0 * f));
+  return smoothstep(0.45, 0.62, n);
+}
 float beltDensity(float r) {
   float t = (r - uIn) / (uOut - uIn);
   if (t < 0.0 || t > 1.0) return 0.0;
   float e = smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(0.72, 1.0, t));
-  e *= 1.0 - 0.45 * exp(-pow((t - 0.38) / 0.035, 2.0));
-  e *= 1.0 - 0.3 * exp(-pow((t - 0.63) / 0.02, 2.0));
-  return e;
+  for (int i = 0; i < ${MAX_GAPS}; i++) {
+    float k = (t - uGaps[i].x) / max(uGaps[i].y, 1e-4);
+    e *= 1.0 - uGaps[i].z * exp(-k * k);
+  }
+  return e * (1.0 - uRinglets * ringletBand(t));
 }
 // 1 in sunlight, 0 in the planet's shadow (soft at the edge).
 float planetShadow(vec3 p) {
@@ -566,6 +626,7 @@ uniform sampler2D uSurf;
 uniform vec3 uBeltN;
 uniform float uRelief;
 uniform float uBeltShadow;
+uniform float uAtmos;
 uniform mat3 uRot;
 varying vec3 vObj;
 varying vec3 vWorld;
@@ -608,8 +669,25 @@ void main() {
     }
   }
   float albedo = s0.g;
-  float lum = albedo * (1.45 * lit * shade + 0.012);
+  // Atmosphere: haze thickens toward the limb, lit only on the day side.
+  float rim = pow(1.0 - coso, 3.0) * smoothstep(-0.25, 0.35, cosg);
+  float lum = albedo * (1.45 * lit * shade + 0.012) + uAtmos * 0.32 * rim * shade;
   gl_FragColor = vec4(vec3(lum), 1.0);
+}
+`;
+
+// The haze past the limb: a slightly larger shell, seen from inside, that
+// glows where the view grazes it on the sunlit side.
+const HALO_FRAG = /* glsl */ `
+uniform float uAtmos;
+varying vec3 vObj;
+varying vec3 vWorld;
+void main() {
+  vec3 n = normalize(vWorld);
+  vec3 V = normalize(cameraPosition - vWorld);
+  float graze = clamp(dot(n, -V), 0.0, 1.0);
+  float glow = pow(smoothstep(0.0, 0.34, graze), 3.0) * smoothstep(-0.3, 0.45, dot(n, uLight));
+  gl_FragColor = vec4(vec3(uAtmos * 0.13 * glow), 1.0);
 }
 `;
 
@@ -662,6 +740,27 @@ void main() {
   float lat = (uv.y - 0.5) * PI;
   vec3 d = vec3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
   vec3 p = d + uSeed * 0.731;
+#ifdef CANYONS
+  // Mesas and canyons: warped terrain stepped into flat-topped terraces,
+  // cut by winding channels, with a scatter of impact craters.
+  vec3 w = p + 0.45 * vec3(fbm(p * 1.7 + 1.3), fbm(p * 1.7 + 5.1), fbm(p * 1.7 + 9.7));
+  float base = fbm(w * 2.2);
+  float x = base * 6.0;
+  float terrace = (floor(x) + smoothstep(0.62, 0.9, fract(x))) / 6.0;
+  float chan = 1.0 - abs(fbm(w * 3.4 + 4.0) * 2.0 - 1.0);
+  float canyon = smoothstep(0.84, 0.97, chan);
+  float k = uCraters;
+  float cr = craterLayer(d, 6.0, 0.22 * k, uSeed + 7.0)
+           + craterLayer(d, 13.0, 0.3 * k, uSeed + 13.0)
+           + craterLayer(d, 29.0, 0.35 * k, uSeed + 29.0) * 0.9;
+  float h = terrace * 0.12 - canyon * 0.035 + (fbm(p * 20.0) - 0.5) * 0.008 + cr * 0.35;
+  // Rock strata banded by height, and wind streaks across the lowlands.
+  float strata = 0.5 + 0.5 * sin(base * 70.0);
+  float streak = fbm(vec3(p.x * 2.0, p.y * 16.0, p.z * 2.0));
+  float albedo = 0.6 + 0.22 * terrace - 0.3 * canyon + 0.08 * strata
+               + 0.12 * (1.0 - terrace) * (streak - 0.5) + 0.06 * (fbm(p * 9.0) - 0.5)
+               + 0.6 * clamp(-cr, 0.0, 0.05);
+#else
   float mare = smoothstep(0.47, 0.6, fbm(p * 1.4 + 3.0)) * uMaria;
   float ridge = 1.0 - abs(fbm(p * 2.2 + 7.0) * 2.0 - 1.0);
   float terrain = (fbm(p * 4.0) - 0.5) * 0.07 + ridge * ridge * 0.035 + (fbm(p * 16.0) - 0.5) * 0.012;
@@ -672,6 +771,7 @@ void main() {
            + craterLayer(d, 29.0, 0.5 * k, uSeed + 29.0) * 0.9;
   float h = terrain * (1.0 - 0.7 * mare) + cr * (1.0 - 0.45 * mare) * 0.5;
   float albedo = 0.86 - 0.32 * mare + 0.1 * (fbm(p * 9.0) - 0.5) + 0.6 * clamp(-cr, 0.0, 0.05);
+#endif
   gl_FragColor = vec4(h, clamp(albedo, 0.2, 1.0), 0.0, 1.0);
 }
 `;
@@ -918,6 +1018,9 @@ function buildKey(p: BeltPlanetParams) {
     p.stars,
     p.craters,
     p.maria,
+    p.surface,
+    JSON.stringify(p.gaps),
+    p.ringlets,
   ].join('|');
 }
 
@@ -936,8 +1039,8 @@ type Scene = {
   grab: (x: number, y: number, w: number, h: number) => boolean;
   /** Move the held rock to a CSS point. */
   drag: (x: number, y: number, w: number, h: number, dt: number) => void;
-  /** Let go: the rock keeps the throw's velocity. */
-  release: () => void;
+  /** Let go: the rock keeps the throw's velocity, steered into the planet if aimed at it. */
+  release: (w: number, h: number) => void;
   /** Advance the loose rock, the regrowth and the shards. */
   step: (dt: number, w: number, h: number) => void;
   /** The loose rock as a circle in CSS px, for hit tests. */
@@ -968,6 +1071,12 @@ function buildScene(
     uOut: { value: P.beltOuter },
     uTime: { value: 0 },
     uOmega: { value: ORBIT_K },
+    uGaps: {
+      value: Array.from({ length: MAX_GAPS }, (_, i) =>
+        new THREE.Vector3().fromArray(P.gaps[i] ?? [0, 1, 0]),
+      ),
+    },
+    uRinglets: { value: P.ringlets },
   };
   const material = (
     vertexShader: string,
@@ -1016,6 +1125,7 @@ function buildScene(
         uOut: { value: 1 },
         uLight: { value: new THREE.Vector3() },
       },
+      defines: P.surface === 'canyons' ? { CANYONS: '' } : {},
       vertexShader: POST_VERT,
       fragmentShader: COMMON + BAKE_FRAG,
     });
@@ -1034,6 +1144,7 @@ function buildScene(
     uBeltN: { value: new THREE.Vector3(0, 1, 0) },
     uRelief: { value: P.relief },
     uBeltShadow: { value: P.beltShadow },
+    uAtmos: { value: P.atmosphere },
     uRot: { value: new THREE.Matrix3() },
   });
   const planetGeo = keep(new THREE.SphereGeometry(1, 192, 128));
@@ -1042,6 +1153,19 @@ function buildScene(
   const planet = new THREE.Mesh(planetGeo, planetMat);
   axis.add(planet);
   scene.add(axis);
+
+  const haloMat = material(
+    PLANET_VERT,
+    HALO_FRAG,
+    { uAtmos: { value: P.atmosphere } },
+    {
+      side: THREE.BackSide,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    },
+  );
+  scene.add(new THREE.Mesh(keep(new THREE.SphereGeometry(1.07, 96, 64)), haloMat));
 
   // ---- belt frame -------------------------------------------------------------
   const belt = new THREE.Group();
@@ -1054,7 +1178,7 @@ function buildScene(
     let r = 0;
     for (let k = 0; k < 40; k++) {
       r = P.beltInner + rand() * (P.beltOuter - P.beltInner);
-      if (rand() < beltDensity(r, P.beltInner, P.beltOuter)) break;
+      if (rand() < beltDensity(r, P)) break;
     }
     return { r, ph: rand() * Math.PI * 2 };
   });
@@ -1068,7 +1192,7 @@ function buildScene(
     } else {
       for (let k = 0; k < 40; k++) {
         r = P.beltInner + rand() * (P.beltOuter - P.beltInner);
-        if (rand() < beltDensity(r, P.beltInner, P.beltOuter)) break;
+        if (rand() < beltDensity(r, P)) break;
       }
     }
     const t = (r - P.beltInner) / (P.beltOuter - P.beltInner);
@@ -1157,7 +1281,7 @@ function buildScene(
       let r = 0;
       for (let k = 0; k < 40; k++) {
         r = P.beltInner * 0.97 + rand() * (P.beltOuter * 1.06 - P.beltInner * 0.97);
-        if (rand() < Math.max(beltDensity(r, P.beltInner, P.beltOuter), 0.04)) break;
+        if (rand() < Math.max(beltDensity(r, P), 0.04)) break;
       }
       const t = (r - P.beltInner) / (P.beltOuter - P.beltInner);
       orbit.set(
@@ -1435,10 +1559,42 @@ function buildScene(
     if (dt > 1e-4) free.vel.lerp(before.sub(free.goal).multiplyScalar(-1 / dt), 0.45);
   };
 
-  const release: Scene['release'] = () => {
+  // A flick aimed at the planet on screen should hit it wherever the rock sat
+  // in depth. Rocks on the near side of the belt sit well in front of the
+  // planet, so a throw kept at their own depth sails past it: steer the throw
+  // so the rock reaches the planet's depth as it arrives over the disc.
+  const aimPoint = new THREE.Vector3();
+  const aimAtPlanet = (rock: Free, w: number, h: number) => {
+    const from = toScreen(rock.pos, w, h);
+    const ahead = toScreen(tmpW.copy(rock.pos).addScaledVector(rock.vel, 0.05), w, h);
+    const sx = (ahead.x - from.x) / 0.05;
+    const sy = (ahead.y - from.y) / 0.05;
+    const speed2 = sx * sx + sy * sy;
+    if (speed2 < 40 * 40) return;
+    const planet = toScreen(tmpW.set(0, 0, 0), w, h);
+    const radius = planet.ppu;
+    const arrive = ((planet.x - from.x) * sx + (planet.y - from.y) * sy) / speed2;
+    if (arrive <= 0) return;
+    const cx = from.x + sx * arrive - planet.x;
+    const cy = from.y + sy * arrive - planet.y;
+    const miss = Math.hypot(cx, cy);
+    if (miss > radius * 1.3) return;
+    const pull = Math.min(1, (radius * 0.6) / Math.max(miss, 1e-3));
+    const aim = planeHit(
+      planet.x + cx * pull,
+      planet.y + cy * pull,
+      w,
+      h,
+      tmpW.set(0, 0, 0),
+      aimPoint,
+    );
+    rock.vel.copy(aim).sub(rock.pos).divideScalar(arrive);
+  };
+  const release: Scene['release'] = (w, h) => {
     if (!free || !free.held) return;
     free.held = false;
     free.age = 0;
+    aimAtPlanet(free, w, h);
     if (free.vel.length() > 30) free.vel.setLength(30);
   };
 
@@ -1539,7 +1695,7 @@ function buildScene(
       let r = p.beltInner;
       for (let k = 0; k < 30; k++) {
         r = p.beltInner + rand() * (p.beltOuter - p.beltInner);
-        if (rand() < beltDensity(r, p.beltInner, p.beltOuter)) break;
+        if (rand() < beltDensity(r, p)) break;
       }
       sOrbit[i * 3] = r;
       sOrbit[i * 3 + 1] = Math.atan2(-tmpW.z, tmpW.x) - t * omega(r) + gauss() * 0.12;
@@ -1587,10 +1743,18 @@ function buildScene(
         // A gentle pull toward the planet bends slow throws into it.
         const r2 = Math.max(free.pos.lengthSq(), 0.3);
         free.vel.addScaledVector(free.pos, (-1.2 / (r2 * Math.sqrt(r2))) * dt);
-        free.pos.addScaledVector(free.vel, dt);
+        // Test the whole step against the planet, so a fast rock can't skip
+        // through it between frames.
+        const from = tmpW.copy(free.pos);
+        const move = tmpV.copy(free.vel).multiplyScalar(dt);
+        const along = Math.max(0, Math.min(1, -from.dot(move) / Math.max(move.lengthSq(), 1e-9)));
+        const nearest = from.addScaledVector(move, along);
+        const hit = nearest.length() < 1 + free.pick.s * 0.6;
+        if (hit) free.pos.copy(nearest);
+        else free.pos.addScaledVector(free.vel, dt);
         const c = toScreen(free.pos, w, h);
         const out = !c.front || c.x < -200 || c.y < -200 || c.x > w + 200 || c.y > h + 200;
-        if (free.pos.length() < 1 + free.pick.s * 0.6) {
+        if (hit) {
           // Into the planet: it crumbles, and the grains join the belt.
           const pts: number[] = [];
           for (let i = 0; i < 260; i++) {
@@ -1681,6 +1845,8 @@ function buildScene(
     planetMat.uniforms.uBeltN.value.copy(beltN);
     planetMat.uniforms.uRelief.value = p.relief;
     planetMat.uniforms.uBeltShadow.value = p.beltShadow;
+    planetMat.uniforms.uAtmos.value = p.atmosphere;
+    haloMat.uniforms.uAtmos.value = p.atmosphere;
     planet.rotation.y = time * 0.018 * p.spin;
     planet.updateMatrixWorld(true);
     planetMat.uniforms.uRot.value.setFromMatrix4(planet.matrixWorld);
@@ -1859,9 +2025,14 @@ export default function AsteroidBeltPlanet({
       if (drag && e.pointerId === drag.id) {
         if (drag.rock) {
           const r = root.getBoundingClientRect();
-          const now = performance.now();
-          built.drag(e.clientX - r.left, e.clientY - r.top, cssW, cssH, (now - drag.t) / 1000);
-          drag.t = now;
+          built.drag(
+            e.clientX - r.left,
+            e.clientY - r.top,
+            cssW,
+            cssH,
+            (e.timeStamp - drag.t) / 1000,
+          );
+          drag.t = e.timeStamp;
         } else {
           const step = dragStep(e.clientX - drag.x, e.clientY - drag.y, fling, tiltOffset);
           fling = step[0];
@@ -1886,13 +2057,13 @@ export default function AsteroidBeltPlanet({
       e.preventDefault();
       const r = root.getBoundingClientRect();
       const rock = built.grab(e.clientX - r.left, e.clientY - r.top, cssW, cssH);
-      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, rock, t: performance.now() };
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, rock, t: e.timeStamp };
       root.setPointerCapture(e.pointerId);
       root.style.cursor = 'grabbing';
     };
     const onUp = (e: PointerEvent) => {
       if (!drag || e.pointerId !== drag.id) return;
-      if (drag.rock) built.release();
+      if (drag.rock) built.release(cssW, cssH);
       drag = null;
       root.style.cursor = '';
       if (root.hasPointerCapture(e.pointerId)) root.releasePointerCapture(e.pointerId);

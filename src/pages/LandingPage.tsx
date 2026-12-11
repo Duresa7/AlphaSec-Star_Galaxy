@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type ComponentType } from 'react';
+import { lazy, Suspense, useRef, useState, type ComponentType } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useAuth } from '@/hooks/useAuth';
 import { AuthModal } from '@/components/auth/AuthModal';
@@ -6,13 +6,40 @@ import type { AuthFormMode } from '@/hooks/useAuthForm';
 import { NotificationBell } from '@/components/NotificationBell';
 import { Footer } from '@/components/Footer';
 import { getUserIdentity } from '@/utils/getUserIdentity';
-import { ParticleText } from '@/components/ui/particle-text';
+import { ParticleText, type ParticleTextHandle } from '@/components/ui/particle-text';
 import type { BeltPlanetParams } from '@/components/ui/asteroid-belt-planet';
 
 const AsteroidBeltPlanet = lazy(() => import('@/components/ui/asteroid-belt-planet'));
 
-// Up and to the right, clear of the nav icons in the middle of the page.
-const BELT_FRAMING: Partial<BeltPlanetParams> = { center: [0.74, 0.37], size: 0.8, roll: -25 };
+// A Geonosis-style desert world inside a flat, banded asteroid ring, up and to
+// the right, clear of the nav icons in the middle of the page.
+const BACKDROP: Partial<BeltPlanetParams> = {
+  center: [0.74, 0.37],
+  size: 0.8,
+  tilt: 24,
+  roll: -25,
+  surface: 'canyons',
+  craters: 0.6,
+  relief: 1.1,
+  atmosphere: 1,
+  lightFront: 0.3,
+  beltInner: 1.4,
+  beltOuter: 2.75,
+  thickness: 0.03,
+  rocks: 7000,
+  rockSize: 0.7,
+  dust: 1.8,
+  haze: 1.6,
+  beltShadow: 0.9,
+  gaps: [
+    [0.2, 0.014, 0.85],
+    [0.44, 0.035, 0.95],
+    [0.56, 0.01, 0.7],
+    [0.74, 0.02, 0.9],
+    [0.88, 0.012, 0.6],
+  ],
+  ringlets: 0.5,
+};
 
 type SocialLink = {
   href: string;
@@ -126,6 +153,23 @@ export function LandingPage() {
   const [showAuthModal, setShowAuthModal] = useState(locationState?.showAuthModal ?? false);
 
   const { displayName } = getUserIdentity(session, profile, 'Signed In');
+  const heroRef = useRef<HTMLElement>(null);
+  const titleRef = useRef<ParticleTextHandle>(null);
+  const audioRef = useRef<AudioContext | null>(null);
+
+  const startBlackHole = (e: MouseEvent) => {
+    const hero = heroRef.current;
+    const title = titleRef.current;
+    if (!hero || !title) return;
+    const origin = { x: e.clientX, y: e.clientY };
+    // Started inside the click, which is what lets the browser play it.
+    if (!audioRef.current && 'AudioContext' in window) audioRef.current = new AudioContext();
+    const audio = audioRef.current;
+    void audio?.resume();
+    void import('@/components/ui/black-hole').then(({ runBlackHole }) =>
+      runBlackHole({ origin, title, hero, audio }),
+    );
+  };
 
   const renderSocialLinks = () =>
     SOCIAL_LINKS.map(({ href, ariaLabel, Icon, hoverLabel }) => (
@@ -143,16 +187,21 @@ export function LandingPage() {
     ));
 
   return (
-    <section className="portfolio-hero" aria-label="Portfolio homepage">
+    <section ref={heroRef} className="portfolio-hero" aria-label="Portfolio homepage">
       <div className="portfolio-hero__backdrop" aria-hidden="true">
         <Suspense fallback={null}>
-          <AsteroidBeltPlanet height="100%" params={BELT_FRAMING} shatter={false} />
+          <AsteroidBeltPlanet height="100%" params={BACKDROP} shatter={false} />
         </Suspense>
       </div>
 
       <div className="portfolio-hero__content portfolio-hero__content--base">
         <div className="portfolio-hero__name-block portfolio-hero__parallax">
-          <ParticleText lines={['AlphaSec', 'United']} lineClassName="portfolio-hero__name-line" />
+          <ParticleText
+            ref={titleRef}
+            lines={['AlphaSec', 'United']}
+            lineClassName="portfolio-hero__name-line"
+            onActivate={startBlackHole}
+          />
         </div>
 
         <div className="portfolio-hero__nav-block portfolio-hero__parallax">
