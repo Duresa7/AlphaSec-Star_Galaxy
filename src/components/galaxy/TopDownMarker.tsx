@@ -123,7 +123,6 @@ const TopDownMarker = memo(function TopDownMarker({ system }: TopDownMarkerProps
           color={factionColor}
           hovered={hovered}
           title={system.name}
-          fontSize={system.importance === 'capital' ? '16px' : '13px'}
           onClick={handleClick}
           onDoubleClick={handleDoubleClick}
         />
