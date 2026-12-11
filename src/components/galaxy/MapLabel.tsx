@@ -1,5 +1,6 @@
 import { Html } from '@react-three/drei';
 import type { MouseEvent } from 'react';
+import { MAP_LABEL_SUBTITLE_RATIO, mapLabelFontPx } from '@/config/topDownMarkerConfig';
 
 interface MapLabelProps {
   markerSize: number;
@@ -7,7 +8,6 @@ interface MapLabelProps {
   hovered: boolean;
   title: string;
   subtitle?: string;
-  fontSize?: string;
   onClick?: (event: MouseEvent<HTMLDivElement>) => void;
   onDoubleClick?: (event: MouseEvent<HTMLDivElement>) => void;
 }
@@ -18,11 +18,11 @@ export function MapLabel({
   hovered,
   title,
   subtitle,
-  fontSize = '13px',
   onClick,
   onDoubleClick,
 }: MapLabelProps) {
   const interactive = Boolean(onClick);
+  const fontPx = mapLabelFontPx(markerSize);
 
   return (
     <Html
@@ -40,7 +40,7 @@ export function MapLabel({
           color: '#FFFFFF',
           backgroundColor: hovered ? 'rgba(0,0,0,0.9)' : 'rgba(0,0,0,0.75)',
           textShadow: `0 0 10px ${color}, 0 0 5px ${color}`,
-          fontSize,
+          fontSize: `${fontPx}px`,
           fontWeight: 'bold',
           borderBottom: `2px solid ${color}`,
           // Panning still works from here: R3F binds its events to the
@@ -51,7 +51,15 @@ export function MapLabel({
       >
         {title}
         {subtitle && (
-          <div style={{ fontSize: '10px', fontWeight: 'normal', opacity: 0.7 }}>{subtitle}</div>
+          <div
+            style={{
+              fontSize: `${fontPx * MAP_LABEL_SUBTITLE_RATIO}px`,
+              fontWeight: 'normal',
+              opacity: 0.7,
+            }}
+          >
+            {subtitle}
+          </div>
         )}
       </div>
     </Html>
