@@ -24,7 +24,7 @@
  * SOFTWARE.
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import { cn } from '@/lib/utils';
 
@@ -57,9 +57,29 @@ function bandOf(alpha: number) {
   return Math.min(BANDS - 1, Math.floor(((alpha - DIM) / (1 - DIM)) * BANDS));
 }
 
+/** The dots, lent out to be animated elsewhere: positions and homes in viewport px. */
+export type LentDots = {
+  x: Float32Array;
+  y: Float32Array;
+  homeX: Float32Array;
+  homeY: Float32Array;
+  color: string;
+  dot: number;
+};
+
+export type ParticleTextHandle = {
+  /** Hands the dots over and stops drawing them. Null if there are none or they're already lent. */
+  lend: () => LentDots | null;
+  /** Takes the dots back at these viewport positions; they spring home from there. */
+  restore: (x: Float32Array, y: Float32Array) => void;
+};
+
 type ParticleTextProps = {
   lines: string[];
   lineClassName?: string;
+  /** Runs on click instead of the burst. */
+  onActivate?: (e: MouseEvent) => void;
+  ref?: Ref<ParticleTextHandle>;
 };
 
 /**
@@ -67,11 +87,28 @@ type ParticleTextProps = {
  * real text stays in the page, invisible, so it keeps its layout and stays
  * readable to screen readers; the dots are sampled from where its glyphs sit.
  */
-export function ParticleText({ lines, lineClassName }: ParticleTextProps) {
+export function ParticleText({ lines, lineClassName, onActivate, ref }: ParticleTextProps) {
   const reduce = useReducedMotion() ?? false;
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const controls = useRef<ParticleTextHandle | null>(null);
+  const activate = useRef(onActivate);
+  // Outlives the drawing effect, so a re-run of it while the dots are out stays blank.
+  const lentRef = useRef(false);
   const text = lines.join('\n');
+
+  useEffect(() => {
+    activate.current = onActivate;
+  });
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      lend: () => controls.current?.lend() ?? null,
+      restore: (x, y) => controls.current?.restore(x, y),
+    }),
+    [],
+  );
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -212,6 +249,7 @@ export function ParticleText({ lines, lineClassName }: ParticleTextProps) {
     const color = getComputedStyle(canvas).color;
     const draw = () => {
       ctx.clearRect(0, 0, width, height);
+      if (lentRef.current) return;
       ctx.fillStyle = color;
       if (reduce) {
         // Grouped into four alpha bands, so it's still four fills, not thousands.
@@ -281,7 +319,7 @@ export function ParticleText({ lines, lineClassName }: ParticleTextProps) {
     };
 
     const wake = () => {
-      if (frameId || !visible || reduce || !alive) return;
+      if (frameId || !visible || reduce || !alive || lentRef.current) return;
       then = performance.now();
       frameId = requestAnimationFrame(step);
     };
@@ -357,6 +395,39 @@ export function ParticleText({ lines, lineClassName }: ParticleTextProps) {
       wake();
     };
 
+    const lend = (): LentDots | null => {
+      if (lentRef.current || !count) return null;
+      const box = canvas.getBoundingClientRect();
+      const shift = (values: Float32Array, by: number) => values.map((v) => v + by);
+      lentRef.current = true;
+      cancelAnimationFrame(frameId);
+      frameId = 0;
+      draw();
+      return {
+        x: shift(px, box.left),
+        y: shift(py, box.top),
+        homeX: shift(homeX, box.left),
+        homeY: shift(homeY, box.top),
+        color,
+        dot: DOT,
+      };
+    };
+    const restore = (x: Float32Array, y: Float32Array) => {
+      if (!lentRef.current) return;
+      const box = canvas.getBoundingClientRect();
+      for (let i = 0; i < Math.min(count, x.length); i++) {
+        px[i] = x[i] - box.left;
+        py[i] = y[i] - box.top;
+        vx[i] = 0;
+        vy[i] = 0;
+      }
+      lentRef.current = false;
+      wake();
+      if (!frameId) draw();
+    };
+    controls.current = { lend, restore };
+    const onClick = (e: MouseEvent) => (activate.current ? activate.current(e) : burst(e));
+
     const relayout = () => {
       layout();
       if (reduce) fade();
@@ -410,7 +481,7 @@ export function ParticleText({ lines, lineClassName }: ParticleTextProps) {
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', release);
     window.addEventListener('pointerout', onOut);
-    wrap.addEventListener('click', burst);
+    wrap.addEventListener('click', onClick);
 
     return () => {
       alive = false;
@@ -424,7 +495,8 @@ export function ParticleText({ lines, lineClassName }: ParticleTextProps) {
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', release);
       window.removeEventListener('pointerout', onOut);
-      wrap.removeEventListener('click', burst);
+      wrap.removeEventListener('click', onClick);
+      controls.current = null;
     };
   }, [reduce, text]);
 

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type ComponentType } from 'react';
+import { lazy, Suspense, useRef, useState, type ComponentType } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useAuth } from '@/hooks/useAuth';
 import { AuthModal } from '@/components/auth/AuthModal';
@@ -6,7 +6,7 @@ import type { AuthFormMode } from '@/hooks/useAuthForm';
 import { NotificationBell } from '@/components/NotificationBell';
 import { Footer } from '@/components/Footer';
 import { getUserIdentity } from '@/utils/getUserIdentity';
-import { ParticleText } from '@/components/ui/particle-text';
+import { ParticleText, type ParticleTextHandle } from '@/components/ui/particle-text';
 import type { BeltPlanetParams } from '@/components/ui/asteroid-belt-planet';
 
 const AsteroidBeltPlanet = lazy(() => import('@/components/ui/asteroid-belt-planet'));
@@ -153,6 +153,23 @@ export function LandingPage() {
   const [showAuthModal, setShowAuthModal] = useState(locationState?.showAuthModal ?? false);
 
   const { displayName } = getUserIdentity(session, profile, 'Signed In');
+  const heroRef = useRef<HTMLElement>(null);
+  const titleRef = useRef<ParticleTextHandle>(null);
+  const audioRef = useRef<AudioContext | null>(null);
+
+  const startBlackHole = (e: MouseEvent) => {
+    const hero = heroRef.current;
+    const title = titleRef.current;
+    if (!hero || !title) return;
+    const origin = { x: e.clientX, y: e.clientY };
+    // Started inside the click, which is what lets the browser play it.
+    if (!audioRef.current && 'AudioContext' in window) audioRef.current = new AudioContext();
+    const audio = audioRef.current;
+    void audio?.resume();
+    void import('@/components/ui/black-hole').then(({ runBlackHole }) =>
+      runBlackHole({ origin, title, hero, audio }),
+    );
+  };
 
   const renderSocialLinks = () =>
     SOCIAL_LINKS.map(({ href, ariaLabel, Icon, hoverLabel }) => (
@@ -170,7 +187,7 @@ export function LandingPage() {
     ));
 
   return (
-    <section className="portfolio-hero" aria-label="Portfolio homepage">
+    <section ref={heroRef} className="portfolio-hero" aria-label="Portfolio homepage">
       <div className="portfolio-hero__backdrop" aria-hidden="true">
         <Suspense fallback={null}>
           <AsteroidBeltPlanet height="100%" params={BACKDROP} shatter={false} />
@@ -179,7 +196,12 @@ export function LandingPage() {
 
       <div className="portfolio-hero__content portfolio-hero__content--base">
         <div className="portfolio-hero__name-block portfolio-hero__parallax">
-          <ParticleText lines={['AlphaSec', 'United']} lineClassName="portfolio-hero__name-line" />
+          <ParticleText
+            ref={titleRef}
+            lines={['AlphaSec', 'United']}
+            lineClassName="portfolio-hero__name-line"
+            onActivate={startBlackHole}
+          />
         </div>
 
         <div className="portfolio-hero__nav-block portfolio-hero__parallax">
