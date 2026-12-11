@@ -1,12 +1,18 @@
-import { useState, type ComponentType } from 'react';
+import { lazy, Suspense, useState, type ComponentType } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useAuth } from '@/hooks/useAuth';
-import { useParticleBackground } from '@/hooks/useParticleBackground';
 import { AuthModal } from '@/components/auth/AuthModal';
 import type { AuthFormMode } from '@/hooks/useAuthForm';
 import { NotificationBell } from '@/components/NotificationBell';
 import { Footer } from '@/components/Footer';
 import { getUserIdentity } from '@/utils/getUserIdentity';
+import { ParticleText } from '@/components/ui/particle-text';
+import type { BeltPlanetParams } from '@/components/ui/asteroid-belt-planet';
+
+const AsteroidBeltPlanet = lazy(() => import('@/components/ui/asteroid-belt-planet'));
+
+// Up and to the right, clear of the nav icons in the middle of the page.
+const BELT_FRAMING: Partial<BeltPlanetParams> = { center: [0.74, 0.37], size: 0.8, roll: -25 };
 
 type SocialLink = {
   href: string;
@@ -111,7 +117,6 @@ const SOCIAL_LINKS: SocialLink[] = [
 ];
 
 export function LandingPage() {
-  const particleCanvasRef = useParticleBackground();
   const { session, profile, signOut } = useAuth();
   const location = useLocation();
   const locationState = location.state as {
@@ -139,16 +144,15 @@ export function LandingPage() {
 
   return (
     <section className="portfolio-hero" aria-label="Portfolio homepage">
-      <canvas
-        ref={particleCanvasRef}
-        className="portfolio-hero__layer portfolio-hero__particle-canvas"
-        aria-hidden="true"
-      />
+      <div className="portfolio-hero__backdrop" aria-hidden="true">
+        <Suspense fallback={null}>
+          <AsteroidBeltPlanet height="100%" params={BELT_FRAMING} shatter={false} />
+        </Suspense>
+      </div>
 
       <div className="portfolio-hero__content portfolio-hero__content--base">
         <div className="portfolio-hero__name-block portfolio-hero__parallax">
-          <p className="portfolio-hero__name-line">AlphaSec</p>
-          <p className="portfolio-hero__name-line">United</p>
+          <ParticleText lines={['AlphaSec', 'United']} lineClassName="portfolio-hero__name-line" />
         </div>
 
         <div className="portfolio-hero__nav-block portfolio-hero__parallax">

@@ -1712,15 +1712,10 @@ body {
   pointer-events: none;
 }
 
-.portfolio-hero__particle-canvas {
+.portfolio-hero__backdrop {
+  position: absolute;
+  inset: 0;
   z-index: 0;
-  /* A canvas is a replaced element, so inset alone leaves it at its intrinsic
-     size. Without this it never fills the hero. */
-  width: 100%;
-  height: 100%;
-  /* The gradient behind the particles is painted onto the canvas, since trails
-     fade towards it. This only covers the moment before the first frame. */
-  background: #07080c;
 }
 
 .portfolio-hero__grid {
@@ -1831,12 +1826,34 @@ body {
   margin-top: 0.14em;
 }
 
-.portfolio-hero__content--base .portfolio-hero__name-line {
-  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.6);
-}
-
 .portfolio-hero__content--invert .portfolio-hero__name-line {
   text-shadow: 0 3px 12px rgba(0, 0, 0, 0.34);
+}
+
+.particle-text {
+  --particle-text-bleed: 160px;
+  position: relative;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+}
+
+/* The real text keeps the layout and stays readable to screen readers; the
+   canvas draws it as dots. */
+.particle-text__line {
+  color: transparent;
+}
+
+/* A canvas is a replaced element, so it needs an explicit size to fill its
+   box. The bleed gives scattered particles room before they are clipped. */
+.particle-text__canvas {
+  position: absolute;
+  top: calc(var(--particle-text-bleed) * -1);
+  left: calc(var(--particle-text-bleed) * -1);
+  width: calc(100% + var(--particle-text-bleed) * 2);
+  height: calc(100% + var(--particle-text-bleed) * 2);
+  pointer-events: none;
 }
 
 .portfolio-hero__nav-block {
