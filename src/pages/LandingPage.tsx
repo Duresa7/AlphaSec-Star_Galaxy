@@ -11,8 +11,35 @@ import type { BeltPlanetParams } from '@/components/ui/asteroid-belt-planet';
 
 const AsteroidBeltPlanet = lazy(() => import('@/components/ui/asteroid-belt-planet'));
 
-// Up and to the right, clear of the nav icons in the middle of the page.
-const BELT_FRAMING: Partial<BeltPlanetParams> = { center: [0.74, 0.37], size: 0.8, roll: -25 };
+// A Geonosis-style desert world inside a flat, banded asteroid ring, up and to
+// the right, clear of the nav icons in the middle of the page.
+const BACKDROP: Partial<BeltPlanetParams> = {
+  center: [0.74, 0.37],
+  size: 0.8,
+  tilt: 24,
+  roll: -25,
+  surface: 'canyons',
+  craters: 0.6,
+  relief: 1.1,
+  atmosphere: 1,
+  lightFront: 0.3,
+  beltInner: 1.4,
+  beltOuter: 2.75,
+  thickness: 0.03,
+  rocks: 7000,
+  rockSize: 0.7,
+  dust: 1.8,
+  haze: 1.6,
+  beltShadow: 0.9,
+  gaps: [
+    [0.2, 0.014, 0.85],
+    [0.44, 0.035, 0.95],
+    [0.56, 0.01, 0.7],
+    [0.74, 0.02, 0.9],
+    [0.88, 0.012, 0.6],
+  ],
+  ringlets: 0.5,
+};
 
 type SocialLink = {
   href: string;
@@ -146,7 +173,7 @@ export function LandingPage() {
     <section className="portfolio-hero" aria-label="Portfolio homepage">
       <div className="portfolio-hero__backdrop" aria-hidden="true">
         <Suspense fallback={null}>
-          <AsteroidBeltPlanet height="100%" params={BELT_FRAMING} shatter={false} />
+          <AsteroidBeltPlanet height="100%" params={BACKDROP} shatter={false} />
         </Suspense>
       </div>
 
