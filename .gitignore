@@ -132,9 +132,9 @@ dist
 .ds_store
 Thumbs.db
 .vscode
-.claude/
+.claude/*
+!.claude/skills
 .codex/
-.agents/
 .cursor/
 .gemini/
 .vercel/

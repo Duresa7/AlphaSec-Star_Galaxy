@@ -1,0 +1,5 @@
+interface:
+  display_name: "Create Formal Verification"
+  short_description: "Formally verify one risky property"
+policy:
+  allow_implicit_invocation: false
