@@ -6,3 +6,5 @@ public
 *.min.css
 package-lock.json
 supabase/templates
+.agents
+.claude

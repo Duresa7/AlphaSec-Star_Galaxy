@@ -1,0 +1,5 @@
+interface:
+  display_name: "Fan Out"
+  short_description: "Parallel workers, one report"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Maintain Verification Skill"
+  short_description: "Re-check the verify skill's feature map"
+policy:
+  allow_implicit_invocation: false
