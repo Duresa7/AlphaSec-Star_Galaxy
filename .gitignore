@@ -69,14 +69,18 @@ typings/
 # Yarn Integrity file
 .yarn-integrity
 
-# dotenv environment variables file
+# dotenv environment variables files, only the examples are shared
 .env
-.env.test
-.env.production
-# Vite loads these for local overrides, so they are where secrets land
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.*.example
 *.local
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache
@@ -130,6 +134,9 @@ Thumbs.db
 .vscode
 .claude/
 .codex/
+.agents/
+.cursor/
+.gemini/
 .vercel/
 .github/*
 !.github/workflows/
@@ -150,6 +157,8 @@ supabase/.branches/
 test-results/
 playwright-report/
 blob-report/
+playwright/.auth/
+output/
 
 
 nul
@@ -157,6 +166,7 @@ nul
 /.junie/
 AGENTS.md
 CLAUDE.md
+GEMINI.md
 memory/
 documents/
 docs/

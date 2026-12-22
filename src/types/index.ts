@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 export type ViewMode = 'topdown' | 'system' | 'fleet';
 export type Faction = string;
-export type BuiltinFactionId =
-  'sith_empire' | 'galactic_republic' | 'neutral' | 'contested' | 'hutt_cartel';
 export type ShipModelType = 'sith' | 'republic' | 'valor' | 'terminus';
 export type FactionFilters = Record<string, boolean>;
 

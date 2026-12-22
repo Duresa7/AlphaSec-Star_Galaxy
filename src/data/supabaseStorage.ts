@@ -278,17 +278,6 @@ export async function insertCustomSystem(system: StarSystem, userId: string): Pr
   }
 }
 
-export async function upsertSystem(system: StarSystem, userId: string): Promise<void> {
-  if (!supabaseConfigured) return;
-  const { error } = await supabase
-    .from('custom_systems')
-    .upsert(serializeSystemForDb(system, userId), { onConflict: 'id' });
-  if (error) {
-    logger.error('Failed to upsert system:', error);
-    throw error;
-  }
-}
-
 export async function batchUpsertSystems(systems: StarSystem[], userId: string): Promise<void> {
   if (!supabaseConfigured || systems.length === 0) return;
   const rows = systems.map((s) => serializeSystemForDb(s, userId));
@@ -323,17 +312,6 @@ export async function insertCustomFleet(fleet: Fleet, userId: string): Promise<v
   const { error } = await supabase.from('custom_fleets').insert(serializeFleetForDb(fleet, userId));
   if (error) {
     logger.error('Failed to insert custom fleet:', error);
-    throw error;
-  }
-}
-
-export async function upsertFleet(fleet: Fleet, userId: string): Promise<void> {
-  if (!supabaseConfigured) return;
-  const { error } = await supabase
-    .from('custom_fleets')
-    .upsert(serializeFleetForDb(fleet, userId), { onConflict: 'id' });
-  if (error) {
-    logger.error('Failed to upsert fleet:', error);
     throw error;
   }
 }
