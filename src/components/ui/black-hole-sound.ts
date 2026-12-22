@@ -324,5 +324,3 @@ export function blackHoleSound(ctx: AudioContext) {
     },
   };
 }
-
-export type BlackHoleSound = ReturnType<typeof blackHoleSound>;
