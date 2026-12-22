@@ -1,5 +1,6 @@
-import { useState, type ComponentType } from 'react';
+import { useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
+import { Newspaper, Orbit, Settings } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useParticleBackground } from '@/hooks/useParticleBackground';
 import { AuthModal } from '@/components/auth/AuthModal';
@@ -11,7 +12,18 @@ type SocialLink = {
   href: string;
   ariaLabel: string;
   Icon: ComponentType;
-  hoverLabel?: string;
+  label: string;
+  accent: string;
+};
+
+type AppLauncher = {
+  key: string;
+  name: string;
+  hint?: string;
+  accent: string;
+  art: ReactNode;
+  to?: string;
+  onClick?: () => void;
 };
 
 function PayPalIcon() {
@@ -69,45 +81,91 @@ function LinkedInIcon() {
   );
 }
 
-function BlogIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path
-        fill="currentColor"
-        d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm-1.5 3a.75.75 0 0 1 0 1.5h-11a.75.75 0 0 1 0-1.5h11Zm0 4a.75.75 0 0 1 0 1.5h-11a.75.75 0 0 1 0-1.5h11Zm-4 4a.75.75 0 0 1 0 1.5h-7a.75.75 0 0 1 0-1.5h7Z"
-      />
-    </svg>
-  );
-}
-
 const SOCIAL_LINKS: SocialLink[] = [
   {
     href: 'https://www.paypal.com/donate/?hosted_button_id=ECEV6VL4Q8F8C',
     ariaLabel: 'Donate via PayPal',
     Icon: PayPalIcon,
-    hoverLabel: 'Donate here!',
+    label: 'Donate here!',
+    accent: '#00a1e0',
   },
   {
     href: 'https://github.com/Duresa7',
     ariaLabel: 'GitHub profile',
     Icon: GitHubIcon,
+    label: 'GitHub',
+    accent: '#a371f7',
   },
   {
     href: 'https://x.com/AlphaFLy_TV',
     ariaLabel: 'X profile',
     Icon: XIcon,
+    label: 'X',
+    accent: '#1d9bf0',
   },
   {
     href: 'https://www.instagram.com/_bigdogd_/',
     ariaLabel: 'Instagram profile',
     Icon: InstagramIcon,
+    label: 'Instagram',
+    accent: '#e1306c',
   },
   {
     href: 'https://www.linkedin.com/in/duresa-k-630039329',
     ariaLabel: 'LinkedIn profile',
     Icon: LinkedInIcon,
+    label: 'LinkedIn',
+    accent: '#0a8ff0',
   },
 ];
+
+function AppTile({ app }: { app: AppLauncher }) {
+  const style = { '--app-accent': app.accent } as CSSProperties;
+  const ariaLabel = app.hint ? `${app.name} — ${app.hint}` : app.name;
+  const inner = (
+    <>
+      <span className="portfolio-hero__app-scan" aria-hidden="true" />
+      <span className="portfolio-hero__app-art">{app.art}</span>
+      <span className="portfolio-hero__app-foot">
+        <span className="portfolio-hero__app-name">{app.name}</span>
+        {app.hint && <span className="portfolio-hero__app-hint">{app.hint}</span>}
+      </span>
+    </>
+  );
+
+  if (app.to) {
+    return (
+      <Link to={app.to} className="portfolio-hero__app" style={style} aria-label={ariaLabel}>
+        {inner}
+      </Link>
+    );
+  }
+
+  if (app.onClick) {
+    return (
+      <button
+        type="button"
+        onClick={app.onClick}
+        className="portfolio-hero__app"
+        style={style}
+        aria-label={ariaLabel}
+      >
+        {inner}
+      </button>
+    );
+  }
+
+  return (
+    <span
+      className="portfolio-hero__app portfolio-hero__app--locked"
+      style={style}
+      aria-label={ariaLabel}
+      role="img"
+    >
+      {inner}
+    </span>
+  );
+}
 
 export function LandingPage() {
   const particleCanvasRef = useParticleBackground();
@@ -118,16 +176,61 @@ export function LandingPage() {
 
   const { displayName } = getUserIdentity(session, profile, 'Signed In');
 
+  const apps: AppLauncher[] = [
+    {
+      key: 'galaxy',
+      name: 'Galaxy Map',
+      accent: '#4cc9f0',
+      art: (
+        <span className="portfolio-hero__app-icon portfolio-hero__app-icon--spin">
+          <Orbit size="100%" strokeWidth={1.6} />
+        </span>
+      ),
+      ...(session ? { to: '/map-loading' } : { onClick: () => setShowAuthModal(true) }),
+    },
+    {
+      key: 'news',
+      name: 'News',
+      accent: '#f4a83a',
+      to: '/news',
+      art: (
+        <span className="portfolio-hero__app-icon portfolio-hero__app-icon--pop">
+          <Newspaper size="100%" strokeWidth={1.6} />
+          <i className="portfolio-hero__app-badge" aria-hidden="true" />
+        </span>
+      ),
+    },
+    {
+      key: 'tnio',
+      name: 'TNIO',
+      hint: 'Coming Soon',
+      accent: '#c8aa6e',
+      art: (
+        <span
+          className="portfolio-hero__app-icon portfolio-hero__app-mark"
+          style={
+            {
+              '--app-mark-src': `url(${import.meta.env.BASE_URL}icons/codex-icon.png)`,
+            } as CSSProperties
+          }
+          aria-hidden="true"
+        />
+      ),
+    },
+  ];
+
   const renderSocialLinks = () =>
-    SOCIAL_LINKS.map(({ href, ariaLabel, Icon, hoverLabel }) => (
+    SOCIAL_LINKS.map(({ href, ariaLabel, Icon, label, accent }) => (
       <a
         key={href}
         className="portfolio-hero__social-link"
+        style={{ '--social-accent': accent } as CSSProperties}
         href={href}
         target="_blank"
         rel="noopener noreferrer"
         aria-label={ariaLabel}
-        data-hover-label={hoverLabel}
+        data-social={label}
+        data-hover-label={label}
       >
         <Icon />
       </a>
@@ -149,52 +252,9 @@ export function LandingPage() {
 
         <div className="portfolio-hero__nav-block portfolio-hero__parallax">
           <div className="portfolio-hero__nav-actions">
-            {session ? (
-              <Link
-                className="portfolio-hero__nav-link portfolio-hero__nav-link--icon"
-                to="/map-loading"
-                aria-label="Interactive Galaxy Map"
-                data-hover-label="Interactive Galaxy Map"
-              >
-                <img
-                  src={`${import.meta.env.BASE_URL}icons/codex-planets.png`}
-                  alt=""
-                  className="portfolio-hero__nav-icon-img"
-                />
-              </Link>
-            ) : (
-              <button
-                className="portfolio-hero__nav-link portfolio-hero__nav-link--icon"
-                onClick={() => setShowAuthModal(true)}
-                aria-label="Interactive Galaxy Map"
-                data-hover-label="Interactive Galaxy Map"
-              >
-                <img
-                  src={`${import.meta.env.BASE_URL}icons/codex-planets.png`}
-                  alt=""
-                  className="portfolio-hero__nav-icon-img"
-                />
-              </button>
-            )}
-            <Link
-              className="portfolio-hero__nav-link portfolio-hero__nav-link--icon"
-              to="/news"
-              aria-label="AlphaSec News"
-              data-hover-label="AlphaSec News"
-            >
-              <BlogIcon />
-            </Link>
-            <span
-              className="portfolio-hero__nav-link portfolio-hero__nav-link--icon portfolio-hero__nav-link--disabled"
-              aria-label="TNIO: Codex of Planets Coming Soon"
-              data-hover-label="TNIO: Codex of Planets Coming Soon"
-            >
-              <img
-                src={`${import.meta.env.BASE_URL}icons/codex-icon.png`}
-                alt=""
-                className="portfolio-hero__nav-icon-img"
-              />
-            </span>
+            {apps.map((app) => (
+              <AppTile key={app.key} app={app} />
+            ))}
           </div>
         </div>
 
@@ -212,19 +272,7 @@ export function LandingPage() {
               className="portfolio-hero__settings-icon"
               aria-label="Account settings"
             >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="12" cy="12" r="3" />
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-              </svg>
+              <Settings size={16} strokeWidth={2} />
             </Link>
             <NotificationBell variant="landing" />
             <button onClick={() => signOut()} className="portfolio-hero__auth-pill">
@@ -241,6 +289,17 @@ export function LandingPage() {
       <AuthModal open={showAuthModal} onClose={() => setShowAuthModal(false)} />
 
       <Footer />
+
+      {/* Referenced by the Instagram social link's hover fill. */}
+      <svg className="portfolio-hero__defs" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id="instagram-gradient" x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0%" stopColor="#f9ce34" />
+            <stop offset="45%" stopColor="#ee2a7b" />
+            <stop offset="100%" stopColor="#6228d7" />
+          </linearGradient>
+        </defs>
+      </svg>
     </section>
   );
 }
