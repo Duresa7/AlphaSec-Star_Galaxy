@@ -1,15 +1,16 @@
 import * as THREE from 'three';
-import type { Fleet, FleetDraft, Planet, PlanetDraft, StarSystem } from '@/types';
+import type { Editing, Fleet, FleetDraft, Planet, PlanetDraft, Spot, StarSystem } from '@/types';
 import { DEFAULT_PLANET_APPEARANCE, PLANET_PRESETS, planetSurface } from '@/config/planetPresets';
 import { shipCatalog } from '@/data/shipCatalog';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
-import { normalizeFactionControl } from '@/utils/factionControl';
+import { largestShare, normalizeFactionControl, sharesOf } from '@/utils/factionControl';
 import { addCatalogShip, shipTotal } from '@/utils/fleetComposition';
+import { getSolePlanet } from '@/utils/places';
 import { landing, middleSpot } from '../scene/mapView';
 import { choose, clearSelection, isCustom, markerIdOf, type Resolved } from './selection';
-import { count } from './text';
+import { count, listOf } from './text';
 
 /*
  * Everything someone can do on the map, once, for both looks. Changes to planets, fleets and the
@@ -23,18 +24,38 @@ const newId = (kind: string) => `${kind}-${Date.now()}-${Math.random().toString(
 
 /* ── Moving ──────────────────────────────────────────────── */
 
-type Spot = { x: number; z: number };
+type MarkerKind = 'system' | 'fleet';
+
+const marked = (kind: MarkerKind, id: string) =>
+  (kind === 'system' ? data().systems : data().fleets).find((item) => item.id === id);
+
+/** The map is flat, but older rows have a height. Moving something leaves that alone. */
+const movedTo = (item: StarSystem | Fleet, { x, z }: Spot) =>
+  new THREE.Vector3(x, item.position.y, z);
 
 /** Shows a held marker under the pointer without counting it as a change yet. */
-export function previewMarkerMove(kind: 'system' | 'fleet', id: string, spot: Spot) {
-  if (kind === 'system') data().previewCustomSystemPosition(id, vector(spot));
-  else data().previewCustomFleetPosition(id, vector(spot));
+export function previewMarkerMove(kind: MarkerKind, id: string, spot: Spot) {
+  const item = marked(kind, id);
+  if (!item) return;
+  if (kind === 'system') data().previewCustomSystemPosition(id, movedTo(item, spot));
+  else data().previewCustomFleetPosition(id, movedTo(item, spot));
 }
 
-export function commitMarkerMove(kind: 'system' | 'fleet', id: string, spot: Spot) {
-  if (kind === 'system') data().updateCustomSystemPosition(id, vector(spot));
-  else data().updateCustomFleetPosition(id, vector(spot));
+/**
+ * Sets a marker down. `from` is where it stood when the move began, which shows whether someone
+ * else moved it in the meantime. False when it is no longer there to move.
+ */
+export function commitMarkerMove(kind: MarkerKind, id: string, spot: Spot, from: Spot) {
+  const item = marked(kind, id);
+  if (!item) return false;
+  if (kind === 'system') data().updateCustomSystemPosition(id, movedTo(item, spot), from);
+  else data().updateCustomFleetPosition(id, movedTo(item, spot), from);
+  return true;
 }
+
+/** Lets go of a held marker, which goes back to wherever it really is by now. */
+export const cancelMarkerMove = (kind: MarkerKind, id: string) =>
+  data().cancelPositionPreview(kind, id);
 
 /* ── Making something new ────────────────────────────────── */
 
@@ -69,13 +90,20 @@ export function startPlacing(
 
 export const cancelPlacing = () => ui().setPlacement(null);
 
-export const startMoving = (resolved: Resolved) =>
+export function startMoving(resolved: Resolved) {
+  const target = resolved.kind === 'fleet' ? 'fleet' : 'system';
+  const id = markerIdOf(resolved);
+  const item = marked(target, id);
+  if (!item) return;
+  const { x, z } = item.position;
   startPlacing({
     kind: 'move',
-    target: resolved.kind === 'fleet' ? 'fleet' : 'system',
-    id: markerIdOf(resolved),
-    name: resolved.kind === 'fleet' ? resolved.fleet.name : resolved.system.name,
+    target,
+    id,
+    name: resolved.kind === 'fleet' ? resolved.fleet.name : placeName(resolved.system),
+    from: { x, z },
   });
+}
 
 async function addPlanet(draft: PlanetDraft, spot: Spot): Promise<boolean> {
   const id = newId('custom');
@@ -137,7 +165,7 @@ export async function setDown() {
   const spot = landing.point ?? middleSpot();
   ui().setPlacement(null);
   if (placement.kind === 'move') {
-    commitMarkerMove(placement.target, placement.id, spot);
+    commitMarkerMove(placement.target, placement.id, spot, placement.from);
     return;
   }
   const added =
@@ -150,32 +178,88 @@ export async function setDown() {
 
 /* ── The full builders ───────────────────────────────────── */
 
+const draftOfPlanet = (planet: Planet): PlanetDraft => ({
+  name: planet.name,
+  faction: planet.faction,
+  type: planet.type,
+  color: null,
+  appearance: { ...planetSurface(planet) },
+});
+
+const draftOfFleet = (fleet: Fleet): FleetDraft => ({
+  name: fleet.name,
+  faction: fleet.faction,
+  commander: fleet.commander ?? '',
+  modelType: fleet.modelType,
+  composition: fleet.composition ?? [],
+});
+
 export function designPlanet(planet: Planet) {
+  const start = draftOfPlanet(planet);
   ui().setBuilder({
     kind: 'planet',
-    editing: { systemId: planet.systemId, planetId: planet.id },
-    draft: {
-      name: planet.name,
-      faction: planet.faction,
-      type: planet.type,
-      color: null,
-      appearance: { ...planetSurface(planet) },
-    },
+    editing: { systemId: planet.systemId, planetId: planet.id, start },
+    draft: start,
   });
 }
 
 export function outfitFleet(fleet: Fleet) {
-  ui().setBuilder({
-    kind: 'fleet',
-    editing: { fleetId: fleet.id },
-    draft: {
-      name: fleet.name,
-      faction: fleet.faction,
-      commander: fleet.commander ?? '',
-      modelType: fleet.modelType,
-      composition: fleet.composition ?? [],
-    },
-  });
+  const start = draftOfFleet(fleet);
+  ui().setBuilder({ kind: 'fleet', editing: { fleetId: fleet.id, start }, draft: start });
+}
+
+type SharedMap = Pick<ReturnType<typeof data>, 'systems' | 'fleets'>;
+
+/** What a builder was opened for, as it is on the map now. */
+export const planetNow = (
+  { systemId, planetId }: { systemId: string; planetId: string },
+  { systems }: Pick<SharedMap, 'systems'> = data(),
+) => systems.find((s) => s.id === systemId)?.planets.find((p) => p.id === planetId);
+
+export const fleetNow = (
+  { fleetId }: { fleetId: string },
+  { fleets }: Pick<SharedMap, 'fleets'> = data(),
+) => fleets.find((f) => f.id === fleetId);
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const trimmed = (value: unknown) => (typeof value === 'string' ? value.trim() : value);
+
+/**
+ * Compares a draft with what it was copied from and with the map as it is now. `mine` is what was
+ * changed in the builder and is not on the map yet, `theirs` what someone else changed since.
+ */
+function compareParts<T extends object>(draft: T, start: T, live: T) {
+  const parts = Object.keys(live) as Array<keyof T>;
+  const differs = (a: T, b: T) => (key: keyof T) => !same(trimmed(a[key]), trimmed(b[key]));
+  return {
+    mine: parts.filter(differs(draft, start)).filter(differs(draft, live)),
+    theirs: parts.filter((key) => !same(start[key], live[key])),
+  };
+}
+
+/** Takes over what someone else changed, except where it was changed in the builder too. */
+function follow<T extends object, E extends { start: T }>(draft: T, editing: E, live: T) {
+  const { start } = editing;
+  const { mine, theirs } = compareParts(draft, start, live);
+  const parts = theirs.filter((key) => !mine.includes(key));
+  if (!parts.length) return null;
+  const news = Object.fromEntries(parts.map((key) => [key, live[key]]));
+  return { draft: { ...draft, ...news }, editing: { ...editing, start: { ...start, ...news } } };
+}
+
+/** While a builder is open, whatever was not changed in it follows the shared map. */
+export function followMap() {
+  const { builder, setBuilder } = ui();
+  if (!builder?.editing) return;
+  if (builder.kind === 'planet') {
+    const planet = planetNow(builder.editing);
+    const next = planet && follow(builder.draft, builder.editing, draftOfPlanet(planet));
+    if (next) setBuilder({ kind: 'planet', ...next });
+  } else {
+    const fleet = fleetNow(builder.editing);
+    const next = fleet && follow(builder.draft, builder.editing, draftOfFleet(fleet));
+    if (next) setBuilder({ kind: 'fleet', ...next });
+  }
 }
 
 /** Opens the full builder on whatever is being placed. Cancelling comes back to placing it. */
@@ -201,56 +285,94 @@ export function closeBuilder(changed: boolean) {
 export function finishBuilder() {
   const { builder, setBuilder } = ui();
   if (!builder) return;
-  setBuilder(null);
-  if (builder.kind === 'planet' && builder.editing) {
-    const { systemId, planetId } = builder.editing;
-    data().updatePlanetStats(systemId, planetId, { appearance: builder.draft.appearance });
-  } else if (builder.kind === 'fleet' && builder.editing) {
-    const { fleetId } = builder.editing;
-    const fleet = data().fleets.find((f) => f.id === fleetId);
-    if (!fleet) return;
-    const { name, commander, faction, modelType, composition } = builder.draft;
-    const next = {
-      name: name.trim(),
-      commander: commander.trim() || undefined,
-      faction,
-      modelType,
-      // An older fleet can have a total without a ship list. Leave that total alone.
-      composition: composition.length ? composition : fleet.composition && [],
-    };
-    // Only what changed, so the list of unsaved changes stays true.
-    const patch = Object.fromEntries(
-      Object.entries(next).filter(([key, value]) => fleet[key as keyof typeof next] !== value),
-    );
-    if (Object.keys(patch).length) data().updateFleetStats(fleetId, patch);
-  } else if (builder.kind === 'planet') {
-    startPlacing({ kind: 'planet', draft: builder.draft }, landing.point);
+  // If someone else deleted it, the builder says so and stays open with the design.
+  if (builder.kind === 'planet') {
+    if (!builder.editing) {
+      setBuilder(null);
+      startPlacing({ kind: 'planet', draft: builder.draft }, landing.point);
+      return;
+    }
+    const planet = planetNow(builder.editing);
+    if (planet) applyDesign(planet, builder.draft, builder.editing);
   } else {
-    startPlacing({ kind: 'fleet', draft: builder.draft }, landing.point);
+    if (!builder.editing) {
+      setBuilder(null);
+      startPlacing({ kind: 'fleet', draft: builder.draft }, landing.point);
+      return;
+    }
+    const fleet = fleetNow(builder.editing);
+    if (fleet) applyFit(fleet, builder.draft, builder.editing);
   }
+}
+
+/*
+ * Only what was changed in the builder goes to the map. What someone else changed as well becomes
+ * a conflict to settle before saving.
+ */
+
+function applyDesign(
+  planet: Planet,
+  draft: PlanetDraft,
+  { start, contested = [] }: Editing<PlanetDraft>,
+) {
+  ui().setBuilder(null);
+  const { mine, theirs } = compareParts(draft, start, draftOfPlanet(planet));
+  if (!mine.includes('appearance')) return;
+  const clash = theirs.includes('appearance') || contested.includes('appearance');
+  data().updatePlanetStats(planet.systemId, planet.id, { appearance: draft.appearance }, clash);
+}
+
+function applyFit(fleet: Fleet, draft: FleetDraft, { start, contested = [] }: Editing<FleetDraft>) {
+  ui().setBuilder(null);
+  const { mine, theirs } = compareParts(draft, start, draftOfFleet(fleet));
+  if (!mine.length) return;
+  const next = {
+    ...draft,
+    name: draft.name.trim(),
+    commander: draft.commander.trim() || undefined,
+  };
+  const clash = mine.some((key) => theirs.includes(key) || contested.includes(key));
+  data().updateFleetStats(fleet.id, Object.fromEntries(mine.map((key) => [key, next[key]])), clash);
 }
 
 /* ── Editing ─────────────────────────────────────────────── */
 
-/** The full control split, with the planet handed to whoever now holds the most. */
+/**
+ * Shares a planet out again after one share changed. Nobody drops off by sliding: the change stops
+ * where the others still have a little. The planet goes to whoever now holds the most.
+ */
 export function setControl(planet: Planet, faction: string, value: number) {
+  const current = Object.fromEntries(sharesOf(planet));
+  const holders = new Set([...Object.keys(current), faction]).size;
+  shareOut(planet, current, faction, Math.min(value, largestShare(holders)));
+}
+
+/** Takes one faction off a planet. Its share goes to the others. */
+export function removeControl(planet: Planet, faction: string) {
+  const current = Object.fromEntries(sharesOf(planet));
+  if (Object.keys(current).some((id) => id !== faction)) shareOut(planet, current, faction, 0);
+}
+
+function shareOut(
+  planet: Planet,
+  current: Record<string, number>,
+  editedFaction: string,
+  editedValue: number,
+) {
   const next = normalizeFactionControl({
-    current: planet.factionControl ?? { [planet.faction]: 100 },
-    editedFaction: faction,
-    editedValue: value,
+    current,
+    editedFaction,
+    editedValue,
     factionOrder: useFactionStore.getState().getFactionIds(),
   });
-  const factionControl: Record<string, number> = {};
-  let lead = planet.faction;
-  for (const [id, share] of Object.entries(next)) {
-    if (!share) continue;
-    factionControl[id] = share;
-    if (share > (factionControl[lead] ?? 0)) lead = id;
+  const shares = Object.entries(next).filter((e): e is [string, number] => Boolean(e[1]));
+  const factionControl = Object.fromEntries(shares);
+  // On a tie the planet stays with whoever has it.
+  let faction = planet.faction;
+  for (const [id, share] of shares) {
+    if (share > (factionControl[faction] ?? 0)) faction = id;
   }
-  if (!factionControl[lead]) {
-    lead = Object.entries(factionControl).sort((a, b) => b[1] - a[1])[0]?.[0] ?? planet.faction;
-  }
-  data().updatePlanetStats(planet.systemId, planet.id, { factionControl, faction: lead });
+  data().updatePlanetStats(planet.systemId, planet.id, { factionControl, faction });
 }
 
 export function setMarkerSize(resolved: Resolved, size: number) {
@@ -258,14 +380,65 @@ export function setMarkerSize(resolved: Resolved, size: number) {
   else data().updateCustomSystemMarkerSize(resolved.system.id, size);
 }
 
-/** Nothing is shared before Save, so this happens at once and can be undone. */
+/** Whether a system is the same place as its one planet, or has nothing in it. */
+const isOnePlace = (system: StarSystem) =>
+  system.planets.length === 0 || getSolePlanet(system) !== null;
+
+const systemName = ({ name }: StarSystem) => (/\bsystem$/i.test(name) ? name : `${name} system`);
+
+/** What a marker stands for: a planet, or a whole system by that name. */
+const placeName = (system: StarSystem) =>
+  getSolePlanet(system) ? system.name : systemName(system);
+
+/** Says when deleting takes the whole system along. Null for a single planet or a fleet. */
+export const wholeSystem = (resolved: Resolved) =>
+  resolved.kind === 'fleet' || getSolePlanet(resolved.system) ? null : systemName(resolved.system);
+
+/** Moving one planet of several moves the system they share, so that is what the button says. */
+export const moveLabel = (resolved: Resolved) =>
+  resolved.kind === 'planet' && wholeSystem(resolved) ? 'Move the system' : 'Move';
+
+function deleted(name: string) {
+  clearSelection();
+  // Nothing is shared before Save, so this can be undone.
+  ui().notify(`${name} deleted`, true);
+}
+
 export function remove(resolved: Resolved) {
   if (!isCustom(resolved)) return;
-  const name = resolved.kind === 'fleet' ? resolved.fleet.name : resolved.system.name;
-  if (resolved.kind === 'fleet') void data().removeCustomFleet(resolved.fleet.id);
-  else void data().removeCustomSystem(resolved.system.id);
-  clearSelection();
-  ui().notify(`${name} deleted`, true);
+  if (resolved.kind === 'fleet') {
+    void data().removeCustomFleet(resolved.fleet.id);
+    deleted(resolved.fleet.name);
+    return;
+  }
+  // A menu can have been open for a while, so this goes by the system as it is now.
+  const system = data().systems.find((s) => s.id === resolved.system.id);
+  if (!system) return;
+  if (isOnePlace(system)) removeSystem(system);
+  else askToDeleteSystem(system);
+}
+
+function removeSystem(system: StarSystem) {
+  void data().removeCustomSystem(system.id);
+  deleted(placeName(system));
+}
+
+const planetList = ({ planets }: StarSystem) => listOf(planets.map((p) => p.name));
+
+/** Several planets go at once, so each of them is named first. */
+function askToDeleteSystem(system: StarSystem) {
+  ui().setQuestion({
+    title: `Delete the whole ${systemName(system)}?`,
+    body: `${count(system.planets.length, 'planet')} would go with it: ${planetList(system)}.`,
+    confirm: 'Delete the system',
+    onConfirm: () => {
+      const now = data().systems.find((s) => s.id === system.id);
+      if (!now) return;
+      // Someone else can add or rename a planet while the question is open.
+      if (planetList(now) === planetList(system)) removeSystem(now);
+      else askToDeleteSystem(now);
+    },
+  });
 }
 
 /** Undoes the last change and brings back what it was about, where possible. */

@@ -12,6 +12,7 @@ vi.mock('@/data/supabaseStorage', () => ({
   saveFleet: vi.fn(async () => {}),
   deleteCustomFleet: vi.fn(async () => {}),
   logAction: vi.fn(async () => {}),
+  loadFactions: vi.fn(async () => []),
   loadSetting: vi.fn(async () => null),
   updateSetting: vi.fn(async () => {}),
   getAuthenticatedUserId: vi.fn(async () => 'user-1'),

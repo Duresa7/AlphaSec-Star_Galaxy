@@ -527,6 +527,22 @@ select.p-input {
   gap: 10px;
 }
 
+.p-holder {
+  position: relative;
+  overflow-wrap: anywhere;
+}
+
+/* Beside the name, so that the slider keeps its full length. */
+.p-holder .p-icon {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+}
+
+.p-holder:has(.p-icon) label {
+  padding-right: 32px;
+}
+
 .p-control-strip {
   display: flex;
   gap: 2px;

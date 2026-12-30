@@ -3,7 +3,7 @@ import { Plus, X } from 'lucide-react';
 import type { Fleet, FleetShipEntry, Planet, StarSystem } from '@/types';
 import { PLANET_PRESETS, presetForPlanetType } from '@/config/planetPresets';
 import { CUSTOM_SHIP_CLASSES } from '@/constants/ships';
-import { shipCatalog } from '@/data/shipCatalog';
+import { shipCatalog, shipName } from '@/data/shipCatalog';
 import { useFactionStore } from '@/store/factionStore';
 import {
   addCatalogShip,
@@ -11,11 +11,13 @@ import {
   clampCustomShipQuantity,
   CUSTOM_SHIP_QUANTITY_MAX,
   CUSTOM_SHIP_QUANTITY_MIN,
+  replaceShip,
 } from '@/utils/fleetComposition';
+import { largestShare, sharesOf, SMALLEST_SHARE } from '@/utils/factionControl';
 import { capitalizeFirst } from '@/utils/format';
 import { hasPlanetModel } from '@/utils/planetModels';
 import { fleetMarkerSize, systemMarkerColor, systemMarkerSize } from '../scene/markers';
-import { designPlanet, outfitFleet, setControl, setMarkerSize } from './actions';
+import { designPlanet, outfitFleet, removeControl, setControl, setMarkerSize } from './actions';
 import type { Fact } from './describe';
 import { editFleet, editPlanet, presetOf } from './edits';
 import {
@@ -32,7 +34,7 @@ import {
   TextField,
 } from './fields';
 import type { Resolved } from './selection';
-import { splitList, writtenRecord } from './text';
+import { count, splitList, unknownFaction, writtenRecord } from './text';
 
 /* What a planet, system or fleet shows and how it is edited. Each look arranges these its own way. */
 
@@ -53,17 +55,18 @@ export function Facts({ facts }: { facts: Fact[] }) {
 
 /* ── Who controls a planet ───────────────────────────────── */
 
-const controlOf = (planet: Planet) =>
-  Object.entries(planet.factionControl ?? { [planet.faction]: 100 })
-    .filter((e): e is [string, number] => (e[1] ?? 0) > 0)
-    .sort((a, b) => b[1] - a[1]);
+/** Everyone with a share of a planet, including factions that are no longer in the list. */
+function useHolders(planet: Planet) {
+  const factions = useFactionStore((s) => s.factions);
+  return sharesOf(planet).map(([id, share]) => {
+    const at = factions.findIndex((f) => f.id === id);
+    const { label, barColor } = factions[at] ?? { label: unknownFaction(id), barColor: '#808080' };
+    return { id, share, label, color: barColor, order: at < 0 ? factions.length : at };
+  });
+}
 
 export function ControlBars({ planet }: { planet: Planet }) {
-  const factions = useFactionStore((s) => s.factions);
-  const rows = controlOf(planet).map(([id, share]) => {
-    const faction = factions.find((f) => f.id === id);
-    return { id, share, label: faction?.label ?? 'Unknown', color: faction?.barColor ?? '#808080' };
-  });
+  const rows = useHolders(planet);
   return (
     <div className="p-control">
       <div className="p-control-strip" aria-hidden="true">
@@ -86,32 +89,42 @@ export function ControlBars({ planet }: { planet: Planet }) {
 
 export function ControlEditor({ planet }: { planet: Planet }) {
   const factions = useFactionStore((s) => s.factions);
-  const control = Object.fromEntries(controlOf(planet));
   // Keep the row order fixed while dragging, otherwise sliders swap places under the hand.
-  const present = factions.filter((f) => control[f.id] > 0);
-  const absent = factions.filter((f) => !(control[f.id] > 0));
+  const present = useHolders(planet).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  const absent = factions.filter((f) => !present.some((p) => p.id === f.id));
+  const alone = present.length === 1;
   return (
     <div className="p-control">
-      {present.map((f) => (
-        <div key={f.id} style={{ ['--tone' as string]: f.barColor }}>
+      {present.map(({ id, label, share, color }) => (
+        <div key={id} className="p-holder" style={{ ['--tone' as string]: color }}>
           <Slider
-            label={f.label}
-            max={100}
+            label={label}
+            min={SMALLEST_SHARE}
+            max={largestShare(present.length)}
             step={1}
-            value={control[f.id]}
-            disabled={present.length === 1}
+            value={share}
+            disabled={alone}
             format={(n) => `${n}%`}
-            onChange={(n) => setControl(planet, f.id, n)}
+            onChange={(n) => setControl(planet, id, n)}
           />
+          {!alone && (
+            <IconButton
+              label={`Remove ${label} from this planet`}
+              onClick={() => removeControl(planet, id)}
+            >
+              <X aria-hidden="true" />
+            </IconButton>
+          )}
         </div>
       ))}
+      <p className="p-hint">Whoever holds the most controls the planet.</p>
       {absent.length > 0 && (
         <select
           className="p-input"
           aria-label="Add a faction to this planet"
           value=""
           onChange={(e) => {
-            if (e.target.value) setControl(planet, e.target.value, present.length === 1 ? 20 : 10);
+            if (e.target.value) setControl(planet, e.target.value, alone ? 20 : 10);
           }}
         >
           <option value="">Add a faction…</option>
@@ -138,14 +151,16 @@ export function PlanetNameFields({ planet, system }: { planet: Planet; system: S
           label="Name"
           value={planet.name}
           maxLength={30}
-          onChange={(name) => name && editPlanet(planet, { name })}
+          onChange={(name, contested) => name && editPlanet(planet, { name }, contested)}
         />
       )}
       <TextField
         label="Type"
         value={planet.customType ?? ''}
         placeholder={capitalizeFirst(planet.type.replace('_', ' '))}
-        onChange={(customType) => editPlanet(planet, { customType: customType || null })}
+        onChange={(customType, contested) =>
+          editPlanet(planet, { customType: customType || null }, contested)
+        }
       />
     </>
   );
@@ -200,7 +215,7 @@ export function PlanetRecordField({ planet }: { planet: Planet }) {
       value={writtenRecord(planet.description)}
       placeholder="What should people know about this place?"
       rows={5}
-      onChange={(description) => editPlanet(planet, { description })}
+      onChange={(description, contested) => editPlanet(planet, { description }, contested)}
     />
   );
 }
@@ -271,22 +286,25 @@ export function LookEditor({ planet, system }: { planet: Planet; system: StarSys
           </div>
         </>
       )}
-      <div className="p-inline">
-        <ColorField
-          label="Marker colour"
-          value={systemMarkerColor(system, factionColor).toLowerCase()}
-          onChange={(customColor) => editPlanet(planet, { customColor })}
-        />
-        {planet.customColor && (
-          <button
-            type="button"
-            className="p-link"
-            onClick={() => editPlanet(planet, { customColor: null })}
-          >
-            Reset colour
-          </button>
-        )}
-      </div>
+      {/* A system has one marker, and its first planet gives it its colour. */}
+      {system.planets[0]?.id === planet.id && (
+        <div className="p-inline">
+          <ColorField
+            label="Marker colour"
+            value={systemMarkerColor(system, factionColor).toLowerCase()}
+            onChange={(customColor) => editPlanet(planet, { customColor })}
+          />
+          {planet.customColor && (
+            <button
+              type="button"
+              className="p-link"
+              onClick={() => editPlanet(planet, { customColor: null })}
+            >
+              Reset colour
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -325,6 +343,9 @@ export function LeadShipSelect({
             if (ship) onChange(ship.modelType);
           }}
         >
+          {!shipCatalog.some((s) => s.modelType === value) && (
+            <option value={value}>{shipName(value)}</option>
+          )}
           {shipCatalog.map((ship) => (
             <option key={ship.id} value={ship.modelType}>
               {ship.name}
@@ -343,14 +364,14 @@ export function FleetNameFields({ fleet }: { fleet: Fleet }) {
         label="Name"
         value={fleet.name}
         maxLength={30}
-        onChange={(name) => name && editFleet(fleet, { name })}
+        onChange={(name, contested) => name && editFleet(fleet, { name }, contested)}
       />
       <TextField
         label="Commander"
         value={fleet.commander ?? ''}
         placeholder="Unknown"
         maxLength={40}
-        onChange={(v) => editFleet(fleet, { commander: v || undefined })}
+        onChange={(v, contested) => editFleet(fleet, { commander: v || undefined }, contested)}
       />
       <FactionSelect value={fleet.faction} onChange={(faction) => editFleet(fleet, { faction })} />
       <LeadShipSelect
@@ -366,18 +387,21 @@ export function FleetShipsFields({ fleet }: { fleet: Fleet }) {
   return (
     <>
       {entries.length === 0 && (
-        <div className="p-inline">
-          <span>Ships in total</span>
-          <Stepper
-            label="Ships in total"
-            value={fleet.shipCount}
-            onChange={(shipCount) => editFleet(fleet, { shipCount })}
-          />
-        </div>
+        <>
+          <div className="p-inline">
+            <span>Ships in total</span>
+            <Stepper
+              label="Ships in total"
+              value={fleet.shipCount}
+              onChange={(shipCount, contested) => editFleet(fleet, { shipCount }, contested)}
+            />
+          </div>
+          <UnlistedShips total={fleet.shipCount} />
+        </>
       )}
       <ShipsEditor
         entries={entries}
-        onChange={(composition) => editFleet(fleet, { composition })}
+        onChange={(composition, contested) => editFleet(fleet, { composition }, contested)}
       />
       <button type="button" className="p-button" onClick={() => outfitFleet(fleet)}>
         Open fleet builder
@@ -386,17 +410,48 @@ export function FleetShipsFields({ fleet }: { fleet: Fleet }) {
   );
 }
 
+/** An older fleet can have a total without saying which ships. The first one listed replaces it. */
+export function UnlistedShips({ total }: { total: number }) {
+  if (!total) return null;
+  return (
+    <p className="p-hint">
+      {count(total, 'ship')} in total, with no list of which. Listing ships here replaces that
+      total.
+    </p>
+  );
+}
+
+const nameOfShip = ({ name, catalogId }: FleetShipEntry) =>
+  name || shipCatalog.find((ship) => ship.id === catalogId)?.name || 'Unnamed ship';
+
+/**
+ * Two old entries can share an ID, so a row is known by its ship and its turn. It keeps that when
+ * someone else adds or removes another ship, so a number being typed stays with the right one.
+ */
+function shipKeys(entries: FleetShipEntry[]) {
+  const seen = new Map<string, number>();
+  return entries.map(({ catalogId, name }) => {
+    const ship = `${catalogId} ${name}`;
+    const turn = (seen.get(ship) ?? 0) + 1;
+    seen.set(ship, turn);
+    return `${ship} ${turn}`;
+  });
+}
+
 export function ShipList({ fleet }: { fleet: Fleet }) {
   if (!fleet.composition?.length) return <p className="p-empty">No ship list yet.</p>;
+  const keys = shipKeys(fleet.composition);
   return (
     <ul className="p-ships">
-      {fleet.composition.map((entry) => (
-        <li key={entry.catalogId}>
+      {fleet.composition.map((entry, i) => (
+        <li key={keys[i]}>
           <span>
-            {entry.name}
+            {nameOfShip(entry)}
             <small>{entry.shipClass}</small>
           </span>
-          <b>{entry.quantity.toLocaleString('en-US')}</b>
+          <b>
+            {Number.isFinite(entry.quantity) ? entry.quantity.toLocaleString('en-US') : 'Unknown'}
+          </b>
         </li>
       ))}
     </ul>
@@ -409,28 +464,25 @@ export function ShipRows({
   onChange,
 }: {
   entries: FleetShipEntry[];
-  onChange: (entries: FleetShipEntry[]) => void;
+  /** Null takes the ship out of the fleet. */
+  onChange: (entry: FleetShipEntry, next: FleetShipEntry | null, contested?: boolean) => void;
 }) {
+  const keys = shipKeys(entries);
   return (
     <ul className="p-ships">
-      {entries.map((entry) => (
-        <li key={entry.catalogId}>
+      {entries.map((entry, i) => (
+        <li key={keys[i]}>
           <span>
-            {entry.name}
+            {nameOfShip(entry)}
             <small>{entry.shipClass}</small>
           </span>
           <Stepper
-            label={`${entry.name} count`}
+            label={`${nameOfShip(entry)} count`}
             value={entry.quantity}
             min={1}
-            onChange={(quantity) =>
-              onChange(entries.map((e) => (e === entry ? { ...e, quantity } : e)))
-            }
+            onChange={(quantity, contested) => onChange(entry, { ...entry, quantity }, contested)}
           />
-          <IconButton
-            label={`Remove ${entry.name}`}
-            onClick={() => onChange(entries.filter((e) => e !== entry))}
-          >
+          <IconButton label={`Remove ${nameOfShip(entry)}`} onClick={() => onChange(entry, null)}>
             <X aria-hidden="true" />
           </IconButton>
         </li>
@@ -501,12 +553,19 @@ export function ShipsEditor({
   onChange,
 }: {
   entries: FleetShipEntry[];
-  onChange: (entries: FleetShipEntry[]) => void;
+  onChange: (entries: FleetShipEntry[], contested?: boolean) => void;
 }) {
   const [adding, setAdding] = useState(false);
   return (
     <div className="p-ships-edit">
-      {entries.length > 0 && <ShipRows entries={entries} onChange={onChange} />}
+      {entries.length > 0 && (
+        <ShipRows
+          entries={entries}
+          onChange={(entry, next, contested) =>
+            onChange(replaceShip(entries, entry, next), contested)
+          }
+        />
+      )}
       <div className="p-add-ships" role="group" aria-label="Add ships">
         {shipCatalog
           .filter((ship) => !entries.some((e) => e.catalogId === ship.id))

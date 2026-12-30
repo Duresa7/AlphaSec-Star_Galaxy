@@ -6,6 +6,7 @@ import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { mapView, reframe, type Insets } from '../scene/mapView';
 import { undo } from './actions';
+import { unknownFaction } from './text';
 
 export type LoadState = 'loading' | 'failed' | 'ready';
 
@@ -72,10 +73,17 @@ export function useMapKeys(handlers: { onSearch: () => void; onEscape: () => voi
   }, [present, isAdmin]);
 }
 
-const UNKNOWN_FACTION = { label: 'Unknown', markerColor: '#808080', barColor: '#808080' };
+const UNKNOWN_COLOR = '#808080';
 
+/** A faction by its ID. One that is not in the list says so instead of passing for another. */
 export function useFaction(id: string) {
-  return useFactionStore((s) => s.factions.find((f) => f.id === id)) ?? UNKNOWN_FACTION;
+  return (
+    useFactionStore((s) => s.factions.find((f) => f.id === id)) ?? {
+      label: unknownFaction(id),
+      markerColor: UNKNOWN_COLOR,
+      barColor: UNKNOWN_COLOR,
+    }
+  );
 }
 
 export function useFactionStats() {

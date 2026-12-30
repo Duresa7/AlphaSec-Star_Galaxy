@@ -19,7 +19,7 @@ import { useRole } from '@/hooks/useRole';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
-import { commitMarkerMove, previewMarkerMove } from '../core/actions';
+import { cancelMarkerMove, commitMarkerMove, previewMarkerMove } from '../core/actions';
 import { isCloseUp, useCloseUp, useResolved } from '../core/selection';
 import { markerMatches } from '../core/search';
 import { Backdrop, Lights } from './Backdrop';
@@ -333,7 +333,7 @@ interface Press {
   button: number;
   moved: boolean;
   marker: Marker | null;
-  /** Where a held marker came from, so letting go of the attempt can put it back. */
+  /** Where a held marker came from. Null when none is held. */
   origin: { x: number; z: number } | null;
 }
 
@@ -471,8 +471,11 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
       if (!p.origin || !p.marker) return;
       const at = local(e);
       const point = e.type === 'pointercancel' ? null : ground(at.x, at.y);
-      if (point) commitMarkerMove(p.marker.kind, p.marker.id, point);
-      else previewMarkerMove(p.marker.kind, p.marker.id, p.origin);
+      const { kind, id, name } = p.marker;
+      if (!point) cancelMarkerMove(kind, id);
+      else if (!commitMarkerMove(kind, id, point, p.origin)) {
+        useGalaxyUIStore.getState().notify(`Someone else deleted ${name}`);
+      }
       return;
     }
     if (p.button !== 0 || e.type === 'pointercancel') return;
@@ -491,7 +494,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
       if (e.key !== 'Escape' || !p?.origin || !p.marker || !p.moved) return;
       e.preventDefault();
       e.stopPropagation();
-      previewMarkerMove(p.marker.kind, p.marker.id, p.origin);
+      cancelMarkerMove(p.marker.kind, p.marker.id);
       p.origin = null;
       setCarrying(false);
     };

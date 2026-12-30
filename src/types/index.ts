@@ -272,9 +272,16 @@ export type OpenBuilder =
   | {
       kind: 'planet';
       draft: PlanetDraft;
-      editing?: { systemId: string; planetId: string; start: PlanetDraft };
+      editing?: Editing<PlanetDraft> & { systemId: string; planetId: string };
     }
-  | { kind: 'fleet'; draft: FleetDraft; editing?: { fleetId: string; start: FleetDraft } };
+  | { kind: 'fleet'; draft: FleetDraft; editing?: Editing<FleetDraft> & { fleetId: string } };
+
+/** What a builder keeps about something that already exists. */
+export interface Editing<Draft> {
+  start: Draft;
+  /** Parts typed over while someone else was changing them. */
+  contested?: Array<keyof Draft>;
+}
 
 /** A question that has to be answered before something hard to take back happens. */
 export interface MapQuestion {

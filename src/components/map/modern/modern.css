@@ -816,6 +816,16 @@ div.mod-text.mod-record {
   .mod:has(.mod-sheet) .mod-dock {
     display: none;
   }
+  /* A choice about someone else's change cannot wait until the sheet is closed. */
+  .mod:has(.mod-sheet) .mod-dock:has([data-tone='warn']) {
+    display: grid;
+    top: 68px;
+    bottom: auto;
+    z-index: 40;
+  }
+  .mod:has(.mod-sheet) .mod-dock:has([data-tone='warn']) .mod-bar {
+    display: none;
+  }
   .mod-sheet .mod-quick {
     padding: 0 20px 20px;
   }

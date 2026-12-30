@@ -49,6 +49,7 @@ import {
   buildPlaced,
   cancelPlacing,
   canPlace,
+  moveLabel,
   newFleetDraft,
   newPlanetDraft,
   remove,
@@ -56,6 +57,7 @@ import {
   startMoving,
   startPlacing,
   undo,
+  wholeSystem,
 } from '../core/actions';
 import {
   fleetFacts,
@@ -119,6 +121,7 @@ import {
 import { Sheet } from '../core/Sheet';
 import { count, writtenRecord } from '../core/text';
 import { Tour, type TourStep } from '../core/Tour';
+import { useDraft } from '../core/useDraft';
 import { useMapHandlers } from '../scene/handlers';
 import { frameListeners, mapView, middleSpot } from '../scene/mapView';
 import { LANDING_SPOT, screenSpots, type Marker } from '../scene/markers';
@@ -624,6 +627,7 @@ function MapMenu({
 }) {
   const [root, setRoot] = useState<HTMLElement | null>(null);
   const target = marker && resolveSelection(selectionOf(marker));
+  const whole = target && wholeSystem(target);
   return (
     <Popover.Root open onOpenChange={(open) => !open && onClose()}>
       <Popover.Anchor asChild>
@@ -673,7 +677,7 @@ function MapMenu({
                     if (target) remove(target);
                   }}
                 >
-                  <Trash2 aria-hidden="true" /> Delete
+                  <Trash2 aria-hidden="true" /> {whole ? `Delete the ${whole}` : 'Delete'}
                 </button>
               )}
             </>
@@ -1357,6 +1361,7 @@ function Inspector({
   const closeUp = useCloseUp();
   const body = useRef<HTMLDivElement>(null);
   const id = idOf(resolved);
+  const whole = wholeSystem(resolved);
   useLayoutEffect(() => {
     body.current?.scrollTo(0, 0);
   }, [id]);
@@ -1380,7 +1385,7 @@ function Inspector({
           </button>
           {admin && (
             <button type="button" className="p-button" onClick={() => startMoving(resolved)}>
-              <Move aria-hidden="true" /> Move
+              <Move aria-hidden="true" /> {moveLabel(resolved)}
             </button>
           )}
         </div>
@@ -1388,7 +1393,7 @@ function Inspector({
         {admin && isCustom(resolved) && (
           <button type="button" className="p-button p-danger" onClick={() => remove(resolved)}>
             <Trash2 aria-hidden="true" />
-            Delete this {resolved.kind}
+            Delete {whole ? `the ${whole}` : `this ${resolved.kind}`}
           </button>
         )}
       </div>
@@ -1421,19 +1426,19 @@ function Inline({
 }: {
   label: string;
   value: string;
-  onChange: (v: string) => void;
+  onChange: (v: string, contested?: boolean) => void;
   placeholder: string;
   editable: boolean;
   className?: string;
   long?: boolean;
   maxLength?: number;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const draft = useDraft(value, onChange);
   const area = useRef<HTMLTextAreaElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
-  const editing = draft !== null;
-  useAutoGrow(area, draft ?? '', editing);
+  useAutoGrow(area, draft.value, editing);
   useEffect(() => {
     if (!editing) {
       if (returning.current) button.current?.focus();
@@ -1452,8 +1457,9 @@ function Inline({
     );
   }
   const finish = (keep: boolean) => {
-    if (keep && draft !== null && draft !== value) onChange(draft.trim());
-    setDraft(null);
+    if (keep) draft.onBlur();
+    else draft.drop();
+    setEditing(false);
   };
   if (!editing) {
     return (
@@ -1463,7 +1469,7 @@ function Inline({
         className={`mod-text mod-inline ${className}`}
         data-empty={value ? undefined : ''}
         aria-label={`${label}: ${value || 'empty'}. Edit`}
-        onClick={() => setDraft(value)}
+        onClick={() => setEditing(true)}
       >
         {value || placeholder}
       </button>
@@ -1475,10 +1481,10 @@ function Inline({
       className={`mod-text mod-editing ${className}`}
       aria-label={label}
       rows={1}
-      value={draft}
+      value={draft.value}
       maxLength={maxLength}
       placeholder={placeholder}
-      onChange={(e) => setDraft(long ? e.target.value : e.target.value.replace(/\n/g, ' '))}
+      onChange={(e) => draft.onChange(long ? e.target.value : e.target.value.replace(/\n/g, ' '))}
       onBlur={() => finish(true)}
       onKeyDown={(e) => {
         if (e.key === 'Escape' || (e.key === 'Enter' && !(long && e.shiftKey))) {
@@ -1495,7 +1501,7 @@ function Inline({
 function LongText(props: {
   label: string;
   value: string;
-  onChange: (v: string) => void;
+  onChange: (v: string, contested?: boolean) => void;
   placeholder: string;
   editable: boolean;
 }) {
@@ -1568,7 +1574,7 @@ function PlanetPanel({
           placeholder="Unnamed"
           maxLength={30}
           editable={admin && Boolean(system.isCustom)}
-          onChange={(name) => name && editPlanet(planet, { name })}
+          onChange={(name, contested) => name && editPlanet(planet, { name }, contested)}
         />
         <div className="mod-by">
           <span className="mod-faction">
@@ -1580,7 +1586,7 @@ function PlanetPanel({
             value={planetType(planet)}
             placeholder="Type"
             editable={admin}
-            onChange={(v) => editPlanet(planet, { customType: v || null })}
+            onChange={(v, contested) => editPlanet(planet, { customType: v || null }, contested)}
           />
         </div>
         {system.planets.length > 1 && (
@@ -1599,7 +1605,7 @@ function PlanetPanel({
         value={writtenRecord(planet.description)}
         placeholder={admin ? 'Write about this place' : 'Nothing has been written yet.'}
         editable={admin}
-        onChange={(description) => editPlanet(planet, { description })}
+        onChange={(description, contested) => editPlanet(planet, { description }, contested)}
       />
       <Fold title="Who controls it" editable={admin} summary={<ControlBars planet={planet} />}>
         <ControlEditor planet={planet} />
@@ -1666,7 +1672,7 @@ function FleetPanel({ fleet, admin }: { fleet: Fleet; admin: boolean }) {
           placeholder="Unnamed"
           maxLength={30}
           editable={admin}
-          onChange={(name) => name && editFleet(fleet, { name })}
+          onChange={(name, contested) => name && editFleet(fleet, { name }, contested)}
         />
         <div className="mod-by">
           <span className="mod-faction">
@@ -1685,7 +1691,7 @@ function FleetPanel({ fleet, admin }: { fleet: Fleet; admin: boolean }) {
           placeholder={admin ? 'Add a commander' : 'Unknown'}
           editable={admin}
           maxLength={40}
-          onChange={(v) => editFleet(fleet, { commander: v || undefined })}
+          onChange={(v, contested) => editFleet(fleet, { commander: v || undefined }, contested)}
         />
       </section>
       <section className="mod-block">

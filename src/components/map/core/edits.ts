@@ -6,13 +6,15 @@ type PlanetPatch = Parameters<
   ReturnType<typeof useGalaxyDataStore.getState>['updatePlanetStats']
 >[2];
 
-export const editPlanet = (planet: Planet, patch: PlanetPatch) =>
-  useGalaxyDataStore.getState().updatePlanetStats(planet.systemId, planet.id, patch);
+/** `contested` means someone else changed the same thing while this edit was being made. */
+export const editPlanet = (planet: Planet, patch: PlanetPatch, contested?: boolean) =>
+  useGalaxyDataStore.getState().updatePlanetStats(planet.systemId, planet.id, patch, contested);
 
 export const editFleet = (
   { id }: Fleet,
   patch: Parameters<ReturnType<typeof useGalaxyDataStore.getState>['updateFleetStats']>[1],
-) => useGalaxyDataStore.getState().updateFleetStats(id, patch);
+  contested?: boolean,
+) => useGalaxyDataStore.getState().updateFleetStats(id, patch, contested);
 
 /** The template a surface still looks like, if any. */
 export const presetOf = (appearance: Planet['appearance']) =>

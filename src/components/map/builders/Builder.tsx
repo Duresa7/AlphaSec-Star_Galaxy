@@ -1,15 +1,35 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Dices, Plus, X } from 'lucide-react';
-import type { FleetDraft, OpenBuilder, PlanetAppearance, PlanetDraft } from '@/types';
+import type {
+  FleetDraft,
+  FleetShipEntry,
+  OpenBuilder,
+  PlanetAppearance,
+  PlanetDraft,
+} from '@/types';
 import { SURFACE_STYLE_OPTIONS } from '@/config/planetPresets';
-import { shipCatalog, shipOfModel } from '@/data/shipCatalog';
+import { shipCatalog, shipName } from '@/data/shipCatalog';
 import { ShipPreview } from '@/components/three/ShipPreview';
 import { useFactionStore } from '@/store/factionStore';
+import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
-import { addCatalogShip, escortModels, leadModel, shipTotal } from '@/utils/fleetComposition';
-import { canPlace, closeBuilder, finishBuilder } from '../core/actions';
+import {
+  addCatalogShip,
+  escortModels,
+  leadModel,
+  replaceShip,
+  shipTotal,
+} from '@/utils/fleetComposition';
+import {
+  canPlace,
+  closeBuilder,
+  finishBuilder,
+  fleetNow,
+  followMap,
+  planetNow,
+} from '../core/actions';
 import { Dialog } from '../core/Dialog';
-import { OwnShipForm, PresetPicker, ShipRows } from '../core/editors';
+import { OwnShipForm, PresetPicker, ShipRows, UnlistedShips } from '../core/editors';
 import { presetOf } from '../core/edits';
 import {
   ColorField,
@@ -27,8 +47,17 @@ import './builder.css';
 /**
  * The full planet and fleet builders: the thing itself on one side, live, and every choice about
  * it on the other. The draft lives in the interface store, so nothing on the map changes until
- * the builder is finished.
+ * the builder is finished. Until then, whatever was not changed here follows the shared map.
  */
+
+interface BuilderProps<Draft> {
+  draft: Draft;
+  editing: boolean;
+  changed: boolean;
+  /** Someone else deleted what this builder was opened for. */
+  gone: string | null;
+  onChange: (patch: Partial<Draft>, contested?: boolean) => void;
+}
 
 const percent = (max: number) => (value: number) => `${Math.round((value / max) * 100)}%`;
 
@@ -49,6 +78,7 @@ function Frame({
   ready,
   missing,
   changed,
+  gone,
   children,
 }: {
   title: string;
@@ -59,8 +89,10 @@ function Frame({
   /** What still has to be filled in. */
   missing: string;
   changed: boolean;
+  gone: string | null;
   children: ReactNode;
 }) {
+  const usable = ready && !gone;
   return (
     <Dialog label={title} className="map-builder" onClose={() => closeBuilder(changed)}>
       <div className="b-stage">
@@ -71,7 +103,7 @@ function Frame({
         className="b-side"
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready) finishBuilder();
+          if (usable) finishBuilder();
         }}
       >
         <header>
@@ -84,11 +116,17 @@ function Frame({
         </header>
         <div className="b-choices">{children}</div>
         <footer>
-          {!ready && <p className="p-hint">{missing}</p>}
+          {gone ? (
+            <p className="p-error" role="alert">
+              {gone}
+            </p>
+          ) : (
+            !ready && <p className="p-hint">{missing}</p>
+          )}
           <button type="button" className="p-button" onClick={() => closeBuilder(changed)}>
             Cancel
           </button>
-          <button type="submit" className="p-button p-primary" disabled={!ready}>
+          <button type="submit" className="p-button p-primary" disabled={!usable}>
             {done}
           </button>
         </footer>
@@ -97,17 +135,7 @@ function Frame({
   );
 }
 
-function PlanetBuilder({
-  draft,
-  editing,
-  changed,
-  onChange,
-}: {
-  draft: PlanetDraft;
-  editing: boolean;
-  changed: boolean;
-  onChange: (patch: Partial<PlanetDraft>) => void;
-}) {
+function PlanetBuilder({ draft, editing, changed, gone, onChange }: BuilderProps<PlanetDraft>) {
   const factionColor = useFactionStore((s) => s.getFactionMarkerColor);
   const look = draft.appearance;
   const set = (patch: Partial<PlanetAppearance>) => onChange({ appearance: { ...look, ...patch } });
@@ -134,6 +162,7 @@ function PlanetBuilder({
       ready={editing || canPlace(draft)}
       missing="It needs a name first."
       changed={changed}
+      gone={gone}
     >
       {!editing && (
         <Section title="Identity">
@@ -313,31 +342,34 @@ function FleetBuilder({
   draft,
   editing,
   changed,
+  gone,
+  unlisted,
   onChange,
-}: {
-  draft: FleetDraft;
-  editing: boolean;
-  changed: boolean;
-  onChange: (patch: Partial<FleetDraft>) => void;
+}: BuilderProps<FleetDraft> & {
+  /** Ships an older fleet is said to have, without a list of which. */
+  unlisted: number;
 }) {
   const { composition, modelType, faction } = draft;
   // Until someone picks a lead ship, the one there are most of leads.
-  const [picked, setPicked] = useState(() => modelType !== leadModel(composition, faction));
-  const update = (patch: Partial<FleetDraft>) => {
+  const [chosen, setChosen] = useState(false);
+  const picked = chosen || modelType !== leadModel(composition, faction);
+  const update = (
+    patch: Partial<Pick<FleetDraft, 'composition' | 'faction'>>,
+    contested?: boolean,
+  ) => {
     const next = { ...draft, ...patch };
-    onChange(picked ? patch : { ...patch, modelType: leadModel(next.composition, next.faction) });
-  };
-  const setShips = (next: FleetDraft['composition']) => update({ composition: next });
-  const quantityOf = (id: string) => composition.find((e) => e.catalogId === id)?.quantity ?? 0;
-  const setQuantity = (id: string, quantity: number) =>
-    setShips(
-      quantity
-        ? composition.map((e) => (e.catalogId === id ? { ...e, quantity } : e))
-        : composition.filter((e) => e.catalogId !== id),
+    onChange(
+      picked ? patch : { ...patch, modelType: leadModel(next.composition, next.faction) },
+      contested,
     );
+  };
+  const setShip = (entry: FleetShipEntry, next: FleetShipEntry | null, contested?: boolean) =>
+    update({ composition: replaceShip(composition, entry, next) }, contested);
   const escorts = useMemo(() => escortModels(composition, modelType), [composition, modelType]);
-  const own = composition.filter((e) => !shipCatalog.some((ship) => ship.id === e.catalogId));
-  const total = shipTotal(composition, 0);
+  // An older list can hold the same ship twice. The second one is listed below, not left out.
+  const inCatalog = shipCatalog.map((ship) => composition.find((e) => e.catalogId === ship.id));
+  const own = composition.filter((e) => !inCatalog.includes(e));
+  const total = shipTotal(composition, unlisted);
   return (
     <Frame
       title={editing ? `Fit out ${draft.name || 'this fleet'}` : 'New fleet'}
@@ -346,13 +378,14 @@ function FleetBuilder({
         <>
           <span>Drag to turn it, scroll to come closer</span>
           <b>{count(total, 'ship')}</b>
-          <span>Led by {shipOfModel(modelType).name}</span>
+          <span>Led by {shipName(modelType)}</span>
         </>
       }
       done={editing ? 'Use this fleet' : 'Choose where it goes'}
       ready={editing ? Boolean(draft.name.trim()) : canPlace(draft)}
       missing={draft.name.trim() ? 'Add at least one ship.' : 'It needs a name first.'}
       changed={changed}
+      gone={gone}
     >
       <Section title="Identity">
         <TextField
@@ -362,7 +395,7 @@ function FleetBuilder({
           maxLength={30}
           placeholder="Name this fleet"
           autoFocus={!editing}
-          onChange={(name) => update({ name })}
+          onChange={(name) => onChange({ name })}
         />
         <TextField
           label="Commander"
@@ -370,33 +403,36 @@ function FleetBuilder({
           value={draft.commander}
           maxLength={40}
           placeholder="Unknown"
-          onChange={(commander) => update({ commander })}
+          onChange={(commander) => onChange({ commander })}
         />
         <FactionSelect value={faction} onChange={(id) => update({ faction: id })} />
       </Section>
       <Section title="Ships">
+        {composition.length === 0 && <UnlistedShips total={unlisted} />}
         <ul className="b-ships">
-          {shipCatalog.map((ship) => {
-            const quantity = quantityOf(ship.id);
+          {shipCatalog.map((ship, i) => {
+            const entry = inCatalog[i];
             return (
-              <li key={ship.id} data-in={quantity ? '' : undefined}>
+              <li key={ship.id} data-in={entry ? '' : undefined}>
                 <ShipPreview ship={ship} />
                 <div>
                   <h4>{ship.name}</h4>
                   <small>{ship.shipClass}</small>
                 </div>
-                {quantity ? (
+                {entry ? (
                   <Stepper
                     label={`${ship.name} count`}
-                    value={quantity}
-                    onChange={(n) => setQuantity(ship.id, n)}
+                    value={entry.quantity}
+                    onChange={(quantity, contested) =>
+                      setShip(entry, quantity ? { ...entry, quantity } : null, contested)
+                    }
                   />
                 ) : (
                   <button
                     type="button"
                     className="p-button"
                     aria-label={`Add ${ship.name}`}
-                    onClick={() => setShips(addCatalogShip(composition, ship))}
+                    onClick={() => update({ composition: addCatalogShip(composition, ship) })}
                   >
                     <Plus aria-hidden="true" />
                     Add
@@ -415,11 +451,14 @@ function FleetBuilder({
               value={picked ? modelType : ''}
               onChange={(e) => {
                 const ship = shipCatalog.find((s) => s.modelType === e.target.value);
-                setPicked(Boolean(ship));
+                setChosen(Boolean(ship));
                 onChange({ modelType: ship?.modelType ?? leadModel(composition, faction) });
               }}
             >
               <option value="">Whichever there are most of</option>
+              {picked && !shipCatalog.some((ship) => ship.modelType === modelType) && (
+                <option value={modelType}>{shipName(modelType)}</option>
+              )}
               {shipCatalog.map((ship) => (
                 <option key={ship.id} value={ship.modelType}>
                   {ship.name}
@@ -430,46 +469,66 @@ function FleetBuilder({
         </Field>
       </Section>
       <Section title="Your own ships">
-        {own.length > 0 && (
-          <ShipRows
-            entries={own}
-            onChange={(next) =>
-              setShips(
-                composition.flatMap((entry) => {
-                  const at = own.indexOf(entry);
-                  if (at < 0) return [entry];
-                  return next.filter((e) => e.catalogId === entry.catalogId);
-                }),
-              )
-            }
-          />
-        )}
-        <OwnShipForm onAdd={(add) => setShips(add(composition))} />
+        {own.length > 0 && <ShipRows entries={own} onChange={setShip} />}
+        <OwnShipForm onAdd={(add) => update({ composition: add(composition) })} />
       </Section>
     </Frame>
   );
 }
 
+/** Notes which parts were typed over while someone else changed them, to ask about later. */
+function noteContested<T extends { contested?: PropertyKey[] }>(
+  editing: T | undefined,
+  patch: object,
+  contested?: boolean,
+) {
+  if (!editing || !contested) return editing;
+  return { ...editing, contested: [...(editing.contested ?? []), ...Object.keys(patch)] };
+}
+
 export default function Builder({ builder }: { builder: OpenBuilder }) {
   const setBuilder = useGalaxyUIStore((s) => s.setBuilder);
-  const [start] = useState(builder.draft);
-  const changed = JSON.stringify(start) !== JSON.stringify(builder.draft);
+  const [opened] = useState(builder.draft);
+  const { draft, editing } = builder;
+  const planet = useGalaxyDataStore((s) =>
+    builder.kind === 'planet' && builder.editing ? planetNow(builder.editing, s) : undefined,
+  );
+  const fleet = useGalaxyDataStore((s) =>
+    builder.kind === 'fleet' && builder.editing ? fleetNow(builder.editing, s) : undefined,
+  );
+  const changed = JSON.stringify(editing?.start ?? opened) !== JSON.stringify(draft);
+  const gone =
+    editing && !planet && !fleet
+      ? `Someone else deleted ${editing.start.name}, so there is nothing left to use this on.`
+      : null;
+  useEffect(() => {
+    followMap();
+    return useGalaxyDataStore.subscribe(followMap);
+  }, []);
+
+  const props = { editing: Boolean(editing), changed, gone };
   if (builder.kind === 'planet') {
     return (
       <PlanetBuilder
+        {...props}
         draft={builder.draft}
-        editing={Boolean(builder.editing)}
-        changed={changed}
         onChange={(patch) => setBuilder({ ...builder, draft: { ...builder.draft, ...patch } })}
       />
     );
   }
   return (
     <FleetBuilder
+      {...props}
       draft={builder.draft}
-      editing={Boolean(builder.editing)}
-      changed={changed}
-      onChange={(patch) => setBuilder({ ...builder, draft: { ...builder.draft, ...patch } })}
+      // Emptying a list that was there leaves no ships. Never having had one leaves the total.
+      unlisted={builder.editing?.start.composition.length ? 0 : (fleet?.shipCount ?? 0)}
+      onChange={(patch, contested) =>
+        setBuilder({
+          ...builder,
+          draft: { ...builder.draft, ...patch },
+          editing: noteContested(builder.editing, patch, contested),
+        })
+      }
     />
   );
 }

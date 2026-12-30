@@ -5,7 +5,7 @@ import {
   FLEET_STRENGTH_LIGHT_THRESHOLD,
   FLEET_STRENGTH_SEGMENTS,
 } from '@/constants/factions';
-import { shipOfModel } from '@/data/shipCatalog';
+import { shipName } from '@/data/shipCatalog';
 import { capitalizeFirst, formatRegion } from '@/utils/format';
 import type { Resolved } from './selection';
 import { count, splitList, writtenRecord } from './text';
@@ -32,7 +32,7 @@ export const planetFacts = (planet: Planet, system: StarSystem): Fact[] => [
 export const fleetFacts = (fleet: Fleet): Fact[] => [
   { label: 'Commander', values: fleet.commander ? [fleet.commander] : [] },
   { label: 'Ships', values: [fleet.shipCount.toLocaleString('en-US')] },
-  { label: 'Lead ship', values: [shipOfModel(fleet.modelType).name] },
+  { label: 'Lead ship', values: [shipName(fleet.modelType)] },
   ...(fleet.flagship ? [{ label: 'Flagship', values: [fleet.flagship] }] : []),
 ];
 

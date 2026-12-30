@@ -2,7 +2,7 @@ import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
 import { MapConflictError } from '@/data/mapConflict';
 import * as THREE from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Fleet, StarSystem } from '../src/types';
+import type { FactionConfig, Fleet, StarSystem } from '../src/types';
 import {
   TOPDOWN_MARKER_MAX_SIZE,
   TOPDOWN_MARKER_MIN_SIZE,
@@ -10,6 +10,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   deleteFactionFromDb: vi.fn<() => Promise<{ systems: StarSystem[]; fleets: Fleet[] }>>(),
+  loadFactions: vi.fn<() => Promise<FactionConfig[]>>(async () => []),
   loadCustomSystems: vi.fn<() => Promise<StarSystem[]>>(async () => []),
   loadCustomFleets: vi.fn<() => Promise<Fleet[]>>(async () => []),
   findCreatedRow: vi.fn<() => Promise<StarSystem | Fleet | null>>(async () => null),
@@ -37,6 +38,7 @@ vi.mock('@/data/supabaseStorage', () => ({
   saveFleet: mocks.saveFleet,
   deleteCustomFleet: mocks.deleteCustomFleet,
   logAction: mocks.logAction,
+  loadFactions: mocks.loadFactions,
   loadSetting: mocks.loadSetting,
   updateSetting: mocks.updateSetting,
   getAuthenticatedUserId: mocks.getAuthenticatedUserId,
@@ -919,11 +921,11 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
       barColor: 'blue',
       markerColor: 'blue',
     };
-    useFactionStore.setState({ factions: [faction], _map: new Map([[faction.id, faction]]) });
     const system = buildSystem('owned');
     system.planets[0].faction = 'custom';
     system.planets[0].factionControl = { custom: 60, neutral: 40 };
     const fleet = { ...buildFleet('owned'), faction: 'custom' };
+    mocks.loadFactions.mockResolvedValueOnce([faction]);
     mocks.loadCustomSystems.mockResolvedValue([system]);
     mocks.loadCustomFleets.mockResolvedValue([fleet]);
     await get().initializeData();

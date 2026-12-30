@@ -1,5 +1,6 @@
 import type { ShipCatalogEntry } from '@/data/shipCatalog';
 import type { FleetShipEntry, ShipModelType } from '@/types';
+import { clamp } from '@/utils/math';
 
 // Older rows have a count but no manifest. Never infer zero just from loading one.
 export function shipTotal(entries: FleetShipEntry[] | undefined, fallback: number) {
@@ -67,20 +68,31 @@ export function addCatalogShip(
   ship: ShipCatalogEntry,
   quantity = 1,
 ): FleetShipEntry[] {
-  if (entries.some((entry) => entry.catalogId === ship.id)) {
-    return entries.map((entry) =>
-      entry.catalogId === ship.id ? { ...entry, quantity: (entry.quantity || 0) + quantity } : entry,
+  // An older list can hold the same ship twice. Only one of them grows.
+  const at = entries.findIndex((entry) => entry.catalogId === ship.id);
+  if (at >= 0) {
+    return entries.map((entry, i) =>
+      i === at ? { ...entry, quantity: (entry.quantity || 0) + quantity } : entry,
     );
   }
   const { id, name, shipClass, modelType } = ship;
   return [...entries, { catalogId: id, name, shipClass, modelType, quantity }];
 }
 
+/** Puts something else in the place of one entry, or nothing. Every other entry stays as it is. */
+export const replaceShip = (
+  entries: FleetShipEntry[],
+  entry: FleetShipEntry,
+  next: FleetShipEntry | null,
+) => entries.flatMap((e) => (e === entry ? (next ?? []) : e));
+
 /** Which model leads the fleet: the ship there are most of, as long as it has a model. */
 export function leadModel(entries: FleetShipEntry[], faction: string): ShipModelType {
   let lead: FleetShipEntry | null = null;
   for (const entry of entries) {
-    if (!entry.isCustomEntry && (!lead || entry.quantity > lead.quantity)) lead = entry;
+    if (!entry.isCustomEntry && (!lead || (entry.quantity || 0) > (lead.quantity || 0))) {
+      lead = entry;
+    }
   }
   return lead?.modelType ?? (faction === 'sith_empire' ? 'sith' : 'republic');
 }
@@ -88,7 +100,10 @@ export function leadModel(entries: FleetShipEntry[], faction: string): ShipModel
 /** The models to show around the lead ship, a few of each kind. */
 export function escortModels(entries: FleetShipEntry[], lead: ShipModelType): ShipModelType[] {
   const models = entries.flatMap((entry) =>
-    Array<ShipModelType>(Math.min(entry.quantity, 3)).fill(entry.modelType ?? lead),
+    // One stands in for a number that is not known.
+    Array<ShipModelType>(clamp(Math.ceil(entry.quantity ?? 1) || 0, 0, 3)).fill(
+      entry.modelType ?? lead,
+    ),
   );
   const own = models.indexOf(lead);
   return own < 0 ? models : models.filter((_, i) => i !== own);

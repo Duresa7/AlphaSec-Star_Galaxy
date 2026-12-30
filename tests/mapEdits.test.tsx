@@ -40,12 +40,14 @@ import {
   designPlanet,
   outfitFleet,
   previewMarkerMove,
+  remove,
   setDown,
   startMoving,
 } from '../src/components/map/core/actions';
 import { FactionManager } from '../src/components/map/core/FactionManager';
 import { FleetShipsFields, NotablePlacesField } from '../src/components/map/core/editors';
 import { QuestionHost, ToastHost } from '../src/components/map/core/overlays';
+import { dbToFleet, dbToSystem, type DbFleet, type DbSystem } from '../src/data/supabaseStorage';
 import { choose, resolveSelection } from '../src/components/map/core/selection';
 import Modern from '../src/components/map/modern/Modern';
 import { landing } from '../src/components/map/scene/mapView';
@@ -53,6 +55,7 @@ import { useFactionStore } from '../src/store/factionStore';
 import { useGalaxyDataStore } from '../src/store/galaxyDataStore';
 import { useGalaxySelectionStore } from '../src/store/galaxySelectionStore';
 import { useGalaxyUIStore } from '../src/store/galaxyUIStore';
+import { escortModels, leadModel } from '../src/utils/fleetComposition';
 import { normalizeFactionControl } from '../src/utils/factionControl';
 
 const data = () => useGalaxyDataStore.getState();
@@ -237,8 +240,38 @@ describe.each(Object.entries(looks))('%s: text fields', (_, Look) => {
   });
 });
 
+describe.each(Object.entries(looks))('%s: planets and the year', (_, Look) => {
+  it('asks when the record changed on both sides', () => {
+    choose({ kind: 'system', id: 'sys-1' }, true);
+    show(Look);
+    const field = openField(Look, 'Planetary record');
+    type(field, 'My record');
+    theirSystem({ planets: [planet('p1', 'Vhal', { description: 'Their record' })] });
+    fireEvent.blur(field);
+    expect(system().planets[0].description).toBe('My record');
+    expect(data().conflicts).toMatchObject([{ id: 'sys-1' }]);
+  });
+
+  it('asks when the year changed on both sides', () => {
+    choose({ kind: 'fleet', id: 'fleet-1' }, true);
+    show(Look);
+    if (Look === (Modern as Look)) {
+      fireEvent.click(screen.getByRole('button', { name: /^Year .* ATC$/ }));
+    }
+    const field = screen.getByRole('textbox', { name: 'Year' });
+    type(field, '250');
+    act(() => data().applyRemoteYear(data().currentYear + 1));
+    fireEvent.blur(field);
+    expect(data().conflicts).toMatchObject([{ kind: 'timeline' }]);
+  });
+});
+
 describe('numbers and lists', () => {
-  const Ships = () => <FleetShipsFields fleet={useGalaxyDataStore((s) => s.fleets).at(-1)!} />;
+  const Ships = () => (
+    <FleetShipsFields
+      fleet={useGalaxyDataStore((s) => s.fleets.find((f) => f.id === 'fleet-1')!)}
+    />
+  );
   const Places = () => (
     <NotablePlacesField
       planet={useGalaxyDataStore((s) => s.systems.find((x) => x.id === 'sys-1')!).planets[0]}
@@ -277,6 +310,27 @@ describe('numbers and lists', () => {
     expect(system().planets[0].notable).toEqual(['Forge', 'Hall']);
   });
 
+  it('keeps a typed number with its own ship when another one is removed', () => {
+    const ship = (name: string, quantity: number) => ({
+      catalogId: `custom-${name}`,
+      name,
+      shipClass: 'Frigate',
+      modelType: null,
+      quantity,
+      isCustomEntry: true,
+    });
+    theirFleet({ composition: [ship('Lancer', 2), ship('Wasp', 3)] });
+    render(<Ships />);
+    const field = screen.getByRole('textbox', { name: 'Wasp count' });
+    type(field, '9');
+    theirFleet({ composition: [ship('Wasp', 3), ship('Hornet', 5)] });
+    fireEvent.blur(field);
+    expect(fleet().composition?.map((e) => [e.name, e.quantity])).toEqual([
+      ['Wasp', 9],
+      ['Hornet', 5],
+    ]);
+  });
+
   it('says that a ship list replaces a total nobody listed', () => {
     theirFleet({ composition: undefined, shipCount: 42 });
     render(<Ships />);
@@ -309,6 +363,21 @@ describe('moving a marker', () => {
     expect(data().pendingChanges).toEqual([]);
   });
 
+  it('starts from where it is now, not from where an open menu saw it', async () => {
+    const seen = resolveSelection({ kind: 'fleet', id: 'fleet-1' })!;
+    theirFleet({ position: new THREE.Vector3(70, 0, 70) });
+    startMoving(seen);
+    landing.point = { x: 1, z: 1 };
+    await setDown();
+    expect(fleet().position).toMatchObject({ x: 1, z: 1 });
+    expect(data().conflicts).toEqual([]);
+  });
+
+  it('says so when it is no longer there', () => {
+    act(() => data().applyRemoteSystemDelete('sys-1'));
+    expect(commitMarkerMove('system', 'sys-1', { x: 1, z: 1 }, { x: 10, z: 10 })).toBe(false);
+  });
+
   it('asks when it was moved while its new place was being chosen', async () => {
     startMoving(resolveSelection({ kind: 'fleet', id: 'fleet-1' })!);
     theirFleet({ position: new THREE.Vector3(70, 0, 70) });
@@ -319,6 +388,12 @@ describe('moving a marker', () => {
 });
 
 describe('the builders', () => {
+  // Pressing the button does nothing here: this page simulation rejects a slider's rounded value,
+  // which browsers accept.
+  const applyDesign = () => {
+    fireEvent.submit(screen.getByRole('button', { name: 'Use this design' }).closest('form')!);
+    expect(ui().builder).toBeNull();
+  };
   const Open = () => {
     const builder = useGalaxyUIStore((s) => s.builder);
     return builder && <Builder builder={builder} />;
@@ -353,6 +428,50 @@ describe('the builders', () => {
     expect(data().conflicts).toMatchObject([{ id: 'fleet-1' }]);
   });
 
+  it('asks when a number was typed over one that someone else was changing', () => {
+    outfitFleet(fleet());
+    render(<Open />);
+    const field = screen.getByRole('textbox', { name: 'Valor-class Cruiser count' });
+    type(field, '20');
+    theirFleet({ composition: [{ ...FLEET.composition![0], quantity: 14 }] });
+    fireEvent.blur(field);
+    fireEvent.click(screen.getByRole('button', { name: 'Use this fleet' }));
+    expect(fleet().shipCount).toBe(20);
+    expect(data().conflicts).toMatchObject([{ id: 'fleet-1' }]);
+  });
+
+  it('does not ask when both made the same change', () => {
+    outfitFleet(fleet());
+    render(<Open />);
+    type(screen.getByRole('textbox', { name: 'Commander' }), 'New Commander');
+    theirFleet({ commander: 'New Commander' });
+    fireEvent.click(screen.getByRole('button', { name: 'Use this fleet' }));
+    expect(data().pendingChanges).toEqual([]);
+    expect(data().conflicts).toEqual([]);
+  });
+
+  it('keeps a total that has no ship list when something else is changed', () => {
+    theirFleet({ composition: undefined, shipCount: 42 });
+    outfitFleet(fleet());
+    render(<Open />);
+    type(screen.getByRole('textbox', { name: 'Commander' }), 'My Commander');
+    fireEvent.click(screen.getByRole('button', { name: 'Use this fleet' }));
+    expect(fleet()).toMatchObject({ commander: 'My Commander', shipCount: 42 });
+    expect(data().pendingChanges[0].fields).toEqual(['commander']);
+  });
+
+  it('follows a new look for a planet nobody has restyled here', () => {
+    designPlanet(system().planets[0]);
+    render(<Open />);
+    const { appearance } = ui().builder!.draft as { appearance: Planet['appearance'] };
+    const theirs = { ...appearance!, colorLow: '#123456' };
+    theirSystem({ planets: [planet('p1', 'Vhal', { appearance: theirs })] });
+    expect(screen.getByLabelText<HTMLInputElement>('Lowland').value).toBe('#123456');
+    applyDesign();
+    expect(system().planets[0].appearance).toEqual(theirs);
+    expect(data().pendingChanges).toEqual([]);
+  });
+
   it('keeps their choice of lead ship when only the name is changed', () => {
     outfitFleet(fleet());
     render(<Open />);
@@ -365,7 +484,7 @@ describe('the builders', () => {
   it('changes nothing when a planet is only looked at', () => {
     designPlanet(system().planets[0]);
     render(<Open />);
-    fireEvent.click(screen.getByRole('button', { name: 'Use this design' }));
+    applyDesign();
     expect(system().planets[0].appearance).toBeUndefined();
     expect(data().pendingChanges).toEqual([]);
   });
@@ -382,7 +501,7 @@ describe('the builders', () => {
     theirSystem({
       planets: [planet('p1', 'Vhal', { appearance: { ...appearance!, colorLow: '#123456' } })],
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Use this design' }));
+    applyDesign();
     expect(data().conflicts).toMatchObject([{ id: 'sys-1' }]);
   });
 
@@ -443,6 +562,23 @@ describe.each(Object.entries(looks))('%s: deleting', (_, Look) => {
     expect(ui().toast?.message).toContain('system');
   });
 
+  it('says that moving one of several planets moves them all', () => {
+    theirSystem(several());
+    choose({ kind: 'system', id: 'sys-1', planetId: 'p2' }, true);
+    show(Look);
+    fireEvent.click(screen.getByRole('button', { name: 'Move the system' }));
+    expect(ui().placement).toMatchObject({ kind: 'move', id: 'sys-1', name: 'Vhal system' });
+  });
+
+  it('offers the marker colour only on the planet it belongs to', () => {
+    theirSystem(several());
+    choose({ kind: 'system', id: 'sys-1', planetId: 'p2' }, true);
+    show(Look);
+    expect(screen.queryByLabelText('Marker colour')).toBeNull();
+    act(() => choose({ kind: 'system', id: 'sys-1', planetId: 'p1' }, true));
+    expect(screen.getByLabelText('Marker colour')).toBeTruthy();
+  });
+
   it('asks again when a planet was added while the question was open', () => {
     theirSystem(several());
     choose({ kind: 'system', id: 'sys-1' }, true);
@@ -461,6 +597,14 @@ describe.each(Object.entries(looks))('%s: deleting', (_, Look) => {
     expect(data().systems.some((s) => s.id === 'sys-1')).toBe(false);
     expect(ui().question).toBeNull();
   });
+});
+
+it('asks about planets that were added while a menu was open', () => {
+  const seen = resolveSelection({ kind: 'system', id: 'sys-1' })!;
+  theirSystem(several());
+  act(() => remove(seen));
+  expect(data().systems.some((s) => s.id === 'sys-1')).toBe(true);
+  expect(ui().question?.body).toContain('Ord Vaxal');
 });
 
 describe.each(Object.entries(looks))('%s: control shares', (_, Look) => {
@@ -499,6 +643,29 @@ describe.each(Object.entries(looks))('%s: control shares', (_, Look) => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Sith Empire from this planet' }));
     expect(system().planets[0].factionControl).not.toHaveProperty('sith_empire');
     expect(system().planets[0].factionControl).toHaveProperty('old_clans');
+  });
+
+  it('leaves a tied planet with whoever has it, and the last holder in place', () => {
+    theirSystem({
+      planets: [
+        planet('p1', 'Vhal', {
+          faction: 'sith_empire',
+          factionControl: { galactic_republic: 40, sith_empire: 60 },
+        }),
+      ],
+    });
+    choose({ kind: 'system', id: 'sys-1' }, true);
+    show(Look);
+    if (Look === (Modern as Look)) {
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Who controls it' }));
+    }
+    fireEvent.change(slider('Galactic Republic'), { target: { value: '50' } });
+    expect(system().planets[0].faction).toBe('sith_empire');
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Galactic Republic from this planet' }),
+    );
+    expect(system().planets[0].factionControl).toEqual({ sith_empire: 100 });
+    expect(screen.queryByRole('button', { name: /^Remove .* from this planet$/ })).toBeNull();
   });
 });
 
@@ -556,7 +723,9 @@ describe('factions', () => {
   };
   const share = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Update faction' }));
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: /^(Share it|Replace theirs)$/ })));
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: /^(Share it|Replace theirs)$/ })),
+    );
   };
 
   it('shares only what was changed in the form', async () => {
@@ -584,6 +753,68 @@ describe('factions', () => {
     expect(screen.getByText(/Someone else changed the name to Old Clans/)).toBeTruthy();
   });
 
+  it('takes back a yes that was given before someone else changed the same thing', async () => {
+    await arrive();
+    render(<FactionManager />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Clans' }));
+    type(screen.getByRole('textbox', { name: 'Name' }), 'War Clans');
+    fireEvent.click(screen.getByRole('button', { name: 'Update faction' }));
+    expect(screen.getByRole('button', { name: 'Share it' })).toBeTruthy();
+    await arrive({ label: 'Old Clans' });
+    expect(screen.queryByRole('button', { name: 'Share it' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Update faction' }));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Replace theirs' })));
+    expect(db.updateFactionInDb).toHaveBeenCalledWith(
+      'clans',
+      { label: 'War Clans' },
+      { label: 'Old Clans' },
+    );
+  });
+
+  it('counts typing an old name back over a newer one as a change', async () => {
+    await arrive();
+    render(<FactionManager />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Clans' }));
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' });
+    type(field, 'Clansmen');
+    type(field, 'Clans');
+    await arrive({ label: 'Old Clans' });
+    expect(field.value).toBe('Old Clans');
+    type(field, 'Clans');
+    expect(field.value).toBe('Clans');
+    await share();
+    expect(db.updateFactionInDb).toHaveBeenCalledWith(
+      'clans',
+      { label: 'Clans' },
+      { label: 'Old Clans' },
+    );
+  });
+
+  it('names the clash, not the connection, when sharing finds a newer name', async () => {
+    await arrive();
+    render(<FactionManager />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Clans' }));
+    type(screen.getByRole('textbox', { name: 'Name' }), 'War Clans');
+    // Their change is in the database, but the news of it has not arrived here yet.
+    db.loadFactions.mockResolvedValue([{ ...clans, label: 'Old Clans' }]);
+    db.updateFactionInDb.mockResolvedValueOnce(false);
+    await share();
+    expect(screen.getByText(/Someone else changed the name to Old Clans/)).toBeTruthy();
+    expect(screen.queryByText(/Check your connection/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Update faction' }));
+    expect(screen.getByRole('button', { name: 'Replace theirs' })).toBeTruthy();
+    expect(screen.queryByText(/Check your connection/)).toBeNull();
+  });
+
+  it('says why the form went when someone else deleted the faction', async () => {
+    await arrive();
+    render(<FactionManager />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Clans' }));
+    db.loadFactions.mockResolvedValue([]);
+    await act(() => useFactionStore.getState().initializeFactions());
+    expect(ui().toast?.message).toBe('Someone else deleted Clans');
+  });
+
   it('does not bring back a faction someone else deleted', async () => {
     await arrive();
     db.loadFactions.mockResolvedValue([]);
@@ -605,5 +836,45 @@ describe('older data', () => {
     expect(faction.selectedOptions[0].text).toContain('Unknown faction');
     expect(lead.selectedOptions[0].text).toContain('Unknown ship');
     expect(data().pendingChanges).toEqual([]);
+  });
+
+  it('shows ships without a number, and counts from there', () => {
+    const unknown = { ...FLEET.composition![0], quantity: undefined as unknown as number };
+    theirFleet({ composition: [unknown], shipCount: 7 });
+    choose({ kind: 'fleet', id: 'fleet-1' }, true);
+    show(Console);
+    fireEvent.click(screen.getByRole('switch', { name: 'Edit' }));
+    expect(screen.getByText('Unknown')).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch', { name: 'Edit' }));
+    const field = screen.getByRole<HTMLInputElement>('textbox', {
+      name: 'Valor-class Cruiser count',
+    });
+    expect(field.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Valor-class Cruiser count: more' }));
+    expect(fleet().composition?.[0].quantity).toBe(1);
+    expect(escortModels([unknown, unknown], 'valor')).toEqual(['valor']);
+    expect(leadModel([unknown, { ...unknown, modelType: 'sith', quantity: 2 }], '')).toBe('sith');
+  });
+
+  it('loads rows with empty places in their lists', () => {
+    const row = { position_x: 1, position_y: 0, position_z: 1, updated_at: 'x', created_by: null };
+    const loaded = dbToSystem({
+      ...row,
+      id: 'old',
+      name: 'Old',
+      planets: [null, { name: 'Two', climate: ['hot', 'dry'] }],
+    } as unknown as DbSystem);
+    expect(loaded.planets.map((p) => p.name)).toEqual(['Old', 'Two']);
+    expect(loaded.planets[1].climate).toBe('hot, dry');
+    const ships = { ...row, id: 'f', name: 'F', faction: 'neutral', ship_count: 9 };
+    const old = dbToFleet({ ...ships, composition: [null] } as unknown as DbFleet);
+    expect(old).toMatchObject({ shipCount: 9, composition: undefined });
+  });
+
+  it('shows who controls a planet whose list of shares is empty', () => {
+    theirSystem({ planets: [planet('p1', 'Vhal', { factionControl: {} })] });
+    choose({ kind: 'system', id: 'sys-1' }, true);
+    show(Console);
+    expect(screen.getByRole<HTMLInputElement>('slider', { name: 'Neutral' }).value).toBe('100');
   });
 });

@@ -16,10 +16,16 @@ const mocks = vi.hoisted(() => {
     order: customFactionsOrder,
   }));
   const customFactionsUpsert = vi.fn(async () => ({ error: null }));
-  const customFactionsUpdateEq = vi.fn(async () => ({ error: null }));
-  const customFactionsUpdate = vi.fn(() => ({
-    eq: customFactionsUpdateEq,
+  const customFactionsUpdated = vi.fn(async () => ({
+    data: { id: 'new_faction' } as { id: string } | null,
+    error: null,
   }));
+  const customFactionsUpdateQuery = {
+    eq: vi.fn((): unknown => customFactionsUpdateQuery),
+    select: vi.fn(() => ({ maybeSingle: customFactionsUpdated })),
+  };
+  const customFactionsUpdateEq = customFactionsUpdateQuery.eq;
+  const customFactionsUpdate = vi.fn(() => customFactionsUpdateQuery);
   const customFactionsDeleteEq = vi.fn(async () => ({ error: null }));
   const customFactionsDelete = vi.fn(() => ({
     eq: customFactionsDeleteEq,
@@ -32,6 +38,7 @@ const mocks = vi.hoisted(() => {
     customFactionsUpsert,
     customFactionsUpdate,
     customFactionsUpdateEq,
+    customFactionsUpdated,
     customFactionsDelete,
     customFactionsDeleteEq,
     from: vi.fn((table: string) => {
@@ -159,17 +166,30 @@ describe('supabaseStorage misc behavior', () => {
     );
   });
 
-  it('updates only the provided faction fields', async () => {
-    await updateFactionInDb('new_faction', {
-      label: 'Updated Faction',
-      barColor: '#abcdef',
-    });
+  it('updates only the provided faction fields, and only over what was seen', async () => {
+    const applied = await updateFactionInDb(
+      'new_faction',
+      { label: 'Updated Faction', barColor: '#abcdef' },
+      { label: 'New Faction', barColor: '#222222' },
+    );
 
+    expect(applied).toBe(true);
     expect(mocks.customFactionsUpdate).toHaveBeenCalledWith({
       label: 'Updated Faction',
       bar_color: '#abcdef',
     });
-    expect(mocks.customFactionsUpdateEq).toHaveBeenCalledWith('id', 'new_faction');
+    expect(mocks.customFactionsUpdateEq.mock.calls).toEqual([
+      ['id', 'new_faction'],
+      ['label', 'New Faction'],
+      ['bar_color', '#222222'],
+    ]);
+  });
+
+  it('says when a faction no longer holds what was seen', async () => {
+    mocks.customFactionsUpdated.mockResolvedValueOnce({ data: null, error: null });
+    await expect(
+      updateFactionInDb('new_faction', { label: 'Mine' }, { label: 'Old' }),
+    ).resolves.toBe(false);
   });
 
   it('never falls back to a standalone faction delete when the transaction is unavailable', async () => {

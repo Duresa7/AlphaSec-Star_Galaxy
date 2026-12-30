@@ -1,7 +1,9 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Minus, Plus, X } from 'lucide-react';
 import { useFactionStore } from '@/store/factionStore';
 import { TOPDOWN_MARKER_MAX_SIZE, TOPDOWN_MARKER_MIN_SIZE } from '@/config/topDownMarkerConfig';
+import { unknownFaction } from './text';
+import { useDraft, type Commit } from './useDraft';
 
 /* Small controls both looks and both builders use. They carry no layout of their own. */
 
@@ -72,34 +74,18 @@ export function Field({
   );
 }
 
-/**
- * Text that is handed over when its field is left, so one edit is one step to undo. With `live`
- * every keystroke counts, for forms that keep their own draft.
- */
-function useDraft(value: string, onChange: (v: string) => void, live: boolean) {
-  const [draft, setDraft] = useState<string | null>(null);
-  return {
-    value: live ? value : (draft ?? value),
-    onChange: (next: string) => (live ? onChange(next) : setDraft(next)),
-    /** Escape puts the old words back, and only then means anything else. */
-    onEscape: (e: KeyboardEvent<HTMLElement>) => {
-      if (e.key !== 'Escape' || draft === null) return;
-      e.preventDefault();
-      setDraft(null);
-    },
-    onBlur: () => {
-      if (draft !== null && draft.trim() !== value) onChange(draft.trim());
-      setDraft(null);
-    },
-  };
-}
-
 interface TextProps {
   label: string;
   value: string;
-  onChange: (v: string) => void;
+  onChange: Commit<string>;
   placeholder?: string;
+  /** Every keystroke counts, for forms that keep their own draft. */
   live?: boolean;
+}
+
+function useText({ value, onChange, live }: Pick<TextProps, 'value' | 'onChange' | 'live'>) {
+  const draft = useDraft(value, onChange);
+  return live ? { ...draft, value, onChange: (text: string) => onChange(text) } : draft;
 }
 
 export function TextField({
@@ -110,7 +96,7 @@ export function TextField({
   live = false,
   ...rest
 }: TextProps & { maxLength?: number; autoFocus?: boolean }) {
-  const draft = useDraft(rest.value, rest.onChange, live);
+  const draft = useText({ ...rest, live });
   return (
     <Field label={label}>
       {(id) => (
@@ -141,7 +127,7 @@ export function TextArea({
   live = false,
   ...rest
 }: TextProps & { rows?: number }) {
-  const draft = useDraft(rest.value, rest.onChange, live);
+  const draft = useText({ ...rest, live });
   return (
     <Field label={label}>
       {(id) => (
@@ -179,6 +165,10 @@ export function FactionSelect({
           value={value}
           onChange={(e) => onChange(e.target.value)}
         >
+          {/* Without this the browser would show the first faction, which is not the one it has. */}
+          {!factions.some((f) => f.id === value) && (
+            <option value={value}>{unknownFaction(value)}</option>
+          )}
           {factions.map((f) => (
             <option key={f.id} value={f.id}>
               {f.label}
@@ -199,43 +189,51 @@ export function Stepper({
   step = 1,
 }: {
   label: string;
-  value: number;
-  onChange: (n: number) => void;
+  /** Older rows can lack a number, which shows as an empty field. */
+  value: number | undefined;
+  onChange: Commit<number>;
   min?: number;
   max?: number;
   step?: number;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const commit = () => {
-    if (draft === null) return;
-    const parsed = parseInt(draft, 10);
-    if (!Number.isNaN(parsed)) onChange(Math.min(max, Math.max(min, parsed)));
-    setDraft(null);
-  };
+  const known = value !== undefined && Number.isFinite(value);
+  const bounded = (n: number) => Math.min(max, Math.max(min, n));
+  const draft = useDraft(
+    known ? String(value) : '',
+    (text, contested) => {
+      const parsed = parseInt(text, 10);
+      if (!Number.isNaN(parsed)) onChange(bounded(parsed), contested);
+    },
+    (a, b) => parseInt(a, 10) === parseInt(b, 10),
+  );
   return (
     <div className="p-stepper" role="group" aria-label={label}>
       <button
         type="button"
         aria-label={`${label}: less`}
-        disabled={value <= min}
-        onClick={() => onChange(Math.max(min, value - step))}
+        disabled={!known || value <= min}
+        onClick={() => known && onChange(bounded(value - step))}
       >
         <Minus aria-hidden="true" />
       </button>
       <input
         aria-label={label}
         inputMode="numeric"
-        value={draft ?? String(value)}
-        style={{ width: `${Math.max(3, String(draft ?? value).length) + 1}ch` }}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => e.key === 'Enter' && commit()}
+        value={draft.value}
+        placeholder="?"
+        style={{ width: `${Math.max(3, draft.value.length) + 1}ch` }}
+        onChange={(e) => draft.onChange(e.target.value)}
+        onBlur={draft.onBlur}
+        onKeyDown={(e) => {
+          draft.onEscape(e);
+          if (e.key === 'Enter') draft.onBlur();
+        }}
       />
       <button
         type="button"
         aria-label={`${label}: more`}
-        disabled={value >= max}
-        onClick={() => onChange(Math.min(max, value + step))}
+        disabled={known && value >= max}
+        onClick={() => onChange(known ? bounded(value + step) : Math.max(min, 1))}
       >
         <Plus aria-hidden="true" />
       </button>
@@ -268,13 +266,13 @@ export function ListField({
     <Field label={label}>
       {(id) => (
         <div className="p-list">
-          {items.map((item) => (
-            <span key={item} className="p-chip">
+          {items.map((item, at) => (
+            <span key={`${at}-${item}`} className="p-chip">
               {item}
               <button
                 type="button"
                 aria-label={`Remove ${item}`}
-                onClick={() => onChange(items.filter((t) => t !== item))}
+                onClick={() => onChange(items.filter((_, i) => i !== at))}
               >
                 <X aria-hidden="true" />
               </button>

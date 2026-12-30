@@ -84,6 +84,10 @@ const sanitizeStringArray = (value: unknown): string[] | undefined => {
   return items.length > 0 ? items : undefined;
 };
 
+/** Lists are kept as one line of text, but a hand-edited row can hold a real list. */
+const sanitizeText = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : sanitizeStringArray(value)?.join(', ');
+
 /**
  * Rows predate the appearance field and the column is free-form jsonb, so the
  * value is checked rather than cast. Anything malformed falls back to
@@ -149,25 +153,27 @@ export function dbToSystem(row: DbSystem): StarSystem {
   const base = starSystems.find((system) => system.id === row.id);
   const planets: Planet[] =
     Array.isArray(row.planets) && row.planets.length > 0
-      ? row.planets.map((p, i) => ({
-          id: p.id || `${row.id}${i === 0 ? '-prime' : `-planet-${i + 1}`}`,
-          name: p.name || row.name,
-          type: (p.type || 'terrestrial') as Planet['type'],
-          position: new THREE.Vector3(0, 0, 0),
-          radius: typeof p.radius === 'number' ? p.radius : 1,
-          faction: p.faction || 'neutral',
-          description: p.description || `Custom planet: ${p.name || row.name}`,
-          hyperlanes: sanitizeStringArray(p.hyperlanes),
-          climate: p.climate,
-          terrain: p.terrain,
-          notable: sanitizeStringArray(p.notable),
-          nativeInhabitants: p.nativeInhabitants,
-          systemId: row.id,
-          factionControl: p.factionControl,
-          customColor: p.customColor,
-          customType: p.customType,
-          appearance: sanitizeAppearance(p.appearance),
-        }))
+      ? row.planets
+          .map((stored: DbPlanet | null) => stored ?? {})
+          .map((p: Partial<DbPlanet>, i) => ({
+            id: p.id || `${row.id}${i === 0 ? '-prime' : `-planet-${i + 1}`}`,
+            name: p.name || row.name,
+            type: (p.type || 'terrestrial') as Planet['type'],
+            position: new THREE.Vector3(0, 0, 0),
+            radius: typeof p.radius === 'number' ? p.radius : 1,
+            faction: p.faction || 'neutral',
+            description: p.description || `Custom planet: ${p.name || row.name}`,
+            hyperlanes: sanitizeStringArray(p.hyperlanes),
+            climate: sanitizeText(p.climate),
+            terrain: sanitizeText(p.terrain),
+            notable: sanitizeStringArray(p.notable),
+            nativeInhabitants: sanitizeText(p.nativeInhabitants),
+            systemId: row.id,
+            factionControl: p.factionControl,
+            customColor: p.customColor,
+            customType: p.customType,
+            appearance: sanitizeAppearance(p.appearance),
+          }))
       : [
           {
             id: `${row.id}-prime`,
@@ -200,7 +206,9 @@ export function dbToSystem(row: DbSystem): StarSystem {
 
 export function dbToFleet(row: DbFleet): Fleet {
   const composition =
-    Array.isArray(row.composition) && row.composition.length > 0 ? row.composition : undefined;
+    Array.isArray(row.composition) && row.composition.some(Boolean)
+      ? row.composition.filter(Boolean)
+      : undefined;
   return {
     id: row.id,
     name: row.name,

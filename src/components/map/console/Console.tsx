@@ -39,6 +39,7 @@ import { TITLE, useAccount, useViewName } from '../core/account';
 import {
   cancelPlacing,
   canPlace,
+  moveLabel,
   newFleetDraft,
   newPlanetDraft,
   remove,
@@ -46,6 +47,7 @@ import {
   startMoving,
   startPlacing,
   undo,
+  wholeSystem,
 } from '../core/actions';
 import {
   fleetFacts,
@@ -951,7 +953,7 @@ function Target({
             </button>
             <button type="button" className="con-key" onClick={() => startMoving(resolved)}>
               <Move aria-hidden="true" />
-              Move
+              {moveLabel(resolved)}
             </button>
           </div>
         )}
@@ -1053,13 +1055,14 @@ const List = ({ items }: { items: string[] }) =>
   );
 
 function EditColumns({ resolved }: { resolved: Resolved }) {
+  const whole = wholeSystem(resolved);
   const marker = (
     <Column title="On the map">
       <MarkerSizeOf resolved={resolved} />
       {isCustom(resolved) && (
         <button type="button" className="con-key con-delete" onClick={() => remove(resolved)}>
           <Trash2 aria-hidden="true" />
-          Delete {resolved.kind}
+          Delete {whole ? `the ${whole}` : resolved.kind}
         </button>
       )}
     </Column>

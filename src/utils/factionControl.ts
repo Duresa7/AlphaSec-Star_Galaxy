@@ -1,3 +1,4 @@
+import type { Planet } from '@/types';
 import { clamp } from '@/utils/math';
 
 interface NormalizeFactionControlParams {
@@ -9,7 +10,21 @@ interface NormalizeFactionControlParams {
 }
 
 /** The least a faction can hold. Only removing it takes it off a planet. */
-const SMALLEST_SHARE = 1;
+export const SMALLEST_SHARE = 1;
+
+/** Who holds a planet and how much, largest first. Whoever controls it holds all when nobody is listed. */
+export function sharesOf(
+  planet: Pick<Planet, 'faction' | 'factionControl'>,
+): Array<[id: string, share: number]> {
+  const listed = Object.entries(planet.factionControl ?? {})
+    .map(([id, share]): [string, number] => [id, Number(share)])
+    .filter(([, share]) => Number.isFinite(share) && share > 0)
+    .sort((a, b) => b[1] - a[1]);
+  return listed.length ? listed : [[planet.faction, 100]];
+}
+
+/** The most one holder can have while everybody else keeps something. */
+export const largestShare = (holders: number) => 100 - (holders - 1) * SMALLEST_SHARE;
 
 export function normalizeFactionControl({
   current,
