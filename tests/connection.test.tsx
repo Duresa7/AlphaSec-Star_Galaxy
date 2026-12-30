@@ -591,6 +591,22 @@ describe('more than one page of planets and fleets', () => {
     expect(data().systems.filter((s) => s.id.startsWith('item-'))).toHaveLength(2299);
     expect(fullReads()).toEqual([]);
   });
+
+  it('catches up even when the server sends fewer at a time than were asked for', async () => {
+    server.maxRows = 25;
+    server.tables.custom_systems = [];
+    server.tables.custom_factions = [];
+    server.tables.custom_fleets = many(10, FLEET);
+    await openMap();
+    await wait(15_000);
+    server.live = false;
+    server.drop();
+    for (let n = 0; n < 41; n++) server.add('custom_fleets', FLEET(`late-${n}`, `Late ${n}`));
+    server.live = true;
+    await wait(40_000);
+    expect(data().fleets.filter((f) => f.id.startsWith('late-'))).toHaveLength(41);
+    expect(data().outOfDate).toBe(false);
+  });
 });
 
 describe.each(['modern', 'console'] as const)('%s: rights that are taken away', (look) => {

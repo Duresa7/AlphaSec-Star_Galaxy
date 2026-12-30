@@ -90,6 +90,10 @@ const sanitizeStringArray = (value: unknown): string[] | undefined => {
 const sanitizeText = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : sanitizeStringArray(value)?.join(', ');
 
+/** For a single word or colour. A number is written out, and nothing else can be shown. */
+const sanitizeWord = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : typeof value === 'number' ? String(value) : undefined;
+
 /**
  * Rows predate the appearance field and the column is free-form jsonb, so the
  * value is checked rather than cast. Anything malformed falls back to
@@ -169,46 +173,40 @@ function distinctIds() {
   };
 }
 
+/**
+ * Where the planets of a stored list are. An empty place is no planet, but it stays where it is, and
+ * so do planets that cannot be read.
+ */
+const planetPlaces = (stored: unknown) =>
+  Array.isArray(stored) ? stored.flatMap((entry, i) => (entry == null ? [] : [i])) : [];
+
 export function dbToSystem(row: DbSystem): StarSystem {
   const base = starSystems.find((system) => system.id === row.id);
   const distinct = distinctIds();
-  const planets: Planet[] =
-    Array.isArray(row.planets) && row.planets.length > 0
-      ? row.planets
-          .map((stored: DbPlanet | null) => stored ?? {})
-          .map((p: Partial<DbPlanet>, i) => ({
-            id: distinct(p.id || `${row.id}${i === 0 ? '-prime' : `-planet-${i + 1}`}`, i + 1),
-            name: p.name || row.name,
-            type: (p.type || 'terrestrial') as Planet['type'],
-            position: new THREE.Vector3(0, 0, 0),
-            radius: typeof p.radius === 'number' ? p.radius : 1,
-            faction: p.faction || 'neutral',
-            description: isDefaultRecord(p.description, p.name || row.name)
-              ? ''
-              : (sanitizeText(p.description) ?? ''),
-            hyperlanes: sanitizeStringArray(p.hyperlanes),
-            climate: sanitizeText(p.climate),
-            terrain: sanitizeText(p.terrain),
-            notable: sanitizeStringArray(p.notable),
-            nativeInhabitants: sanitizeText(p.nativeInhabitants),
-            systemId: row.id,
-            factionControl: p.factionControl,
-            customColor: p.customColor,
-            customType: p.customType,
-            appearance: sanitizeAppearance(p.appearance),
-          }))
-      : [
-          {
-            id: `${row.id}-prime`,
-            name: row.name,
-            type: 'terrestrial' as const,
-            position: new THREE.Vector3(0, 0, 0),
-            radius: 1,
-            faction: 'neutral' as const,
-            description: '',
-            systemId: row.id,
-          },
-        ];
+  const planets = planetPlaces(row.planets).map((i): Planet => {
+    const p: Partial<DbPlanet> = row.planets[i];
+    const id = sanitizeWord(p.id) || `${row.id}${i === 0 ? '-prime' : `-planet-${i + 1}`}`;
+    const name = sanitizeWord(p.name) || row.name;
+    return {
+      id: distinct(id, i + 1),
+      name,
+      type: (sanitizeWord(p.type) || 'terrestrial') as Planet['type'],
+      position: new THREE.Vector3(0, 0, 0),
+      radius: typeof p.radius === 'number' ? p.radius : 1,
+      faction: sanitizeWord(p.faction) || 'neutral',
+      description: isDefaultRecord(p.description, name) ? '' : (sanitizeText(p.description) ?? ''),
+      hyperlanes: sanitizeStringArray(p.hyperlanes),
+      climate: sanitizeText(p.climate),
+      terrain: sanitizeText(p.terrain),
+      notable: sanitizeStringArray(p.notable),
+      nativeInhabitants: sanitizeText(p.nativeInhabitants),
+      systemId: row.id,
+      factionControl: p.factionControl,
+      customColor: sanitizeWord(p.customColor),
+      customType: sanitizeWord(p.customType),
+      appearance: sanitizeAppearance(p.appearance),
+    };
+  });
 
   return {
     id: row.id,
@@ -227,10 +225,22 @@ export function dbToSystem(row: DbSystem): StarSystem {
   };
 }
 
+/** Old lists can hold a number written as text, which would be added to as text, or no name. */
+const readShip = (entry: FleetShipEntry): FleetShipEntry => {
+  const quantity: unknown = entry.quantity;
+  const count = typeof quantity === 'string' && quantity.trim() ? Number(quantity) : NaN;
+  return {
+    ...entry,
+    name: sanitizeWord(entry.name) ?? '',
+    shipClass: sanitizeWord(entry.shipClass) ?? '',
+    ...(Number.isFinite(count) && { quantity: count }),
+  };
+};
+
 export function dbToFleet(row: DbFleet): Fleet {
   const composition =
     Array.isArray(row.composition) && row.composition.some(Boolean)
-      ? row.composition.filter(Boolean)
+      ? row.composition.filter(Boolean).map(readShip)
       : undefined;
   return {
     id: row.id,
@@ -445,11 +455,16 @@ const IDS_AT_ONCE = 50;
 export async function loadMapRows(kind: 'system' | 'fleet', ids: string[]) {
   const items: Array<StarSystem | Fleet> = [];
   for (let at = 0; at < ids.length; at += IDS_AT_ONCE) {
-    const part = ids.slice(at, at + IDS_AT_ONCE);
-    const { data, error } = await supabase.from(tableOf(kind)).select('*').in('id', part);
-    if (error) throw error;
-    for (const row of data) {
-      items.push(kind === 'system' ? dbToSystem(row as DbSystem) : dbToFleet(row as DbFleet));
+    let left = ids.slice(at, at + IDS_AT_ONCE);
+    // A server can send fewer rows at once than were asked for.
+    while (left.length) {
+      const { data, error } = await supabase.from(tableOf(kind)).select('*').in('id', left);
+      if (error) throw error;
+      if (!data.length) break;
+      for (const row of data) {
+        items.push(kind === 'system' ? dbToSystem(row as DbSystem) : dbToFleet(row as DbFleet));
+      }
+      left = left.filter((id) => !data.some((row) => row.id === id));
     }
   }
   return items;
@@ -526,22 +541,25 @@ export async function saveSystem(
   if (patch.planets) {
     checkList(raw, system.name, 'planets');
     if (before.planets.length !== next.planets.length) throw new MapConflictError();
-    patch.planets = next.planets.map((planet, i) => {
+    const planets = [...(raw ?? [])];
+    const places = planetPlaces(raw);
+    next.planets.forEach((planet, i) => {
       const old = before.planets[i];
       if (!old || old.id !== planet.id) throw new MapConflictError();
-      const kept = raw?.[i];
+      const kept = planets[places[i]];
       const edits = changes(planet, old);
       const dropped = Object.keys(old).filter((key) => !(key in planet));
-      if (raw && i in raw && !Object.keys(edits).length && !dropped.length) return kept;
-      if (kept != null && (typeof kept !== 'object' || Array.isArray(kept))) {
+      if (!Object.keys(edits).length && !dropped.length) return;
+      if (typeof kept !== 'object' || Array.isArray(kept)) {
         throw new UnreadableListError(system.name, 'planets');
       }
-      const merged: Record<string, unknown> = { ...(kept ?? old), ...edits };
+      const merged: Record<string, unknown> = { ...kept, ...edits };
       for (const key of dropped) delete merged[key];
       // Under another name, the default text would pass for something people wrote.
       if ('name' in edits && isDefaultRecord(merged.description, old.name)) merged.description = '';
-      return merged;
+      planets[places[i]] = merged;
     });
+    patch.planets = planets;
   }
   const result = await writeVersion('custom_systems', system.id, updatedAt, patch);
   return dbToSystem(confirmed<DbSystem>(result));

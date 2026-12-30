@@ -992,8 +992,9 @@ describe('older data', () => {
       name: 'Old',
       planets: [null, { name: 'Two', climate: ['hot', 'dry'] }],
     } as unknown as DbSystem);
-    expect(loaded.planets.map((p) => p.name)).toEqual(['Old', 'Two']);
-    expect(loaded.planets[1].climate).toBe('hot, dry');
+    expect(loaded.planets).toMatchObject([
+      { id: 'old-planet-2', name: 'Two', climate: 'hot, dry' },
+    ]);
     const ships = { ...row, id: 'f', name: 'F', faction: 'neutral', ship_count: 9 };
     const old = dbToFleet({ ...ships, composition: [null] } as unknown as DbFleet);
     expect(old).toMatchObject({ shipCount: 9, composition: undefined });
