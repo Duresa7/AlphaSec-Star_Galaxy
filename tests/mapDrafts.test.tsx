@@ -406,7 +406,7 @@ describe('half-finished planets and fleets', () => {
 describe('a half-typed faction', () => {
   const openNew = (look: MapLook) => {
     if (look === 'modern') {
-      press('Factions and layers');
+      press(/^Filters/);
       press('Manage factions');
     } else {
       press('Factions');
@@ -434,7 +434,7 @@ describe('a half-typed faction', () => {
     expect(nameField().value).toBe('Typed Faction');
     escape();
     await gone();
-    press('Factions and layers');
+    press(/^Filters/);
     press('Manage factions');
     expect(nameField().value).toBe('Typed Faction');
   });
@@ -473,7 +473,7 @@ describe('a half-typed faction', () => {
     await gone();
     db.loadFactions.mockResolvedValue([{ ...clans, label: 'Old Clans' }]);
     await act(() => useFactionStore.getState().initializeFactions());
-    press('Factions and layers');
+    press(/^Filters/);
     press('Manage factions');
     expect(nameField().value).toBe('War Clans');
     expect(screen.getByText(/Someone else changed the name to Old Clans/)).toBeTruthy();
@@ -543,7 +543,7 @@ describe.each(['modern', 'console'] as const)('sharing a faction from %s', (look
     return { answer, ...settleWith };
   };
   const openFactions = (at: MapLook) => {
-    press(at === 'modern' ? /Factions and layers/ : 'Factions');
+    press(at === 'modern' ? /^Filters/ : 'Factions');
     press(/^Manage( factions)?$/);
   };
   const shareNew = () => {
