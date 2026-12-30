@@ -373,6 +373,25 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     expect(get().fleets.find((f) => f.id === 'owned')?.faction).toBe('neutral');
   });
 
+  it('skips queued writes when a conflict arrives during authentication', async () => {
+    const get = useGalaxyDataStore.getState;
+    mocks.loadCustomSystems.mockResolvedValue([buildSystem('queued')]);
+    mocks.loadCustomFleets.mockResolvedValue([buildFleet('queued')]);
+    await get().initializeData();
+    get().updateCustomSystemMarkerSize('queued', 2);
+    get().updateFleetMarkerSize('queued', 2);
+    get().setCurrentYear(213);
+    const saving = get().saveAllChanges();
+    get().applyRemoteSystemDelete('queued');
+    get().applyRemoteFleetDelete('queued');
+    get().applyRemoteYear(233);
+    await saving;
+    expect(mocks.saveSystem).not.toHaveBeenCalled();
+    expect(mocks.saveFleet).not.toHaveBeenCalled();
+    expect(mocks.updateSetting).not.toHaveBeenCalled();
+    expect(get().conflicts).toHaveLength(3);
+  });
+
   it('keeps failed entities dirty and clears successful entities', async () => {
     useGalaxyDataStore.setState({
       dirtySystemIds: new Set(['system-ok', 'system-fail']),

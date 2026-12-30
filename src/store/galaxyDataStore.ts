@@ -641,7 +641,9 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
     await runWrite('save changes', async (uid) => {
       let failed = false;
       let refresh = false;
-      async function attempt(write: () => Promise<void>) {
+      async function attempt(kind: MapConflict['kind'], id: string, write: () => Promise<void>) {
+        // A realtime change may arrive while signing in or writing an earlier row.
+        if (get().conflicts.some((c) => c.kind === kind && c.id === id)) return;
         try {
           await write();
         } catch (error) {
@@ -651,7 +653,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
         }
       }
       for (const system of state.systems.filter((s) => state.dirtySystemIds.has(s.id))) {
-        await attempt(async () => {
+        await attempt('system', system.id, async () => {
           const id = system.id;
           const previous = systems.find((s) => s.id === id);
           const saved = await saveSystem(system, uid, previous);
@@ -679,7 +681,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
         });
       }
       for (const fleet of state.fleets.filter((f) => state.dirtyFleetIds.has(f.id))) {
-        await attempt(async () => {
+        await attempt('fleet', fleet.id, async () => {
           const id = fleet.id;
           const previous = fleets.find((f) => f.id === id);
           const saved = await saveFleet(fleet, uid, previous);
@@ -699,7 +701,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
         });
       }
       if (state.dirtyTimeline)
-        await attempt(async () => {
+        await attempt('timeline', 'current_year', async () => {
           await updateSetting('current_year', state.currentYear, year, uid);
           auditLog('timeline_changed', 'system', 'current_year', 'Timeline', {
             year: state.currentYear,

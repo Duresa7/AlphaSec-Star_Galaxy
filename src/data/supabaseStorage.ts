@@ -291,6 +291,19 @@ function confirmed<T>(result: { data: T | null; error: { code: string } | null }
   return result.data;
 }
 
+// An edit may have been reverted before Save. Check the version in that
+// case too, without issuing an empty PATCH or bumping updated_at.
+async function writeVersion(
+  table: 'custom_systems' | 'custom_fleets',
+  id: string,
+  updatedAt: string,
+  patch: Record<string, unknown>,
+) {
+  const rows = supabase.from(table);
+  const query = Object.keys(patch).length ? rows.update(patch).select() : rows.select();
+  return query.eq('id', id).eq('updated_at', updatedAt).maybeSingle();
+}
+
 export async function insertCustomSystem(system: StarSystem, userId: string) {
   const result = await supabase
     .from('custom_systems')
@@ -324,13 +337,7 @@ export async function saveSystem(
       return merged;
     });
   }
-  const result = await supabase
-    .from('custom_systems')
-    .update(patch)
-    .eq('id', system.id)
-    .eq('updated_at', updatedAt)
-    .select()
-    .maybeSingle();
+  const result = await writeVersion('custom_systems', system.id, updatedAt, patch);
   return dbToSystem(confirmed<DbSystem>(result));
 }
 
@@ -368,13 +375,7 @@ export async function insertCustomFleet(fleet: Fleet, userId: string) {
 export async function saveFleet(fleet: Fleet, userId: string, previous: Fleet | undefined) {
   if (!previous?.stored?.updatedAt) throw new MapConflictError();
   const patch = changes(serializeFleetForDb(fleet, userId), serializeFleetForDb(previous, userId));
-  const result = await supabase
-    .from('custom_fleets')
-    .update(patch)
-    .eq('id', fleet.id)
-    .eq('updated_at', previous.stored.updatedAt)
-    .select()
-    .maybeSingle();
+  const result = await writeVersion('custom_fleets', fleet.id, previous.stored.updatedAt, patch);
   return dbToFleet(confirmed<DbFleet>(result));
 }
 

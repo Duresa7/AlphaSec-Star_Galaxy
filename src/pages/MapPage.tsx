@@ -605,7 +605,25 @@ export function MapPage() {
           >
             {conflict.deleted ? 'Accept deletion' : 'Use shared version'}
           </button>
-          {!conflict.deleted && (
+          {conflict.deleted ? (
+            <button
+              className="holo-button holo-button-sm"
+              onClick={() => {
+                const map = useGalaxyDataStore.getState();
+                const items = conflict.kind === 'system' ? map.systems : map.fleets;
+                const draft = items.find((item) => item.id === conflict.id);
+                if (!draft) return;
+                const link = document.createElement('a');
+                link.download = `${draft.name}-draft.json`;
+                const json = JSON.stringify({ ...draft, stored: undefined }, null, 2);
+                link.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+                link.click();
+                URL.revokeObjectURL(link.href);
+              }}
+            >
+              Download draft
+            </button>
+          ) : (
             <button
               className="holo-button holo-button-sm"
               onClick={() => resolveConflict(conflict, 'local')}
