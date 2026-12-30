@@ -1,0 +1,30 @@
+{
+  "hutt_cartel_cruiser": {
+    "triangles": 37324,
+    "bytes": 1945868
+  },
+  "interdictor_cruiser": {
+    "triangles": 28146,
+    "bytes": 1809572
+  },
+  "republic_frigate": {
+    "triangles": 25174,
+    "bytes": 1831788
+  },
+  "sith_dreadnought": {
+    "triangles": 29624,
+    "bytes": 1881980
+  },
+  "terminus_destroyer": {
+    "triangles": 26916,
+    "bytes": 1816356
+  },
+  "thranta_corvette": {
+    "triangles": 26166,
+    "bytes": 1823576
+  },
+  "valor_cruiser": {
+    "triangles": 35676,
+    "bytes": 2015864
+  }
+}

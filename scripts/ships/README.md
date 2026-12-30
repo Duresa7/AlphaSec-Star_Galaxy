@@ -1,0 +1,36 @@
+# Fleet ship models
+
+Scripts that build the seven fleet ships on `/prototypes/ships`. Every shape and texture is
+generated here. No third-party models or images are used.
+
+| File             | Job                                                             |
+| ---------------- | --------------------------------------------------------------- |
+| `atlas.py`       | Draws the hull textures. One layout, three paint schemes.       |
+| `kit.py`         | Modelling tools: decks, curved hulls, turrets, engines, shading |
+| `fleet/*.py`     | One file per ship                                               |
+| `build.py`       | Runs a ship inside Blender and writes raw geometry              |
+| `pack.mjs`       | Adds textures and compresses to the final GLB                   |
+| `render.mjs`     | Renders ships under the app's own lights                        |
+| `check-page.mjs` | Clicks through the review page in a headless browser            |
+
+## Rebuild
+
+Needs Blender 5.x, and Python 3 with numpy.
+
+```bash
+cd scripts/ships
+npm install
+bash make.sh              # all seven
+bash make.sh harrower     # one ship
+DRAFT=1 bash make.sh hutt # faster shading while changing shapes
+```
+
+Set `BLENDER` if Blender is installed somewhere else. Paint colours are in `SCHEMES` in `atlas.py`.
+
+## Rules the models follow
+
+- Nose along +Z, up along +Y, centred, longest side 1 unit.
+- Three draw calls per ship: hull, engine glow and exhaust.
+- Compressed with meshopt and WebP. The site's loader reads both without fetching a decoder.
+- `render.mjs` expects the app's night sky map at `.cache/night.hdr`. Download it from the address in
+  `node_modules/@react-three/drei/helpers/environment-assets.js`.

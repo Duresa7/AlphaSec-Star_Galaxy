@@ -42,6 +42,12 @@ const ResetPasswordPage = lazy(() =>
 const FeedbackPage = lazy(() =>
   import('@/pages/FeedbackPage').then((m) => ({ default: m.FeedbackPage })),
 );
+// Development only: `import.meta.env.DEV` is false in a build, so none of this ships.
+const ShipReviewPage = import.meta.env.DEV
+  ? lazy(() =>
+      import('@/prototypes/ships/ShipReviewPage').then((m) => ({ default: m.ShipReviewPage })),
+    )
+  : null;
 
 function App() {
   return (
@@ -161,6 +167,7 @@ function App() {
               </ProtectedRoute>
             }
           />
+          {ShipReviewPage && <Route path="/prototypes/ships" element={<ShipReviewPage />} />}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>

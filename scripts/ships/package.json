@@ -1,0 +1,16 @@
+{
+  "name": "fleet-ship-models",
+  "private": true,
+  "description": "Tooling that packs the generated fleet ship models. Kept apart from the app's own dependencies.",
+  "type": "module",
+  "scripts": {
+    "pack": "node pack.mjs"
+  },
+  "dependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "meshoptimizer": "^1.3.0",
+    "sharp": "^0.35.6"
+  }
+}
