@@ -162,7 +162,7 @@ const TOUR: TourStep[] = [
   {
     target: '[data-tour="stations"]',
     title: 'Stations',
-    body: 'Each key puts a different station on the main screen: finding places, factions, the display and the ship itself.',
+    body: 'Each key puts a different station on the main screen: finding places, factions, what is shown, and the menu.',
   },
   {
     target: '[data-tour="screen"]',
