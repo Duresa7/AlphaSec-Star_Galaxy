@@ -1,5 +1,5 @@
 import { it, expect, vi } from 'vitest';
-import { loadCustomSystems, loadCustomFleets } from '@/data/supabaseStorage';
+import { loadCustomSystems, loadCustomFleets, loadSetting } from '@/data/supabaseStorage';
 
 const from = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/supabase', () => ({ supabaseConfigured: true, supabase: { from } }));
@@ -11,6 +11,21 @@ it.each([loadCustomSystems, loadCustomFleets])(
     await expect(load()).rejects.toThrow('offline');
   },
 );
+
+it('treats an unreadable setting as unset, so the map still opens', async () => {
+  // PostgREST: single() reports zero rows as an error, maybeSingle() does not.
+  const settings = {
+    select: vi.fn().mockReturnThis(),
+    eq: vi.fn().mockReturnThis(),
+    single: vi.fn().mockResolvedValue({ data: null, error: new Error('PGRST116') }),
+    maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+  };
+  from.mockReturnValue(settings);
+  await expect(loadSetting('current_year')).resolves.toBeNull();
+
+  settings.maybeSingle.mockResolvedValue({ data: null, error: new Error('offline') });
+  await expect(loadSetting('current_year')).rejects.toThrow('offline');
+});
 
 it('does not upsert a stored override if the version no longer matches', async () => {
   const { saveSystem } = await import('@/data/supabaseStorage');

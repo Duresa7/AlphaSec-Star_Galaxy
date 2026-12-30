@@ -46,6 +46,7 @@ beforeAll(async () => {
     insert into custom_factions(id,label,marker_color,bar_color) values ('former','Former','red','red');
     insert into custom_systems(id,name,planets) values ('one','One','[{"faction":"former","legacy":42},{"faction":"neutral","factionControl":{"former":25,"neutral":10,"other":65}}]');
     insert into custom_fleets(id,name,faction) values ('two','Two','former');
+    delete from custom_factions where id='contested';
   `);
   for (const file of readdirSync(dir).sort()) {
     if (['20261230120000', '20261230121000', '20261230122000'].includes(file.slice(0, 14)))
@@ -74,6 +75,13 @@ it('blocks standalone faction deletes and transfers only the removed faction and
   ]);
   expect((await db.query("select id from custom_factions where id='former'")).rows).toEqual([]);
   await expect(db.query("update custom_fleets set faction='former'")).rejects.toThrow();
+});
+
+it('accepts a built-in faction whose row was missing before the migration', async () => {
+  await db.exec(
+    "begin; insert into custom_fleets(id,name,faction) values ('new','New','contested')",
+  );
+  await db.exec('rollback');
 });
 
 it('rolls faction removal back on a failed transfer and rejects stale system assignments', async () => {

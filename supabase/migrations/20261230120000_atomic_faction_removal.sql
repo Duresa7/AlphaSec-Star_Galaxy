@@ -1,3 +1,14 @@
+-- The checks below need every built-in faction to have a row. Existing rows,
+-- including renamed or recoloured ones, are left as they are.
+insert into public.custom_factions (id, label, marker_color, bar_color, sort_order, is_builtin)
+values
+  ('galactic_republic', 'Galactic Republic', '#FFD700', '#C8AA6E', 0, true),
+  ('sith_empire',       'Sith Empire',       '#DC143C', '#DC143C', 1, true),
+  ('hutt_cartel',       'Hutt Cartel',       '#8B9A46', '#8B9A46', 2, true),
+  ('neutral',           'Neutral',           '#808080', '#808080', 3, true),
+  ('contested',         'Contested',         '#FF8C00', '#FF8C00', 4, true)
+on conflict (id) do nothing;
+
 -- A stale client must not be able to bypass the reassignment transaction.
 revoke delete on public.custom_factions from public, anon, authenticated;
 

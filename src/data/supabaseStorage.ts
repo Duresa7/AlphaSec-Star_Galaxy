@@ -398,7 +398,7 @@ export async function loadSetting(key: string): Promise<unknown> {
     .from('app_settings')
     .select('value')
     .eq('key', key)
-    .single();
+    .maybeSingle();
   if (error) {
     throw error;
   }
