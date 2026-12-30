@@ -71,7 +71,7 @@ function getFleetsMap(fleets: Fleet[]): Map<string, Fleet> {
   }
   return _fleetsMap;
 }
-const _pendingPlanetAudits: Map<
+let _pendingPlanetAudits: Map<
   string,
   { systemId: string; planetName: string; fields: Set<string> }
 > = new Map();
@@ -506,8 +506,20 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
 
   saveAllChanges: async () => {
     const state = get();
+    const audits = _pendingPlanetAudits;
+    _pendingPlanetAudits = new Map();
+    const restoreAudits = () => {
+      for (const [id, audit] of audits) {
+        const pending = _pendingPlanetAudits.get(id);
+        if (!pending) _pendingPlanetAudits.set(id, audit);
+        else audit.fields.forEach((field) => pending.fields.add(field));
+      }
+    };
     const uid = await getAuthenticatedUserId();
-    if (!uid) return;
+    if (!uid) {
+      restoreAudits();
+      return;
+    }
 
     const failedSystemIds = new Set<string>();
     const failedFleetIds = new Set<string>();
@@ -526,15 +538,13 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
     try {
       await batchUpsertSystems(dirtySystems, uid);
       for (const system of dirtySystems) {
-        const planetAudits = [..._pendingPlanetAudits.entries()].filter(
-          ([, v]) => v.systemId === system.id,
-        );
+        const planetAudits = [...audits.entries()].filter(([, v]) => v.systemId === system.id);
         if (planetAudits.length > 0) {
           for (const [pId, audit] of planetAudits) {
             auditLog('planet_stats_updated', 'system', pId, audit.planetName, {
               fields: [...audit.fields],
             });
-            _pendingPlanetAudits.delete(pId);
+            audits.delete(pId);
           }
         } else {
           auditLog('system_moved', 'system', system.id, system.name);
@@ -568,9 +578,24 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
       }
     }
 
-    const nextDirtySystemIds = failedSystemIds;
-    const nextDirtyFleetIds = failedFleetIds;
-    const nextDirtyTimeline = timelineFailed;
+    restoreAudits();
+    const latest = get();
+    const nextDirtySystemIds = new Set(latest.dirtySystemIds);
+    const nextDirtyFleetIds = new Set(latest.dirtyFleetIds);
+    for (const system of dirtySystems) {
+      if (
+        !failedSystemIds.has(system.id) &&
+        getSystemsMap(latest.systems).get(system.id) === system
+      )
+        nextDirtySystemIds.delete(system.id);
+    }
+    for (const fleet of dirtyFleets) {
+      if (!failedFleetIds.has(fleet.id) && getFleetsMap(latest.fleets).get(fleet.id) === fleet)
+        nextDirtyFleetIds.delete(fleet.id);
+    }
+    const nextDirtyTimeline =
+      latest.dirtyTimeline &&
+      (!state.dirtyTimeline || timelineFailed || latest.currentYear !== state.currentYear);
     const hasPendingChanges =
       nextDirtySystemIds.size > 0 || nextDirtyFleetIds.size > 0 || nextDirtyTimeline;
 
@@ -581,23 +606,22 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
       hasPendingChanges,
     });
 
-    const saved = get();
     _systemsSnapshot = mergeSavedSnapshotEntries(
       _systemsSnapshot,
-      saved.systems,
+      dirtySystems,
       state.dirtySystemIds,
       failedSystemIds,
       cloneSystem,
     );
     _fleetsSnapshot = mergeSavedSnapshotEntries(
       _fleetsSnapshot,
-      saved.fleets,
+      dirtyFleets,
       state.dirtyFleetIds,
       failedFleetIds,
       cloneFleet,
     );
     if (state.dirtyTimeline && !timelineFailed) {
-      _yearSnapshot = saved.currentYear;
+      _yearSnapshot = state.currentYear;
     }
   },
 

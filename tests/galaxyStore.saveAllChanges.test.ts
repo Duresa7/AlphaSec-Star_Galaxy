@@ -116,6 +116,45 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     });
   });
 
+  it('retains edits during a save and discards to only what was submitted', async () => {
+    const get = useGalaxyDataStore.getState;
+    useGalaxyDataStore.setState({
+      dirtySystemIds: new Set(),
+      dirtyFleetIds: new Set(),
+      dirtyTimeline: false,
+      hasPendingChanges: false,
+    });
+    mocks.loadCustomSystems.mockResolvedValue([buildSystem('one'), buildSystem('two')]);
+    mocks.loadCustomFleets.mockResolvedValue([buildFleet('alpha'), buildFleet('beta')]);
+    await get().initializeData();
+    get().updatePlanetStats('one', 'one-prime', { description: 'submitted' });
+    get().updateFleetMarkerSize('alpha', 2);
+    get().setCurrentYear(200);
+    const saving = get().saveAllChanges();
+    get().updatePlanetStats('one', 'one-prime', { climate: 'Ice' });
+    get().updateCustomSystemMarkerSize('two', 3);
+    get().updateFleetMarkerSize('alpha', 4);
+    get().updateFleetMarkerSize('beta', 3);
+    get().setCurrentYear(201);
+    await saving;
+    expect(get().dirtySystemIds).toEqual(new Set(['one', 'two']));
+    expect(get().dirtyFleetIds).toEqual(new Set(['alpha', 'beta']));
+    expect(get().dirtyTimeline).toBe(true);
+    expect(mocks.logAction).toHaveBeenCalledWith(
+      'planet_stats_updated',
+      'system',
+      'one-prime',
+      'one Prime',
+      { fields: ['description'] },
+    );
+    await get().discardAllChanges();
+    const planet = get().systems.find((s) => s.id === 'one')!.planets[0];
+    expect(planet.description).toBe('submitted');
+    expect(planet.climate).toBeUndefined();
+    expect(get().fleets.find((f) => f.id === 'alpha')?.markerSize).toBe(2);
+    expect(get().currentYear).toBe(200);
+  });
+
   it('keeps failed entities dirty and clears successful entities', async () => {
     await useGalaxyDataStore.getState().saveAllChanges();
 
