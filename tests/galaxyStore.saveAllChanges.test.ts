@@ -1,3 +1,4 @@
+import { MapConflictError } from '@/data/mapConflict';
 import * as THREE from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Fleet, StarSystem } from '../src/types';
@@ -9,11 +10,11 @@ import {
 const mocks = vi.hoisted(() => ({
   loadCustomSystems: vi.fn<() => Promise<StarSystem[]>>(async () => []),
   loadCustomFleets: vi.fn<() => Promise<Fleet[]>>(async () => []),
-  insertCustomSystem: vi.fn(async () => {}),
-  batchUpsertSystems: vi.fn(async () => {}),
+  insertCustomSystem: vi.fn(async (item: StarSystem) => item),
+  saveSystem: vi.fn(async (item: StarSystem) => item),
   deleteCustomSystem: vi.fn(async () => {}),
-  insertCustomFleet: vi.fn(async () => {}),
-  batchUpsertFleets: vi.fn(async () => {}),
+  insertCustomFleet: vi.fn(async (item: Fleet) => item),
+  saveFleet: vi.fn(async (item: Fleet) => item),
   deleteCustomFleet: vi.fn(async () => {}),
   logAction: vi.fn(async () => {}),
   loadSetting: vi.fn<() => Promise<number | null>>(async () => null),
@@ -25,10 +26,10 @@ vi.mock('@/data/supabaseStorage', () => ({
   loadCustomSystems: mocks.loadCustomSystems,
   loadCustomFleets: mocks.loadCustomFleets,
   insertCustomSystem: mocks.insertCustomSystem,
-  batchUpsertSystems: mocks.batchUpsertSystems,
+  saveSystem: mocks.saveSystem,
   deleteCustomSystem: mocks.deleteCustomSystem,
   insertCustomFleet: mocks.insertCustomFleet,
-  batchUpsertFleets: mocks.batchUpsertFleets,
+  saveFleet: mocks.saveFleet,
   deleteCustomFleet: mocks.deleteCustomFleet,
   logAction: mocks.logAction,
   loadSetting: mocks.loadSetting,
@@ -94,8 +95,8 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     mocks.loadCustomSystems.mockReset();
     mocks.loadCustomFleets.mockReset();
     mocks.loadSetting.mockReset();
-    mocks.batchUpsertSystems.mockReset();
-    mocks.batchUpsertFleets.mockReset();
+    mocks.saveSystem.mockReset();
+    mocks.saveFleet.mockReset();
     mocks.updateSetting.mockReset();
     mocks.logAction.mockReset();
     mocks.getAuthenticatedUserId.mockReset();
@@ -104,14 +105,11 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     mocks.loadCustomFleets.mockResolvedValue([]);
     mocks.loadSetting.mockResolvedValue(null);
     mocks.getAuthenticatedUserId.mockResolvedValue('user-1');
-    (mocks.batchUpsertSystems as ReturnType<typeof vi.fn>).mockImplementation(
-      async (systems: StarSystem[]) => {
-        if (systems.some((s) => s.id === 'system-fail')) {
-          throw new Error('failed write');
-        }
-      },
-    );
-    mocks.batchUpsertFleets.mockResolvedValue(undefined);
+    mocks.saveSystem.mockImplementation(async (system) => {
+      if (system.id === 'system-fail') throw new Error('failed write');
+      return system;
+    });
+    mocks.saveFleet.mockImplementation(async (fleet) => fleet);
     mocks.updateSetting.mockResolvedValue(undefined);
     mocks.logAction.mockResolvedValue(undefined);
 
@@ -199,12 +197,14 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     await get().initializeData();
     get().updateCustomSystemMarkerSize('system-ok', 4);
     await get().saveAllChanges();
-    expect(mocks.batchUpsertSystems).not.toHaveBeenCalled();
+    expect(mocks.saveSystem).not.toHaveBeenCalled();
     expect(get().loadError).toBeTruthy();
     expect(get().hasPendingChanges).toBe(true);
     mocks.loadCustomSystems.mockResolvedValue([buildSystem('system-ok')]);
     await get().initializeData();
     expect(get().loadError).toBeNull();
+    expect(get().conflicts[0]?.id).toBe('system-ok');
+    get().resolveConflict(get().conflicts[0], 'local');
     await get().saveAllChanges();
     expect(get().hasPendingChanges).toBe(false);
   });
@@ -252,6 +252,84 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     expect(mocks.logAction).toHaveBeenCalledTimes(2);
   });
 
+  it('holds conflicting drafts and discards to remote updates and deletions', async () => {
+    const get = useGalaxyDataStore.getState;
+    mocks.loadCustomSystems.mockResolvedValue([buildSystem('shared')]);
+    mocks.loadCustomFleets.mockResolvedValue([buildFleet('removed')]);
+    await get().initializeData();
+    get().updateCustomSystemMarkerSize('shared', 2);
+    get().updateFleetMarkerSize('removed', 2);
+    get().setCurrentYear(203);
+    get().applyRemoteSystemUpsert({ ...buildSystem('shared'), markerSize: 4 });
+    get().applyRemoteFleetDelete('removed');
+    get().applyRemoteYear(204);
+    await get().saveAllChanges();
+    expect(mocks.saveSystem).not.toHaveBeenCalled();
+    expect(mocks.saveFleet).not.toHaveBeenCalled();
+    expect(mocks.updateSetting).not.toHaveBeenCalled();
+    expect(get().conflicts).toHaveLength(3);
+    expect(get().systems.find((s) => s.id === 'shared')?.markerSize).toBe(2);
+    await get().discardAllChanges();
+    expect(get().systems.find((s) => s.id === 'shared')?.markerSize).toBe(4);
+    expect(get().fleets.some((f) => f.id === 'removed')).toBe(false);
+    expect(get().currentYear).toBe(204);
+    expect(get().conflicts).toHaveLength(0);
+  });
+
+  it('refreshes a missed change, rejects stale choices and retries against the chosen version', async () => {
+    const get = useGalaxyDataStore.getState;
+    const original = { ...buildFleet('alpha'), stored: { updatedAt: 'v1' } };
+    const changed = { ...original, stored: { updatedAt: 'v2' }, markerSize: 3 };
+    mocks.loadCustomFleets.mockResolvedValueOnce([original]).mockResolvedValue([changed]);
+    await get().initializeData();
+    get().updateFleetMarkerSize('alpha', 4);
+    mocks.saveFleet.mockRejectedValueOnce(new MapConflictError());
+    await get().saveAllChanges();
+    const first = get().conflicts[0];
+    expect(first).toMatchObject({ kind: 'fleet', id: 'alpha' });
+    const newer = { ...changed, stored: { updatedAt: 'v3' } };
+    get().applyRemoteFleetUpsert(newer);
+    get().resolveConflict(first, 'local');
+    expect(get().conflicts).toHaveLength(1);
+    get().resolveConflict(get().conflicts[0], 'local');
+    await get().saveAllChanges();
+    expect(mocks.saveFleet).toHaveBeenLastCalledWith(
+      expect.objectContaining({ markerSize: 4 }),
+      'user-1',
+      newer,
+    );
+    expect(get().hasPendingChanges).toBe(false);
+  });
+
+  it('does not turn an echo into a conflict or discard a later remote edit during save', async () => {
+    const get = useGalaxyDataStore.getState;
+    const original = { ...buildFleet('alpha'), stored: { updatedAt: 'v1' } };
+    mocks.loadCustomFleets.mockResolvedValue([original]);
+    await get().initializeData();
+    get().updateFleetMarkerSize('alpha', 2);
+    mocks.saveFleet.mockImplementationOnce(async (fleet) => {
+      const saved = { ...fleet, stored: { updatedAt: 'v2' } };
+      get().applyRemoteFleetUpsert(saved);
+      get().updateFleetMarkerSize('alpha', 3);
+      return saved;
+    });
+    await get().saveAllChanges();
+    expect(get().conflicts).toHaveLength(0);
+    expect(get().hasPendingChanges).toBe(true);
+    mocks.saveFleet.mockImplementationOnce(async (fleet) => {
+      get().applyRemoteFleetDelete('alpha');
+      return { ...fleet, stored: { updatedAt: 'v3' } };
+    });
+    await get().saveAllChanges();
+    expect(get().conflicts[0]?.deleted).toBe(true);
+    get().resolveConflict(get().conflicts[0], 'local');
+    await get().saveAllChanges();
+    expect(mocks.saveFleet).toHaveBeenCalledTimes(2);
+    get().resolveConflict(get().conflicts[0], 'remote');
+    expect(get().fleets.some((f) => f.id === 'alpha')).toBe(false);
+    expect(get().hasPendingChanges).toBe(false);
+  });
+
   it('keeps failed entities dirty and clears successful entities', async () => {
     useGalaxyDataStore.setState({
       dirtySystemIds: new Set(['system-ok', 'system-fail']),
@@ -263,14 +341,12 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
 
     const state = useGalaxyDataStore.getState();
 
-    // Batch upserts are called once per type (not per entity)
-    expect(mocks.batchUpsertSystems).toHaveBeenCalledTimes(1);
-    expect(mocks.batchUpsertFleets).toHaveBeenCalledTimes(1);
+    expect(mocks.saveSystem).toHaveBeenCalledTimes(2);
+    expect(mocks.saveFleet).toHaveBeenCalledTimes(1);
     expect(mocks.updateSetting).toHaveBeenCalledTimes(1);
 
-    // System batch failed → all dirty system IDs stay dirty
     expect(state.dirtySystemIds.has('system-fail')).toBe(true);
-    expect(state.dirtySystemIds.has('system-ok')).toBe(true);
+    expect(state.dirtySystemIds.has('system-ok')).toBe(false);
     expect(state.dirtyFleetIds.size).toBe(0);
     expect(state.dirtyTimeline).toBe(false);
     expect(state.hasPendingChanges).toBe(true);
@@ -299,7 +375,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     state = useGalaxyDataStore.getState();
     expect(state.dirtySystemIds.size).toBe(0);
     expect(state.hasPendingChanges).toBe(false);
-    expect(mocks.batchUpsertSystems).toHaveBeenCalledTimes(1);
+    expect(mocks.saveSystem).toHaveBeenCalledTimes(1);
     expect(mocks.logAction).toHaveBeenCalledWith(
       'planet_stats_updated',
       'system',

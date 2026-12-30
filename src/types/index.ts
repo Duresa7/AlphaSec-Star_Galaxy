@@ -72,6 +72,7 @@ export interface Planet {
   appearance?: PlanetAppearance;
 }
 export interface StarSystem {
+  stored?: { updatedAt: string; planets: readonly object[] };
   id: string;
   name: string;
   position: THREE.Vector3;
@@ -95,6 +96,7 @@ export type GalaxyRegion =
   | 'outer_rim'
   | 'unknown_regions';
 export interface Fleet {
+  stored?: { updatedAt: string };
   id: string;
   name: string;
   faction: Faction;
@@ -282,7 +284,16 @@ export interface GalaxyUIStore {
   setDraggingCustomFleet: (dragging: boolean) => void;
 }
 
+export interface MapConflict {
+  kind: 'system' | 'fleet' | 'timeline';
+  id: string;
+  name: string;
+  deleted: boolean;
+}
+
 export interface GalaxyDataStore {
+  conflicts: MapConflict[];
+  resolveConflict: (conflict: MapConflict, choice: 'local' | 'remote') => void;
   systems: StarSystem[];
   fleets: Fleet[];
   isLoading: boolean;

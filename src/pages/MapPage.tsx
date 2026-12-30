@@ -313,6 +313,8 @@ export function MapPage() {
   }, [initializeData]);
 
   const systems = useGalaxyDataStore((s) => s.systems);
+  const conflict = useGalaxyDataStore((s) => s.conflicts[0]);
+  const resolveConflict = useGalaxyDataStore((s) => s.resolveConflict);
   const writeError = useGalaxyDataStore((s) => s.writeError);
   const isWriting = useGalaxyDataStore((s) => s.isWriting);
   const loadError = useGalaxyDataStore((s) => s.loadError);
@@ -410,7 +412,7 @@ export function MapPage() {
                     await saveAllChanges();
                     setSaving(false);
                   }}
-                  disabled={saving || isWriting || isLoading || !!loadError}
+                  disabled={saving || isWriting || isLoading || !!loadError || !!conflict}
                   className="holo-button holo-button-sm"
                 >
                   {saving ? 'Saving...' : 'Save Changes'}
@@ -586,7 +588,34 @@ export function MapPage() {
       )}
 
       <LoadingScreen />
-      {writeError && (
+      {isAdmin && conflict && !isWriting && (
+        <div
+          role="alert"
+          className="absolute bottom-32 right-6 z-[90] max-w-sm space-y-2 bg-black/90 p-3 text-sm text-white"
+        >
+          <p>
+            {conflict.name}{' '}
+            {conflict.deleted
+              ? 'was deleted remotely. Saving cannot restore it.'
+              : 'changed remotely. Keeping your draft will overwrite the shared version on the next save.'}
+          </p>
+          <button
+            className="holo-button holo-button-sm"
+            onClick={() => resolveConflict(conflict, 'remote')}
+          >
+            {conflict.deleted ? 'Accept deletion' : 'Use shared version'}
+          </button>
+          {!conflict.deleted && (
+            <button
+              className="holo-button holo-button-sm"
+              onClick={() => resolveConflict(conflict, 'local')}
+            >
+              Keep my draft
+            </button>
+          )}
+        </div>
+      )}
+      {writeError && !conflict && (
         <div
           role="alert"
           className="absolute bottom-32 right-6 z-[90] flex items-center gap-3 bg-black/90 p-3 text-sm text-white"

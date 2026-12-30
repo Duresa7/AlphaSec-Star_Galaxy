@@ -1,3 +1,4 @@
+import { MapConflictError } from './mapConflict';
 import { starSystems } from './galaxyData';
 import * as THREE from 'three';
 import { FunctionsHttpError } from '@supabase/supabase-js';
@@ -43,6 +44,7 @@ export const getAuthenticatedUserId = async (): Promise<string | null> => {
 };
 
 export interface DbSystem {
+  updated_at: string;
   id: string;
   name: string;
   position_x: number;
@@ -127,6 +129,7 @@ const sanitizeAppearance = (value: unknown): PlanetAppearance | undefined => {
 };
 
 export interface DbFleet {
+  updated_at: string;
   id: string;
   name: string;
   position_x: number;
@@ -181,6 +184,7 @@ export function dbToSystem(row: DbSystem): StarSystem {
     id: row.id,
     name: row.name,
     position: new THREE.Vector3(row.position_x, row.position_y, row.position_z),
+    stored: { updatedAt: row.updated_at, planets: row.planets },
     faction: planets[0]?.faction || 'neutral',
     starType: base?.starType ?? 'white',
     importance: base?.importance ?? 'minor',
@@ -201,6 +205,7 @@ export function dbToFleet(row: DbFleet): Fleet {
     name: row.name,
     position: new THREE.Vector3(row.position_x, row.position_y, row.position_z),
     faction: row.faction,
+    stored: { updatedAt: row.updated_at },
     shipCount: row.ship_count,
     modelType: row.model_type,
     markerSize: row.marker_size ?? undefined,
@@ -268,39 +273,78 @@ export async function loadCustomSystems(): Promise<StarSystem[]> {
   return (data as DbSystem[]).map(dbToSystem);
 }
 
-export async function insertCustomSystem(system: StarSystem, userId: string): Promise<void> {
-  if (!supabaseConfigured) return;
-  const { error } = await supabase
-    .from('custom_systems')
-    .insert(serializeSystemForDb(system, userId));
-  if (error) {
-    logger.error('Failed to insert custom system:', error);
-    throw error;
-  }
+// Preserve unrecognised legacy JSON and avoid rewriting defaults introduced by
+// the display decoder. Only fields actually changed in the editor go back.
+function changes(next: object, previous: object) {
+  const before = new Map(Object.entries(previous));
+  return Object.fromEntries(
+    Object.entries(next).filter(
+      ([key, value]) => JSON.stringify(value) !== JSON.stringify(before.get(key)),
+    ),
+  );
 }
 
-export async function batchUpsertSystems(systems: StarSystem[], userId: string): Promise<void> {
-  if (!supabaseConfigured || systems.length === 0) return;
-  const rows = systems.map((s) => serializeSystemForDb(s, userId));
-  const { error } = await supabase.from('custom_systems').upsert(rows, { onConflict: 'id' });
-  if (error) {
-    logger.error('Failed to batch upsert systems:', error);
-    throw error;
-  }
+function confirmed<T>(result: { data: T | null; error: { code: string } | null }): T {
+  if (result.error?.code === '23505') throw new MapConflictError();
+  if (result.error) throw result.error;
+  if (!result.data) throw new MapConflictError();
+  return result.data;
 }
 
-export async function deleteCustomSystem(id: string): Promise<void> {
-  if (!supabaseConfigured) return;
-  const { error } = await supabase
+export async function insertCustomSystem(system: StarSystem, userId: string) {
+  const result = await supabase
     .from('custom_systems')
-    .delete()
-    .eq('id', id)
-    .select('id')
-    .single();
-  if (error) {
-    logger.error('Failed to delete custom system:', error);
-    throw error;
+    .insert(serializeSystemForDb(system, userId))
+    .select()
+    .maybeSingle();
+  return dbToSystem(confirmed<DbSystem>(result));
+}
+
+export async function saveSystem(
+  system: StarSystem,
+  userId: string,
+  previous: StarSystem | undefined,
+) {
+  if (!previous?.stored) {
+    if (!previous || !starSystems.some((s) => s.id === system.id)) throw new MapConflictError();
+    return insertCustomSystem(system, userId);
   }
+  const { updatedAt, planets: raw } = previous.stored;
+  if (!updatedAt) throw new MapConflictError();
+  const next = serializeSystemForDb(system, userId);
+  const before = serializeSystemForDb(previous, userId);
+  const patch = changes(next, before);
+  if (patch.planets) {
+    if (before.planets.length !== next.planets.length) throw new MapConflictError();
+    patch.planets = next.planets.map((planet, i) => {
+      const old = before.planets[i];
+      if (!old || old.id !== planet.id) throw new MapConflictError();
+      const merged: Record<string, unknown> = { ...(raw?.[i] ?? old), ...changes(planet, old) };
+      for (const key of Object.keys(old)) if (!(key in planet)) delete merged[key];
+      return merged;
+    });
+  }
+  const result = await supabase
+    .from('custom_systems')
+    .update(patch)
+    .eq('id', system.id)
+    .eq('updated_at', updatedAt)
+    .select()
+    .maybeSingle();
+  return dbToSystem(confirmed<DbSystem>(result));
+}
+
+export async function deleteCustomSystem(id: string, updatedAt: string | undefined) {
+  if (!updatedAt) throw new MapConflictError();
+  confirmed(
+    await supabase
+      .from('custom_systems')
+      .delete()
+      .eq('id', id)
+      .eq('updated_at', updatedAt)
+      .select('id')
+      .maybeSingle(),
+  );
 }
 
 export async function loadCustomFleets(): Promise<Fleet[]> {
@@ -312,37 +356,39 @@ export async function loadCustomFleets(): Promise<Fleet[]> {
   return (data as DbFleet[]).map(dbToFleet);
 }
 
-export async function insertCustomFleet(fleet: Fleet, userId: string): Promise<void> {
-  if (!supabaseConfigured) return;
-  const { error } = await supabase.from('custom_fleets').insert(serializeFleetForDb(fleet, userId));
-  if (error) {
-    logger.error('Failed to insert custom fleet:', error);
-    throw error;
-  }
-}
-
-export async function batchUpsertFleets(fleets: Fleet[], userId: string): Promise<void> {
-  if (!supabaseConfigured || fleets.length === 0) return;
-  const rows = fleets.map((f) => serializeFleetForDb(f, userId));
-  const { error } = await supabase.from('custom_fleets').upsert(rows, { onConflict: 'id' });
-  if (error) {
-    logger.error('Failed to batch upsert fleets:', error);
-    throw error;
-  }
-}
-
-export async function deleteCustomFleet(id: string): Promise<void> {
-  if (!supabaseConfigured) return;
-  const { error } = await supabase
+export async function insertCustomFleet(fleet: Fleet, userId: string) {
+  const result = await supabase
     .from('custom_fleets')
-    .delete()
-    .eq('id', id)
-    .select('id')
-    .single();
-  if (error) {
-    logger.error('Failed to delete custom fleet:', error);
-    throw error;
-  }
+    .insert(serializeFleetForDb(fleet, userId))
+    .select()
+    .maybeSingle();
+  return dbToFleet(confirmed<DbFleet>(result));
+}
+
+export async function saveFleet(fleet: Fleet, userId: string, previous: Fleet | undefined) {
+  if (!previous?.stored?.updatedAt) throw new MapConflictError();
+  const patch = changes(serializeFleetForDb(fleet, userId), serializeFleetForDb(previous, userId));
+  const result = await supabase
+    .from('custom_fleets')
+    .update(patch)
+    .eq('id', fleet.id)
+    .eq('updated_at', previous.stored.updatedAt)
+    .select()
+    .maybeSingle();
+  return dbToFleet(confirmed<DbFleet>(result));
+}
+
+export async function deleteCustomFleet(id: string, updatedAt: string | undefined) {
+  if (!updatedAt) throw new MapConflictError();
+  confirmed(
+    await supabase
+      .from('custom_fleets')
+      .delete()
+      .eq('id', id)
+      .eq('updated_at', updatedAt)
+      .select('id')
+      .maybeSingle(),
+  );
 }
 
 export async function loadSetting(key: string): Promise<unknown> {
@@ -358,17 +404,16 @@ export async function loadSetting(key: string): Promise<unknown> {
   return data?.value ?? null;
 }
 
-export async function updateSetting(key: string, value: unknown): Promise<void> {
-  if (!supabaseConfigured) return;
-  const userId = await getAuthenticatedUserId();
-  const { error } = await supabase
-    .from('app_settings')
-    .update({ value: value as never, updated_by: userId })
-    .eq('key', key);
-  if (error) {
-    logger.error(`Failed to update setting "${key}":`, error);
-    throw error;
-  }
+export async function updateSetting(key: string, value: number, expected: number, userId: string) {
+  confirmed(
+    await supabase
+      .from('app_settings')
+      .update({ value, updated_by: userId })
+      .eq('key', key)
+      .eq('value', expected)
+      .select('key')
+      .maybeSingle(),
+  );
 }
 
 export async function logAction(

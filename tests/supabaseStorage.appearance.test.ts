@@ -8,7 +8,9 @@ const mocks = vi.hoisted(() => {
     state,
     from: vi.fn(() => ({
       select: vi.fn(async () => ({ data: state.selectData, error: null })),
-      upsert: vi.fn(async () => ({ error: null })),
+      insert: vi.fn((row: object) => ({
+        select: () => ({ maybeSingle: async () => ({ data: row, error: null }) }),
+      })),
     })),
     authGetUser: vi.fn(async () => ({ data: { user: { id: 'user-1' } }, error: null })),
   };
@@ -22,7 +24,7 @@ vi.mock('@/lib/supabase', () => ({
   },
 }));
 
-import { batchUpsertSystems, loadCustomSystems } from '../src/data/supabaseStorage';
+import { insertCustomSystem, loadCustomSystems } from '../src/data/supabaseStorage';
 
 /** Mirrors the key set present on the live rows before appearance existed. */
 const legacyRow = () => ({
@@ -97,9 +99,9 @@ const buildSystem = (id: string, planetAppearance?: PlanetAppearance): StarSyste
   ],
 });
 
-const getLatestUpsert = () => {
+const getLatestInsert = () => {
   const latest = mocks.from.mock.results[mocks.from.mock.results.length - 1];
-  return (latest?.value as { upsert: ReturnType<typeof vi.fn> }).upsert;
+  return (latest?.value as { insert: ReturnType<typeof vi.fn> }).insert;
 };
 
 describe('planet appearance persistence', () => {
@@ -126,17 +128,17 @@ describe('planet appearance persistence', () => {
   });
 
   it('does not add an appearance key when saving an unstyled planet', async () => {
-    await batchUpsertSystems([buildSystem('unstyled')], 'user-1');
+    await insertCustomSystem(buildSystem('unstyled'), 'user-1');
 
-    const [rows] = getLatestUpsert().mock.calls[0];
-    expect('appearance' in rows[0].planets[0]).toBe(false);
+    const [row] = getLatestInsert().mock.calls[0];
+    expect('appearance' in row.planets[0]).toBe(false);
   });
 
   it('round-trips a designed appearance through save and load', async () => {
-    await batchUpsertSystems([buildSystem('styled', appearance)], 'user-1');
+    await insertCustomSystem(buildSystem('styled', appearance), 'user-1');
 
-    const [rows] = getLatestUpsert().mock.calls[0];
-    expect(rows[0].planets[0].appearance).toEqual(appearance);
+    const [row] = getLatestInsert().mock.calls[0];
+    expect(row.planets[0].appearance).toEqual(appearance);
 
     mocks.state.selectData = [
       { ...legacyRow(), id: 'styled', planets: [{ ...legacyRow().planets[0], appearance }] },

@@ -8,7 +8,9 @@ const mocks = vi.hoisted(() => {
     state,
     from: vi.fn(() => ({
       select: vi.fn(async () => ({ data: state.selectData, error: null })),
-      upsert: vi.fn(async () => ({ error: null })),
+      insert: vi.fn((row: object) => ({
+        select: () => ({ maybeSingle: async () => ({ data: row, error: null }) }),
+      })),
     })),
     authGetUser: vi.fn(async () => ({ data: { user: { id: 'user-1' } }, error: null })),
   };
@@ -24,7 +26,7 @@ vi.mock('@/lib/supabase', () => ({
   },
 }));
 
-import { batchUpsertFleets, loadCustomFleets } from '../src/data/supabaseStorage';
+import { insertCustomFleet, loadCustomFleets } from '../src/data/supabaseStorage';
 
 const buildFleet = (commander?: string): Fleet => ({
   id: 'fleet-1',
@@ -45,29 +47,29 @@ describe('supabaseStorage fleet commander mapping', () => {
 
   const getLatestFromCall = () => {
     const latest = mocks.from.mock.results[mocks.from.mock.results.length - 1];
-    return latest?.value as { upsert: ReturnType<typeof vi.fn> };
+    return latest?.value as { insert: ReturnType<typeof vi.fn> };
   };
 
-  it('persists trimmed commander values on fleet upsert', async () => {
-    await batchUpsertFleets([buildFleet('  Darth Malgus  ')], 'user-1');
+  it('persists trimmed commander values on fleet insert', async () => {
+    await insertCustomFleet(buildFleet('  Darth Malgus  '), 'user-1');
 
     const customFleetCall = getLatestFromCall();
 
     expect(mocks.from).toHaveBeenCalledWith('custom_fleets');
-    expect(customFleetCall.upsert).toHaveBeenCalledTimes(1);
+    expect(customFleetCall.insert).toHaveBeenCalledTimes(1);
 
-    const [rows] = customFleetCall.upsert.mock.calls[0];
-    expect(rows[0].commander).toBe('Darth Malgus');
+    const [row] = customFleetCall.insert.mock.calls[0];
+    expect(row.commander).toBe('Darth Malgus');
   });
 
-  it('serializes missing commander values as null on fleet upsert', async () => {
-    await batchUpsertFleets([buildFleet()], 'user-1');
+  it('serializes missing commander values as null on fleet insert', async () => {
+    await insertCustomFleet(buildFleet(), 'user-1');
 
     const customFleetCall = getLatestFromCall();
-    expect(customFleetCall.upsert).toHaveBeenCalledTimes(1);
+    expect(customFleetCall.insert).toHaveBeenCalledTimes(1);
 
-    const [rows] = customFleetCall.upsert.mock.calls[0];
-    expect(rows[0].commander).toBeNull();
+    const [row] = customFleetCall.insert.mock.calls[0];
+    expect(row.commander).toBeNull();
   });
 
   it('maps null commander values to undefined when loading fleets', async () => {
