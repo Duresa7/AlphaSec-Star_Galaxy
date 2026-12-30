@@ -22,3 +22,7 @@ create trigger write_planet_list before update on public.custom_systems
   for each row execute function app_private.write_whole_list();
 create trigger write_ship_list before update on public.custom_fleets
   for each row execute function app_private.write_whole_list();
+
+-- Saving the year changes this row, and nobody may add it. Where it is missing, everybody sees 180.
+insert into public.app_settings (key, value) values ('current_year', '180')
+  on conflict (key) do nothing;

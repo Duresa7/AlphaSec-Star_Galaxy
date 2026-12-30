@@ -73,6 +73,16 @@ create trigger check_system_factions before insert or update of planets on publi
 create trigger check_fleet_faction before insert or update of faction on public.custom_fleets
   for each row execute function app_private.check_map_factions();
 
+-- What a faction holds of a planet, as the map counts it: anything but a number above zero is none.
+create function app_private.share_of(planet jsonb, faction text)
+returns numeric language sql immutable set search_path = '' as $$
+  select case
+    when planet->'factionControl'->>faction ~ '^\s*[0-9]+(\.[0-9]+)?\s*$'
+      then (planet->'factionControl'->>faction)::numeric
+    else 0 end
+$$;
+revoke all on function app_private.share_of(jsonb, text) from public, anon, authenticated;
+
 create function app_private.delete_faction_and_reassign(p_id text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -93,8 +103,7 @@ begin
         || case when jsonb_typeof(planet->'factionControl') = 'object' and (planet->'factionControl') ? p_id
           then jsonb_build_object('factionControl',
             ((planet->'factionControl') - p_id) || jsonb_build_object('neutral',
-              coalesce((planet->'factionControl'->>'neutral')::numeric, 0)
-              + coalesce((planet->'factionControl'->>p_id)::numeric, 0)))
+              app_private.share_of(planet, 'neutral') + app_private.share_of(planet, p_id)))
           else '{}'::jsonb end end
         order by ord)
       from jsonb_array_elements(s.planets) with ordinality as p(planet, ord)

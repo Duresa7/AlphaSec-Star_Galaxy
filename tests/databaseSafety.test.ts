@@ -58,6 +58,7 @@ beforeAll(async () => {
     insert into custom_fleets(id,name,faction) values
       ('legacy','Legacy','gone'),('beside','Beside','neutral');
     delete from custom_factions where id='contested';
+    delete from app_settings where key='current_year';
   `);
   for (const file of readdirSync(dir).sort()) {
     if (file >= '20261230120000') await db.exec(readFileSync(dir + '/' + file, 'utf8'));
@@ -104,6 +105,23 @@ it.each([
     { gone1: '25', neutral: '10', other: 65 },
     { neutral: 35, other: 65 },
   ],
+  // The map counts none of these as a share, so they hand over nothing.
+  [
+    { gone1: -5, neutral: 20, other: 80 },
+    { neutral: 20, other: 80 },
+  ],
+  [
+    { gone1: '', neutral: 20, other: 80 },
+    { neutral: 20, other: 80 },
+  ],
+  [
+    { gone1: 30, neutral: 'none', other: 70 },
+    { neutral: 30, other: 70 },
+  ],
+  [
+    { gone1: 12.5, neutral: { a: 1 }, other: 87.5 },
+    { neutral: 12.5, other: 87.5 },
+  ],
 ])('hands over only what is there when shares are odd (%j)', async (before, after) => {
   await db.exec(`
     begin;
@@ -121,6 +139,11 @@ it.each([
   } finally {
     await db.exec('rollback');
   }
+});
+
+it('has a year to change, even where that setting was missing', async () => {
+  const { rows } = await db.query("select value from app_settings where key='current_year'");
+  expect(rows).toEqual([{ value: 180 }]);
 });
 
 it('accepts a built-in faction whose row was missing before the migration', async () => {
@@ -167,14 +190,21 @@ it('keeps the full schema file in step with the list of lead ships', () => {
 it('rolls faction removal back on a failed transfer and rejects stale system assignments', async () => {
   await db.exec(`
     insert into custom_factions(id,label,marker_color,bar_color) values ('bad','Bad','red','red');
-    insert into custom_systems(id,name,planets) values ('invalid','Invalid','[{"factionControl":{"bad":"invalid"}}]');
+    insert into custom_systems(id,name,planets) values ('invalid','Invalid','[{"factionControl":{"bad":10}}]');
     insert into custom_fleets(id,name,faction) values ('unmoved','Unmoved','bad');
+    reset role;
+    alter table custom_fleets add constraint stuck check (id <> 'unmoved' or faction = 'bad');
   `);
-  await expect(db.query("select delete_faction_and_reassign('bad')")).rejects.toThrow(/numeric/);
+  await asUser(admin);
+  await expect(db.query("select delete_faction_and_reassign('bad')")).rejects.toThrow(/stuck/);
+  const { rows } = await db.query("select planets from custom_systems where id='invalid'");
+  expect(rows).toEqual([{ planets: [{ factionControl: { bad: 10 } }] }]);
   expect((await db.query("select id from custom_factions where id='bad'")).rows).toHaveLength(1);
   expect((await db.query("select faction from custom_fleets where id='unmoved'")).rows).toEqual([
     { faction: 'bad' },
   ]);
+  await db.exec('reset role; alter table custom_fleets drop constraint stuck');
+  await asUser(admin);
   await expect(
     db.query(
       `insert into custom_systems(id,name,planets) values ('stale','Stale','[{"factionControl":{"missing":100}}]')`,
