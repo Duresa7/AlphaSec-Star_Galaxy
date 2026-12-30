@@ -1,10 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { SearchBar } from '../src/components/panels/SearchBar';
+import { describe, expect, it } from 'vitest';
+import { findPlaces } from '../src/components/map/core/search';
 import { fleets as bundledFleets, starSystems } from '../src/data/galaxyData';
-import { useGalaxyDataStore } from '../src/store/galaxyDataStore';
-import { useGalaxySelectionStore } from '../src/store/galaxySelectionStore';
-import { useGalaxyUIStore } from '../src/store/galaxyUIStore';
 import type { Fleet, StarSystem } from '../src/types';
 import { getOpenPlanet } from '../src/utils/places';
 import { searchPlaces } from '../src/utils/searchPlaces';
@@ -19,7 +15,7 @@ const system = (id: string, name: string, planets: string[]) =>
 const HOTH = system('hoth', 'Hoth', ['Hoth']);
 const KESSEL = system('kessel', 'Kessel', ['Kessel', 'Kessel Minor']);
 const NAR = system('nar', 'Nar Sector', ['Nar Shaddaa']);
-const FLEET = { id: 'f', name: 'Hoth Patrol' } as Fleet;
+const FLEET = { id: 'f', name: 'Hoth Patrol', shipCount: 3 } as Fleet;
 
 const summary = (query: string, systems: StarSystem[], fleets: Fleet[] = []) =>
   searchPlaces(query, systems, fleets).map(({ type, name, parentName }) =>
@@ -82,27 +78,18 @@ describe('getOpenPlanet', () => {
   });
 });
 
-describe('SearchBar', () => {
-  beforeEach(() => {
-    useGalaxyDataStore.setState({ systems: [HOTH, KESSEL], fleets: [FLEET] });
-    useGalaxySelectionStore.getState().setSelectedSystem(null);
-    useGalaxyUIStore.setState({ activeModule: 'search', searchQuery: '' });
+describe('findPlaces', () => {
+  it('describes each result in full words and points at the planet', () => {
+    const hits = findPlaces('hoth', [HOTH, KESSEL], [FLEET]);
+    expect(hits.map((h) => `${h.name}: ${h.detail}`)).toEqual([
+      'Hoth: Planet',
+      'Hoth Patrol: Fleet, 3 ships',
+    ]);
+    expect(hits[0].selection).toEqual({ kind: 'system', id: 'hoth', planetId: 'hoth-0' });
   });
 
-  it('labels results in full words and opens the planet', () => {
-    render(<SearchBar />);
-    const input = screen.getByRole('textbox');
-    fireEvent.focus(input);
-    fireEvent.change(input, { target: { value: 'hoth' } });
-
-    const results = screen.getAllByRole('button');
-    expect(results.map((r) => r.textContent)).toEqual(['PlanetHoth', 'FleetHoth Patrol']);
-
-    fireEvent.click(results[0]);
-    expect(useGalaxySelectionStore.getState()).toMatchObject({
-      viewMode: 'system',
-      selectedSystemId: 'hoth',
-      selectedPlanetId: 'hoth-0',
-    });
+  it('ignores accents and puts names that start with the query first', () => {
+    const names = ['New Méridia', 'Meridia'].map((name) => ({ ...FLEET, id: name, name }));
+    expect(findPlaces('meri', [], names).map((h) => h.name)).toEqual(['Meridia', 'New Méridia']);
   });
 });

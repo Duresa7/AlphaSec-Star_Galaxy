@@ -2,7 +2,6 @@ import { Suspense, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { Formation, ModelBoundary, PlanetUpClose } from '@/components/three/models';
-import { PlanetEffects } from '@/components/three/PlanetEffects';
 import { crossfadeFrom } from '@/components/three/viewCrossfade';
 import type { Fleet, StarSystem } from '@/types';
 import { escortModels } from '@/utils/fleetComposition';
@@ -77,17 +76,14 @@ export function CloseUp({ resolved }: { resolved: Resolved }) {
     );
   }
   return (
-    <>
-      <group position={resolved.system.position}>
-        <Sized share={0.48} distance={ARRIVAL.system}>
-          {resolved.kind === 'planet' ? (
-            <PlanetUpClose planet={resolved.planet} radius={1} />
-          ) : (
-            <SystemUpClose system={resolved.system} />
-          )}
-        </Sized>
-      </group>
-      <PlanetEffects />
-    </>
+    <group position={resolved.system.position}>
+      <Sized share={0.48} distance={ARRIVAL.system}>
+        {resolved.kind === 'planet' ? (
+          <PlanetUpClose planet={resolved.planet} radius={1} />
+        ) : (
+          <SystemUpClose system={resolved.system} />
+        )}
+      </Sized>
+    </group>
   );
 }

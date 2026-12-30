@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { SpiralGalaxy } from '@/components/three/SpiralGalaxy';
 import { Starfield } from '@/components/three/Starfield';
 import { ProceduralSkybox } from '@/components/three/ProceduralSkybox';
+import { SUN_POSITION } from '@/config/lightingConfig';
 import type { MapLook } from '@/types';
 
 /** How each look colours the galaxy behind it. */
@@ -116,7 +117,7 @@ export function Lights() {
     <>
       <ambientLight intensity={0.22} color="#8ea0c8" />
       {/* Same direction the planet shader uses, so ships and planets share one sun. */}
-      <directionalLight position={[24, 18, 24]} intensity={2.6} color="#fff1dc" />
+      <directionalLight position={SUN_POSITION} intensity={2.6} color="#fff1dc" />
       <directionalLight position={[-30, -6, -10]} intensity={0.6} color="#7fb0ff" />
       {/* Drawn here rather than from a downloaded lighting file. */}
       <Environment resolution={64} frames={1} environmentIntensity={0.45}>

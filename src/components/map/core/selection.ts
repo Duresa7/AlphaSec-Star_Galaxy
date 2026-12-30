@@ -101,5 +101,3 @@ export const factionOf = (r: Resolved) =>
   r.kind === 'fleet' ? r.fleet.faction : r.kind === 'planet' ? r.planet.faction : r.system.faction;
 export const isCustom = (r: Resolved) =>
   Boolean(r.kind === 'fleet' ? r.fleet.isCustom : r.system.isCustom);
-/** The glossary's word for it. A custom system is always the planet someone made. */
-export const wordFor = (r: Resolved) => r.kind;

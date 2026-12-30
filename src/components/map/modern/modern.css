@@ -446,7 +446,14 @@
   padding: 16px;
   border-radius: 18px;
   transform-origin: var(--from, 0%) 44px;
-  animation: mod-pop 200ms var(--p-ease);
+  transition:
+    opacity 200ms var(--p-ease),
+    transform 200ms var(--p-ease);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.96);
+  }
 }
 
 .mod-composer {
@@ -551,12 +558,13 @@
 }
 
 /* ── Side panel ── */
+/* Ends above the bar, which never moves for it. With room to spare it runs the full height. */
 .mod-side {
   position: absolute;
   z-index: 15;
   top: 16px;
   right: 16px;
-  bottom: 16px;
+  bottom: 92px;
   display: flex;
   flex-direction: column;
   width: 400px;
@@ -779,17 +787,9 @@ div.mod-text.mod-record {
   background: rgba(26, 27, 32, 0.96);
 }
 
-/* Beside an open side panel, the bar moves over rather than sliding underneath it. */
-@media (min-width: 761px) {
-  .mod:has(.mod-side) .mod-dock {
-    left: calc((100vw - 416px) / 2);
-    width: min(690px, calc(100vw - 416px - 32px));
-  }
-}
-
-@media (max-width: 1100px) and (min-width: 761px) {
-  .mod:has(.mod-side) .mod-zoom {
-    display: none;
+@media (min-width: 1580px) {
+  .mod-side {
+    bottom: 16px;
   }
 }
 
@@ -828,9 +828,11 @@ div.mod-text.mod-record {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mod-menu,
-  .mod-card {
+  .mod-menu {
     animation-name: mod-fade;
+  }
+  .mod-card {
+    transition: opacity 180ms ease;
   }
   @keyframes mod-fade {
     from {

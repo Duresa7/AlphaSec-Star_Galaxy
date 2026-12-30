@@ -64,13 +64,14 @@ const colorLookup = (factions: FactionConfig[]) => {
   return (id: string) => byId.get(id) ?? '#808080';
 };
 
-export function useMarkers(): Marker[] {
+export function useMarkers(charted: boolean): Marker[] {
   const systems = useGalaxyDataStore((s) => s.systems);
   const fleets = useGalaxyDataStore((s) => s.fleets);
   const factions = useFactionStore((s) => s.factions);
   const filters = useGalaxyUIStore((s) => s.factionFilters);
   const showFleets = useGalaxyUIStore((s) => s.showFleets);
   return useMemo(() => {
+    if (!charted) return [];
     const colorOf = colorLookup(factions);
     const shown = (faction: string) => filters[faction] !== false;
     const markers: Marker[] = systems
@@ -109,5 +110,5 @@ export function useMarkers(): Marker[] {
       });
     }
     return markers;
-  }, [systems, fleets, factions, filters, showFleets]);
+  }, [systems, fleets, factions, filters, showFleets, charted]);
 }

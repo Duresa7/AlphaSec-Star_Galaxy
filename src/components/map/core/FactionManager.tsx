@@ -3,7 +3,6 @@ import { Pencil } from 'lucide-react';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
-import { readableOnDark } from '@/utils/color';
 import { ColorField, Dot, IconButton, TextField } from './fields';
 import { useFactionStats } from './hooks';
 import { count } from './text';
@@ -206,7 +205,7 @@ export function FactionManager() {
           <li key={f.id}>
             <div className="p-faction-head">
               <Dot color={f.barColor} />
-              <span style={{ color: readableOnDark(f.barColor) }}>{f.label}</span>
+              <span>{f.label}</span>
               {open !== f.id && (
                 <IconButton label={`Edit ${f.label}`} onClick={() => setOpen(f.id)}>
                   <Pencil aria-hidden="true" />

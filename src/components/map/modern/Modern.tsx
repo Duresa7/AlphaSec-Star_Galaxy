@@ -422,6 +422,7 @@ function Pinned({
   useLayoutEffect(() => {
     if (phone) return;
     let side = 1;
+    const dock = document.querySelector<HTMLElement>('.mod-dock');
     const follow = () => {
       const el = ref.current;
       const spot = screenSpots.get(id);
@@ -432,7 +433,9 @@ function Pinned({
       if (side === 1 && spot.x + reach + cw > w - 12) side = -1;
       else if (side === -1 && spot.x - reach - cw < 12) side = 1;
       const x = side === 1 ? spot.x + reach : spot.x - reach - cw;
-      const y = Math.min(h - ch - 90, Math.max(72, spot.y - 44));
+      // Clear of the bar, and of unsaved changes on top of it.
+      const floor = dock ? dock.offsetTop - 12 : h;
+      const y = Math.min(floor - ch, Math.max(72, spot.y - 44));
       el.style.transform = `translate(${Math.round(Math.min(w - cw - 12, Math.max(12, x)))}px, ${Math.round(y)}px)`;
       el.style.setProperty('--from', side === 1 ? '0%' : '100%');
       el.style.opacity = '1';

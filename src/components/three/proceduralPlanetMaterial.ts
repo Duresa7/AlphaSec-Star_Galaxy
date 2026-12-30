@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { PlanetAppearance, PlanetSurfaceStyle } from '@/types';
-import { DIRECTIONAL_LIGHT } from '@/config/lightingConfig';
+import { SUN_POSITION } from '@/config/lightingConfig';
 
 const SURFACE_INDEX: Record<PlanetSurfaceStyle, number> = {
   landmass: 0,
@@ -383,7 +383,7 @@ function seedOffset(seed: number): THREE.Vector3 {
   return new THREE.Vector3((a % 1) * 64, (b % 1) * 64, (c % 1) * 64);
 }
 
-const LIGHT_DIR = new THREE.Vector3(...DIRECTIONAL_LIGHT.system.position).normalize();
+const LIGHT_DIR = new THREE.Vector3(...SUN_POSITION).normalize();
 
 export function createSurfaceMaterial(appearance: PlanetAppearance): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({

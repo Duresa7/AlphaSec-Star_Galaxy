@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { CameraController } from '@/components/three/CameraController';
 import { stepSpring } from '@/components/three/cameraRig';
 import { crossfadeFrom } from '@/components/three/viewCrossfade';
+import { PlanetEffects } from '@/components/three/PlanetEffects';
 import { ModelBoundary } from '@/components/three/models';
 import { ProceduralPlanet } from '@/components/three/ProceduralPlanet';
 import { CivilianTrafficLayer } from '@/components/galaxy/CivilianTrafficLayer';
@@ -13,6 +14,7 @@ import {
   MAP_LABEL_SUBTITLE_RATIO,
   mapLabelFontPx,
 } from '@/config/topDownMarkerConfig';
+import type { MapLook } from '@/types';
 import { useRole } from '@/hooks/useRole';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
@@ -22,6 +24,7 @@ import { isCloseUp, useCloseUp, useResolved } from '../core/selection';
 import { markerMatches } from '../core/search';
 import { Backdrop, Lights } from './Backdrop';
 import { CloseUp } from './CloseUp';
+import { WarmUp } from './WarmUp';
 import { mapHandlers } from './handlers';
 import {
   frameListeners,
@@ -312,8 +315,7 @@ function Projector({
 }
 
 /** Changes the colours of the galaxy with the look, as a dissolve in place. */
-function LookedBackdrop() {
-  const look = useGalaxyUIStore((s) => s.look);
+function LookedBackdrop({ look }: { look: MapLook }) {
   const canvas = useThree((s) => s.gl.domElement);
   const drawn = useRef(look);
   useLayoutEffect(() => {
@@ -366,9 +368,10 @@ function nearestToMiddle(markers: Marker[]): Marker | null {
 }
 
 /** The galaxy and everything on it. It stays mounted, and stays still, when the look changes. */
-export function MapScene() {
+export function MapScene({ look, charted }: { look: MapLook; charted: boolean }) {
   const { isAdmin } = useRole();
-  const markers = useMarkers();
+  // Until the shared map has arrived there is nothing true to show.
+  const markers = useMarkers(charted);
   const resolved = useResolved();
   const closeUp = useCloseUp();
   const placement = useGalaxyUIStore((s) => s.placement);
@@ -558,8 +561,11 @@ export function MapScene() {
           toneMapping: THREE.ACESFilmicToneMapping,
         }}
       >
-        <LookedBackdrop />
+        <LookedBackdrop look={look} />
         <Lights />
+        <WarmUp />
+        {/* On once behind the loading screen, so that its first use does not hold up a flight. */}
+        <PlanetEffects enabled={!charted || (closeUp && resolved?.kind !== 'fleet')} />
         {closeUp
           ? resolved && <CloseUp resolved={resolved} />
           : markers.map((marker) => <MapMarker key={marker.id} marker={marker} />)}

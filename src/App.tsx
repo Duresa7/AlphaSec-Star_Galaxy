@@ -43,13 +43,6 @@ const FeedbackPage = lazy(() =>
   import('@/pages/FeedbackPage').then((m) => ({ default: m.FeedbackPage })),
 );
 
-// Design prototype. The condition is false in a production build, which drops the whole import.
-const MapUiPrototype = import.meta.env.DEV
-  ? lazy(() =>
-      import('@/prototypes/map-ui/MapUiPrototype').then((m) => ({ default: m.MapUiPrototype })),
-    )
-  : null;
-
 function App() {
   return (
     <>
@@ -168,7 +161,6 @@ function App() {
               </ProtectedRoute>
             }
           />
-          {MapUiPrototype && <Route path="/prototypes/map-ui" element={<MapUiPrototype />} />}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>

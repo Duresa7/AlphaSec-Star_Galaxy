@@ -36,6 +36,7 @@
 /* Until it has settled, a look appears as one picture. Nothing in it makes its own entrance. */
 .map-look:not([data-settled]) * {
   animation: none !important;
+  transition: none !important;
 }
 
 .map-loading {

@@ -90,7 +90,7 @@ export function QuestionHost() {
 }
 
 /** Share of the view the camera may still have to cross when a title appears. */
-const NEARLY_THERE = 0.14;
+const NEARLY_THERE = 0.25;
 
 /** The camera names a planet by its system and itself, and a fleet by itself. */
 const isAt = (id: string) => mapView.placeId === id || mapView.placeId?.startsWith(`${id}/`);

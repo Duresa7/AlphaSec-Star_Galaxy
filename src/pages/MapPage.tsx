@@ -77,10 +77,9 @@ export function MapPage() {
   // interface around them are known.
   const [drawn, setDrawn] = useState(false);
   const onDrawn = useCallback(() => setDrawn(true), []);
-  const opened = drawn && load === 'ready';
   useEffect(() => {
-    if (opened) startOver();
-  }, [opened]);
+    if (drawn && load !== 'loading') startOver();
+  }, [drawn, load]);
 
   const [tour, setTour] = useState(false);
   useEffect(() => {
@@ -111,7 +110,7 @@ export function MapPage() {
   return (
     <div className={`map-root ${LOOK_CLASS[look]}`}>
       <h1 className="sr-only">{TITLE} Galaxy Map</h1>
-      <MapScene />
+      <MapScene look={look} charted={load === 'ready'} />
       <Suspense fallback={null}>
         <AnimatePresence initial={false}>
           <Interface
