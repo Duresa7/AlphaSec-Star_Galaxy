@@ -15,6 +15,7 @@ import {
   ArrowLeft,
   CalendarDays,
   Download,
+  Earth,
   Eye,
   EyeOff,
   Flag,
@@ -23,16 +24,17 @@ import {
   Layers,
   LogOut,
   Maximize2,
+  Menu,
   MessageSquareText,
   Minus,
   Move,
   PanelsTopLeft,
   Plus,
-  RefreshCw,
   Rocket,
   Search,
   Settings,
   Settings2,
+  SlidersHorizontal,
   Trash2,
   Undo2,
   X,
@@ -88,6 +90,7 @@ import {
 import { editFleet, editPlanet, presetOf } from '../core/edits';
 import { FactionIcon, FactionSign } from '../core/FactionIcon';
 import { FactionManager } from '../core/FactionManager';
+import { GalaxyIcon } from '../core/GalaxyIcon';
 import { FactionSelect, IconButton, PanelHeading, Stepper, Switch } from '../core/fields';
 import {
   isEditingFactions,
@@ -156,6 +159,11 @@ const TOUR: TourStep[] = [
     target: '[data-tour="layers"]',
     title: 'Choose what is shown',
     body: 'Factions with their totals, plus fleets, names and civilian traffic.',
+  },
+  {
+    target: '[data-tour="zoom"]',
+    title: 'Closer, further, everything',
+    body: 'Zoom in and out here. The button with the galaxy brings all of it back into view.',
   },
   {
     target: '[data-tour="add"]',
@@ -306,10 +314,11 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
   }
   return (
     <>
-      <Link to="/" className="mod-brand">
+      <Link to="/" className="mod-back">
         <ArrowLeft aria-hidden="true" />
-        {TITLE}
+        Main site
       </Link>
+      <MapTitle shown={!closeUp} />
       <ArrivalTitle resolved={resolved} />
       {load !== 'ready' ? (
         <LoadCard load={load} onRetry={onRetry} />
@@ -366,6 +375,7 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
               }}
             />
           )}
+          <ZoomControls />
           <Bar
             admin={admin}
             phone={phone}
@@ -388,6 +398,44 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
   );
 }
 
+/** What this is and which year it shows. Up close it steps back: there, the place is the title. */
+function MapTitle({ shown }: { shown: boolean }) {
+  const year = useGalaxyDataStore((s) => s.currentYear);
+  return (
+    <div className="mod-title-bar" data-open={shown ? '' : undefined} aria-hidden={!shown}>
+      <strong>{TITLE}</strong>
+      <span>Galaxy Map, {year} ATC</span>
+    </div>
+  );
+}
+
+/** Kept apart from the bar and from adding things, and in one place whatever else is open. */
+function ZoomControls() {
+  return (
+    <div className="mod-zoom" role="group" aria-label="Zoom" data-tour="zoom" data-tips="right">
+      <div>
+        <IconButton label="Zoom in" onClick={zoomIn}>
+          <Plus aria-hidden="true" />
+        </IconButton>
+        <IconButton label="Zoom out" onClick={zoomOut}>
+          <Minus aria-hidden="true" />
+        </IconButton>
+      </div>
+      <button
+        type="button"
+        className="mod-whole"
+        aria-label="Whole galaxy"
+        onClick={showWholeGalaxy}
+      >
+        <GalaxyIcon />
+        <span>
+          <i>Whole </i>galaxy
+        </span>
+      </button>
+    </div>
+  );
+}
+
 function EmptyHint({ admin }: { admin: boolean }) {
   const empty = useGalaxyDataStore((s) => s.systems.length + s.fleets.length === 0);
   if (!empty) return null;
@@ -396,7 +444,7 @@ function EmptyHint({ admin }: { admin: boolean }) {
       <h2 className="p-heading">Nothing charted yet</h2>
       <p>
         {admin
-          ? 'Right-click anywhere on the map to add the first planet or fleet, or use the plus in the bar.'
+          ? 'Right-click anywhere on the map to add the first planet or fleet, or use Add in the bar.'
           : 'Planets and fleets will appear here once they are added.'}
       </p>
     </div>
@@ -711,7 +759,7 @@ function MapMenu({
               {admin && (
                 <>
                   <button type="button" onClick={() => onBegin('planet', point)}>
-                    <Plus aria-hidden="true" /> New planet here
+                    <Earth aria-hidden="true" /> New planet here
                   </button>
                   <button type="button" onClick={() => onBegin('fleet', point)}>
                     <Rocket aria-hidden="true" /> New fleet here
@@ -725,7 +773,7 @@ function MapMenu({
                   showWholeGalaxy();
                 }}
               >
-                <RefreshCw aria-hidden="true" /> Whole galaxy
+                <GalaxyIcon /> Whole galaxy
               </button>
             </>
           )}
@@ -775,11 +823,12 @@ function Bar({
 
   const accountMenu = (
     <Pop
-      label="Account and more"
+      label="Menu"
       trigger={
-        <span className="mod-avatar" aria-hidden="true">
-          {[...account.name.trim()][0]?.toUpperCase()}
-        </span>
+        <>
+          <Menu aria-hidden="true" />
+          <span>Menu</span>
+        </>
       }
     >
       {(close) => (
@@ -830,7 +879,7 @@ function Bar({
 
   return (
     <div className="mod-dock" ref={ref}>
-      {(admin || lost) && !palette && !placing && <Changes />}
+      {(admin || lost) && !palette && !placing && <Changes phone={phone} />}
       {palette && (
         <Palette
           admin={admin}
@@ -849,14 +898,19 @@ function Bar({
           onClick={() => onPalette(!palette)}
         >
           <Search aria-hidden="true" />
-          <span>{phone ? 'Search or do' : 'Search or do anything'}</span>
+          <span>{phone ? 'Search' : 'Search or do anything'}</span>
           {!phone && <kbd>{/Mac|iP/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>}
         </button>
         <span data-tour="layers">
           <Pop
-            label="Factions and layers"
+            label="Filters"
             badge={filtered}
-            trigger={<Layers aria-hidden="true" />}
+            trigger={
+              <>
+                <SlidersHorizontal aria-hidden="true" />
+                <span>Filters</span>
+              </>
+            }
             wide
           >
             {(close) => (
@@ -870,31 +924,35 @@ function Bar({
             )}
           </Pop>
         </span>
-        {!phone && (
+        {!phone && admin && (
           <Pop
             label={`Year ${year} ATC`}
             trigger={
               <>
                 <CalendarDays aria-hidden="true" />
-                <span>{year} ATC</span>
+                <span>Year</span>
               </>
             }
           >
             {() => (
               <div className="mod-year">
                 <p>Old Republic Era</p>
-                {admin ? (
-                  <Stepper label="Year" value={year} min={-99999} onChange={setYear} />
-                ) : (
-                  <b>{year} ATC</b>
-                )}
+                <Stepper label="Year" value={year} min={-99999} onChange={setYear} />
               </div>
             )}
           </Pop>
         )}
         {admin && (
           <span data-tour="add">
-            <Pop label="Add a planet or fleet" trigger={<Plus aria-hidden="true" />}>
+            <Pop
+              label="Add a planet or fleet"
+              trigger={
+                <>
+                  <Plus aria-hidden="true" />
+                  <span>Add</span>
+                </>
+              }
+            >
               {(close) => (
                 <div className="mod-actions">
                   <button
@@ -904,7 +962,7 @@ function Bar({
                       onBegin('planet', null);
                     }}
                   >
-                    <Plus aria-hidden="true" /> New planet
+                    <Earth aria-hidden="true" /> New planet
                   </button>
                   <button
                     type="button"
@@ -915,23 +973,10 @@ function Bar({
                   >
                     <Rocket aria-hidden="true" /> New fleet
                   </button>
-                  <p>Or right-click the map where it belongs.</p>
+                  {!phone && <p>Or right-click the map where it belongs.</p>}
                 </div>
               )}
             </Pop>
-          </span>
-        )}
-        {!phone && (
-          <span className="mod-zoom" role="group" aria-label="Zoom">
-            <IconButton label="Zoom out" onClick={zoomOut}>
-              <Minus aria-hidden="true" />
-            </IconButton>
-            <IconButton label="Zoom in" onClick={zoomIn}>
-              <Plus aria-hidden="true" />
-            </IconButton>
-            <IconButton label="Show the whole galaxy" onClick={showWholeGalaxy}>
-              <RefreshCw aria-hidden="true" />
-            </IconButton>
           </span>
         )}
         {accountMenu}
@@ -962,7 +1007,6 @@ function Pop({
         ref={(el) => setRoot(el?.closest<HTMLElement>('.map-root') ?? null)}
         className="mod-trigger"
         aria-label={badge ? `${label}, some are hidden` : label}
-        title={label}
         data-badge={badge ? '' : undefined}
       >
         {trigger}
@@ -1038,7 +1082,7 @@ function Shown({ admin, onManage }: { admin: boolean; onManage: () => void }) {
       <Switch checked={ui.showCivilianTraffic} onChange={ui.toggleCivilianTraffic}>
         Civilian traffic
       </Switch>
-      {phone && (
+      {(phone || !admin) && (
         <>
           <hr />
           <div className="mod-phone-year">
@@ -1089,7 +1133,7 @@ function Palette({
           {
             label: 'New planet',
             words: 'add create',
-            icon: <Plus />,
+            icon: <Earth />,
             run: () => onBegin('planet', null),
           },
           {
@@ -1127,8 +1171,8 @@ function Palette({
     })),
     {
       label: 'Show the whole galaxy',
-      words: 'reset zoom camera back',
-      icon: <RefreshCw />,
+      words: 'reset zoom out camera back fit everything all',
+      icon: <GalaxyIcon />,
       run: showWholeGalaxy,
     },
     {
@@ -1240,7 +1284,7 @@ function Palette({
 
 /* ── Unsaved work ────────────────────────────────────────── */
 
-function Changes() {
+function Changes({ phone }: { phone: boolean }) {
   const saving = useSaving();
   const [open, setOpen] = useState(false);
   const reduce = useReducedMotion();
@@ -1305,9 +1349,16 @@ function Changes() {
               </button>
             )}
             {canUndo && (
-              <IconButton label="Undo the last change" disabled={busy} onClick={undo}>
+              <button
+                type="button"
+                className="p-button mod-undo"
+                aria-label="Undo the last change"
+                disabled={busy}
+                onClick={undo}
+              >
                 <Undo2 aria-hidden="true" />
-              </IconButton>
+                {!phone && 'Undo'}
+              </button>
             )}
             {actions.map((action) => (
               <button

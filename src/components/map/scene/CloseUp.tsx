@@ -1,16 +1,40 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import { stepSpring } from '@/components/three/cameraRig';
 import { Formation, PlanetUpClose } from '@/components/three/models';
 import { crossfadeFrom } from '@/components/three/viewCrossfade';
 import type { Fleet, StarSystem } from '@/types';
 import { escortModels } from '@/utils/fleetComposition';
 import type { Resolved } from '../core/selection';
 import { fitFleet, FLEET_DISTANCE, FLEET_SCALE, FLEET_TURN } from './fleetFit';
-import { framedView, radiusFilling } from './mapView';
+import { framedView, FRAMING_SPEED, mapView, radiusFilling } from './mapView';
 
 /** Where the camera ends up, as set by its framing of a place. */
 const ARRIVAL = { azimuth: 0.46, system: 24.5 };
+
+/** Takes on a size and a place at once, or gradually while the view is framed anew around it. */
+function useFitted() {
+  const ref = useRef<THREE.Group>(null);
+  const speed = useRef([0, 0, 0, 0]);
+  const fit = (scale: number, { x, y, z }: { x: number; y: number; z: number }, dt: number) => {
+    const group = ref.current;
+    if (!group) return;
+    const goal = [scale, x, y, z];
+    const now = [group.scale.x, ...group.position.toArray()];
+    const next = goal.map((to, i) => {
+      if (!mapView.easing) return [to, 0];
+      return stepSpring(now[i], speed.current[i], to, FRAMING_SPEED, Math.min(dt, 0.05));
+    });
+    speed.current = next.map(([, rate]) => rate);
+    const [[size], [px], [py], [pz]] = next;
+    group.scale.setScalar(size);
+    group.position.set(px, py, pz);
+  };
+  return { ref, fit };
+}
+
+const CENTRE = { x: 0, y: 0, z: 0 };
 
 /** Sizes its content to the screen once, so it stays put when the interface around it changes. */
 function Sized({
@@ -22,8 +46,8 @@ function Sized({
   distance: number;
   children: React.ReactNode;
 }) {
-  const ref = useRef<THREE.Group>(null);
-  useFrame(() => ref.current?.scale.setScalar(radiusFilling(share, distance)));
+  const { ref, fit } = useFitted();
+  useFrame((_, dt) => fit(radiusFilling(share, distance), CENTRE, dt));
   return <group ref={ref}>{children}</group>;
 }
 
@@ -50,17 +74,16 @@ function FleetUpClose({ fleet }: { fleet: Fleet }) {
     [fleet.composition, fleet.modelType],
   );
   const lead = fleet.modelType;
-  const ref = useRef<THREE.Group>(null);
-  const fitted = useRef('');
-  useFrame(() => {
+  const { ref, fit } = useFitted();
+  const fitted = useRef({ key: '', scale: 1, position: new THREE.Vector3() });
+  useFrame((_, dt) => {
     const view = framedView();
     const key = [lead, ...escorts, ...Object.values(view.sight), view.pixelsPerUnit].join();
-    if (!ref.current || fitted.current === key) return;
-    fitted.current = key;
-    const radius = radiusFilling(FLEET_SHARE, FLEET_DISTANCE);
-    const { scale, position } = fitFleet({ lead, escorts, radius, ...view });
-    ref.current.scale.setScalar(scale);
-    ref.current.position.copy(position);
+    if (fitted.current.key !== key) {
+      const radius = radiusFilling(FLEET_SHARE, FLEET_DISTANCE);
+      fitted.current = { key, ...fitFleet({ lead, escorts, radius, ...view }) };
+    }
+    fit(fitted.current.scale, fitted.current.position, dt);
   });
   return (
     <group ref={ref}>

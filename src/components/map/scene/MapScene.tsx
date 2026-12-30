@@ -40,6 +40,7 @@ import { mapHandlers } from './handlers';
 import {
   frameListeners,
   framedOffset,
+  FRAMING_SPEED,
   ground,
   landing,
   MAP_FOV,
@@ -58,7 +59,6 @@ import {
 
 /** A marker covers a handful of pixels, so it does not need the close-up's geometry. */
 const MARKER_DETAIL = 24;
-const FRAMING_SPEED = 7;
 const SMALLEST_LABEL_PX = 12;
 
 /* ── Inside the canvas ───────────────────────────────────── */
@@ -178,6 +178,9 @@ function Framing() {
       speed.current[axis] = still ? 0 : rate;
     }
     mapView.startOver = false;
+    if (Math.hypot(goal.x - mapView.offset.x, goal.y - mapView.offset.y) < 0.5) {
+      mapView.easing = false;
+    }
     const { width, height, offset } = mapView;
     camera.setViewOffset(width, height, -offset.x, -offset.y, width, height);
     mapView.camera = camera;

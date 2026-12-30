@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 import { useIsPresent } from 'framer-motion';
 import { useRole } from '@/hooks/useRole';
 import { UNKNOWN_ICON } from '@/data/factionIcons';
@@ -11,17 +18,29 @@ import { unknownFaction } from './text';
 
 export type LoadState = 'loading' | 'failed' | 'ready';
 
-const PHONE = '(max-width: 760px)';
-
-export const useIsPhone = () =>
-  useSyncExternalStore(
-    (notify) => {
-      const media = window.matchMedia(PHONE);
+function useMedia(query: string) {
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      const media = window.matchMedia(query);
       media.addEventListener('change', notify);
       return () => media.removeEventListener('change', notify);
     },
-    () => window.matchMedia(PHONE).matches,
+    [query],
   );
+  return useSyncExternalStore(subscribe, () => window.matchMedia(query).matches);
+}
+
+export const useIsPhone = () => useMedia('(max-width: 760px)');
+
+const onResize = (notify: () => void) => {
+  window.addEventListener('resize', notify);
+  return () => window.removeEventListener('resize', notify);
+};
+
+export const useScreenHeight = () => useSyncExternalStore(onResize, () => window.innerHeight);
+
+/** Too low for the map and a full set of controls, such as a phone held sideways. */
+export const useIsLow = () => useMedia('(max-height: 480px)');
 
 /**
  * Tells the camera which edges of the screen are covered. The picture only shifts when `shift`

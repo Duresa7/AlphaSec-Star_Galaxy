@@ -75,7 +75,7 @@ const show = (look: MapLook) => {
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const manage = (look: MapLook) => {
   show(look);
-  press(look === 'modern' ? /Factions and layers/ : 'Factions');
+  press(look === 'modern' ? 'Filters' : 'Factions');
   press(/^Manage( factions)?$/);
 };
 const nameField = () => screen.getByRole<HTMLInputElement>('textbox', { name: /^Name/ });
@@ -394,14 +394,22 @@ describe.each(['modern', 'console'] as const)('choosing an icon in %s', (look) =
 describe('where icons are shown', () => {
   it.each(['modern', 'console'] as const)('stands beside every name in %s', async (look) => {
     const { container } = show(look);
-    const near = (text: string) => screen.getAllByText(text)[0].closest('p, li, .mod-faction');
+    const near = (text: RegExp) => screen.getAllByText(text)[0].closest('p, li, .mod-faction');
     act(() => choose({ kind: 'system', id: 'sys' }, true));
-    await waitFor(() => expect(drawn(near('Hutt Cartel'))).toBe('hutt'));
+    await waitFor(() => expect(drawn(near(/^Hutt Cartel/))).toBe('hutt'));
     // A share of a faction that is gone says so, and does not pass for another.
     expect(drawn(screen.getByText('Unknown faction (forgotten)').closest('li'))).toBe('unknown');
     expect(container.querySelector('.p-dot')).toBeNull();
     act(() => choose({ kind: 'fleet', id: 'f' }, true));
-    await waitFor(() => expect(drawn(near('Sith Empire'))).toBe('sith'));
+    await waitFor(() => expect(drawn(near(/^Sith Empire/))).toBe('sith'));
+  });
+
+  it('is on the plate of a folded desk', async () => {
+    useGalaxyUIStore.setState({ deskFolded: true });
+    show('console');
+    act(() => choose({ kind: 'fleet', id: 'f' }));
+    const plate = await screen.findByRole('button', { name: 'Details' });
+    expect(drawn(plate.parentElement)).toBe('sith');
   });
 
   it('stands in the list of factions to choose from, and follows the choice', () => {
@@ -417,7 +425,7 @@ describe('where icons are shown', () => {
   it('is on the filters and the search results, without a way for visitors to change it', () => {
     role.isAdmin = false;
     show('modern');
-    press(/Factions and layers/);
+    press('Filters');
     for (const [name, icon] of [
       ['Galactic Republic', 'republic'],
       ['Contested', 'contested'],

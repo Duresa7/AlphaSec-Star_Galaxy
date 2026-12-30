@@ -18,6 +18,7 @@ import { MapScene } from '@/components/map/scene/MapScene';
 import { TITLE } from '@/components/map/core/account';
 import { leaveMap, stopEditing } from '@/components/map/core/actions';
 import { OutOfDate, QuestionHost, ToastHost } from '@/components/map/core/overlays';
+import { Tooltips } from '@/components/map/core/Tooltips';
 import { clearSelection, useCloseUp, useResolved } from '@/components/map/core/selection';
 import { startOver } from '@/components/map/scene/mapView';
 import type { LoadState } from '@/components/map/core/hooks';
@@ -40,6 +41,7 @@ const parts = {
 const LOOKS = { modern: lazy(parts.modern), console: lazy(parts.console) };
 const Builder = lazy(parts.builder);
 const PARTS_DELAY_MS = 3000;
+const LOOK_FADE_MS = 180;
 
 const LOOK_CLASS: Record<MapLook, string> = { modern: 'mod', console: 'con' };
 
@@ -63,7 +65,12 @@ function Interface({
   const Look = LOOKS[look];
   const present = useIsPresent();
   // What a look draws first is already in place, so nothing makes an entrance of its own.
+  // It goes by the clock: the first look of all has no fade that could say when it is over.
   const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettled(true), LOOK_FADE_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
   useEffect(onDrawn, [onDrawn]);
   return (
     <motion.div
@@ -73,8 +80,7 @@ function Interface({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.18, ease: 'linear' }}
-      onAnimationComplete={() => setSettled(true)}
+      transition={{ duration: LOOK_FADE_MS / 1000, ease: 'linear' }}
     >
       <Look {...props} />
     </motion.div>
@@ -157,6 +163,7 @@ export function MapPage() {
         </AnimatePresence>
       </Suspense>
       <ToastHost />
+      <Tooltips />
       {load === 'ready' && <OutOfDate />}
       <Suspense fallback={null}>
         <AnimatePresence>

@@ -28,6 +28,7 @@
 }
 
 .mod-bar,
+.mod-zoom > *,
 .mod-card,
 .mod-side,
 .mod-menu,
@@ -50,17 +51,153 @@
   box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.35);
 }
 
-.mod-brand {
+.mod-back {
   position: absolute;
   z-index: 6;
-  top: 24px;
-  left: 24px;
+  top: 18px;
+  left: 18px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
-  font-weight: 600;
+  min-height: 44px;
+  padding: 0 8px;
+  color: #dddee2;
   text-shadow: 0 0 8px #000;
+  transition: color 140ms ease;
+}
+
+/* ── The title ── words over the map, with only enough dark behind them to stay readable. */
+.mod-title-bar {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 18px 72px 26px;
+  text-align: center;
+  white-space: nowrap;
+  background: radial-gradient(closest-side at 50% 38%, rgba(3, 3, 8, 0.88) 35%, transparent);
+  opacity: 0;
+  transform: translate(-50%, -10px);
+  transition:
+    opacity 160ms var(--p-ease),
+    transform 160ms var(--p-ease);
+  pointer-events: none;
+}
+
+.mod-title-bar[data-open] {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  transition-duration: 320ms;
+}
+
+.mod-title-bar strong {
+  font-family: 'Oxanium', var(--p-font);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+}
+
+.mod-title-bar span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: #d3d4d9;
+}
+
+/* The same amber line that greets an arrival, here on both sides. */
+.mod-title-bar span::before,
+.mod-title-bar span::after {
+  content: '';
+  width: 26px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--p-accent));
+}
+
+.mod-title-bar span::after {
+  transform: scaleX(-1);
+}
+
+/* ── Zoom ── */
+.mod-zoom {
+  position: absolute;
+  z-index: 6;
+  bottom: 20px;
+  left: 20px;
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  transition: transform 220ms var(--p-ease);
+  pointer-events: none;
+}
+
+.mod-zoom > * {
+  overflow: hidden;
+  border-radius: 14px;
+  pointer-events: auto;
+}
+
+.mod-zoom > div {
+  display: grid;
+}
+
+.mod-zoom .p-icon {
+  width: 48px;
+  height: 44px;
+  border-radius: 0;
+}
+
+.mod-zoom .p-icon + .p-icon {
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.mod-zoom button:focus-visible {
+  outline-offset: -3px;
+  border-radius: 14px;
+}
+
+.mod-zoom svg {
+  width: 19px;
+  height: 19px;
+  transition: transform 140ms var(--p-ease);
+}
+
+.mod-zoom button:active svg {
+  transform: scale(0.9);
+}
+
+.mod-whole {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 44px;
+  padding: 0 15px 0 14px;
+}
+
+.mod-whole i {
+  font-style: normal;
+}
+
+/* No room beside the bar for the full name. */
+@media (max-width: 1120px) {
+  .mod-whole {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    width: 48px;
+    height: 50px;
+    padding: 0;
+    font-size: 11.5px;
+    line-height: 1.1;
+    text-transform: capitalize;
+  }
+  .mod-whole i {
+    display: none;
+  }
 }
 
 /* ── The bar ── */
@@ -71,7 +208,7 @@
   left: 50%;
   display: grid;
   gap: 10px;
-  width: min(690px, calc(100vw - 24px));
+  width: min(670px, calc(100vw - 152px));
   transform: translateX(-50%);
 }
 
@@ -126,7 +263,7 @@
   height: 44px;
   padding: 0 12px;
   border-radius: 12px;
-  font-size: 15px;
+  font-size: 14.5px;
   white-space: nowrap;
   transition: background-color 140ms ease;
 }
@@ -139,8 +276,8 @@
 .mod-trigger[data-badge]::after {
   content: '';
   position: absolute;
-  top: 9px;
-  right: 9px;
+  top: 8px;
+  left: 25px;
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -149,28 +286,6 @@
 
 .mod-trigger[data-state='open'] {
   background: var(--p-hover);
-}
-
-.mod-zoom {
-  gap: 0;
-  padding: 0 4px;
-}
-
-.mod-zoom .p-icon {
-  height: 44px;
-}
-
-.mod-avatar {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  margin: 0 -5px;
-  border-radius: 50%;
-  font-size: 14px;
-  font-weight: 600;
-  color: #101113;
-  background: #e6e6ea;
 }
 
 /* ── Menus ── */
@@ -760,8 +875,12 @@ div.mod-text.mod-record {
   .mod-inline:hover {
     background: var(--p-raised);
   }
-  .mod-command:hover {
+  .mod-command:hover,
+  .mod-back:hover {
     color: var(--p-ink);
+  }
+  .mod-whole:hover {
+    background: #3a3b41;
   }
 }
 
@@ -778,6 +897,17 @@ div.mod-text.mod-record {
   top: 76px;
 }
 
+.mod:has(.mod-title-bar[data-open]) .p-stale {
+  top: 76px;
+}
+
+/* Where an open panel reaches the middle, the title makes room for it. */
+@media (min-width: 761px) and (max-width: 1060px) {
+  .mod:has(.mod-side) .mod-title-bar {
+    opacity: 0;
+  }
+}
+
 .mod-sheet {
   border-radius: 20px 20px 0 0;
   background: rgba(26, 27, 32, 0.96);
@@ -790,15 +920,56 @@ div.mod-text.mod-record {
 }
 
 @media (max-width: 760px) {
-  .mod-brand {
-    left: 12px;
-    font-size: 0;
+  .mod-back {
+    top: 8px;
+    left: 4px;
+    gap: 5px;
+    font-size: 13px;
   }
-  .mod-brand svg {
-    width: 22px;
-    height: 22px;
+  .mod-title-bar {
+    padding: 12px 40px 20px;
+  }
+  .mod-title-bar strong {
+    font-size: 17px;
+    letter-spacing: 0;
+  }
+  .mod-title-bar span {
+    font-size: 12px;
+  }
+  .mod-title-bar span::before,
+  .mod-title-bar span::after {
+    display: none;
+  }
+  /* A picture over its word, as in other apps on a phone. */
+  .mod-trigger {
+    flex-direction: column;
+    gap: 2px;
+    min-width: 50px;
+    padding: 0 4px;
+    font-size: 11.5px;
+    line-height: 1.1;
+  }
+  .mod-trigger[data-badge]::after {
+    top: 3px;
+    left: auto;
+    right: 12px;
+  }
+  .mod-zoom {
+    bottom: calc(82px + env(safe-area-inset-bottom));
+    left: 12px;
+  }
+  .mod:has(.mod-sheet, .mod-palette) .mod-zoom {
+    display: none;
+  }
+  /* Up and out of the way of unsaved changes. */
+  .mod:has(.mod-changes) .mod-zoom {
+    transform: translateY(-64px);
+  }
+  .mod-undo {
+    padding: 0 11px;
   }
   .mod-dock {
+    width: calc(100vw - 24px);
     bottom: calc(12px + env(safe-area-inset-bottom));
   }
   .mod-changes {
@@ -832,19 +1003,52 @@ div.mod-text.mod-record {
   .mod-pinned[data-phone] .mod-card {
     width: 100%;
   }
+  .mod:has(.mod-title-bar[data-open]) .p-stale {
+    top: 62px;
+    max-width: calc(100vw - 24px);
+    padding-inline: 10px;
+  }
   .mod .p-toast {
-    top: 76px;
+    top: 104px;
     right: 16px;
     left: 16px;
     bottom: auto;
   }
 }
 
+@media (max-width: 345px) {
+  .mod-count small {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) and (max-height: 480px) {
+  .mod-zoom,
+  .mod-zoom > div {
+    display: flex;
+  }
+  .mod-zoom .p-icon {
+    height: 50px;
+  }
+  .mod-zoom .p-icon + .p-icon {
+    border-top: 0;
+    border-left: 1px solid rgba(255, 255, 255, 0.1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .mod-zoom,
+  .mod-zoom svg {
+    transition: none;
+  }
   .mod-menu {
     animation-name: mod-fade;
   }
   .mod-card {
+    transition: opacity 180ms ease;
+  }
+  .mod-title-bar {
+    transform: translate(-50%, 0);
     transition: opacity 180ms ease;
   }
   @keyframes mod-fade {

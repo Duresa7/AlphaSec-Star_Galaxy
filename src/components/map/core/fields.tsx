@@ -16,13 +16,7 @@ export function IconButton({
   ...rest
 }: { label: string } & React.ComponentProps<'button'>) {
   return (
-    <button
-      type="button"
-      className={`p-icon ${className}`}
-      aria-label={label}
-      title={label}
-      {...rest}
-    >
+    <button type="button" className={`p-icon ${className}`} aria-label={label} {...rest}>
       {children}
     </button>
   );
@@ -385,6 +379,7 @@ export function PanelHeading({ children, focusKey }: { children: ReactNode; focu
     const active = document.activeElement;
     // Leave focus alone on the map, and in a form field that has just asked for it.
     if (active?.closest('.map-surface') || active?.matches('.p-input')) return;
+    if (ref.current?.closest('[inert]')) return;
     ref.current?.focus({ preventScroll: true });
   }, [focusKey]);
   return (

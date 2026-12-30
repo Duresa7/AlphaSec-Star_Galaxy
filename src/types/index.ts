@@ -355,6 +355,9 @@ export interface GalaxyUIStore {
   /** Which interface is drawn over the map. Remembered on this device. */
   look: MapLook;
   setLook: (look: MapLook) => void;
+  /** Whether Console's desk is folded away. Null until someone chooses. Remembered on this device. */
+  deskFolded: boolean | null;
+  setDeskFolded: (folded: boolean) => void;
   uiHidden: boolean;
   setUiHidden: (hidden: boolean) => void;
   hoveredId: string | null;

@@ -422,7 +422,7 @@ describe.each(['modern', 'console'] as const)('%s, for someone who may not edit'
     if (look === 'console') {
       fireEvent.click(screen.getByRole('button', { name: 'Display' }));
     } else {
-      fireEvent.click(screen.getByRole('button', { name: 'Account and more' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
     }
     fireEvent.click(
       screen.getByRole('button', { name: look === 'console' ? /^Modern/ : /^Console/ }),
