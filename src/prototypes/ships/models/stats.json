@@ -1,7 +1,7 @@
 {
   "full/hutt_cartel_cruiser": {
     "triangles": 155979,
-    "bytes": 5011160
+    "bytes": 5022656
   },
   "full/interdictor_cruiser": {
     "triangles": 82685,
@@ -29,7 +29,7 @@
   },
   "light/hutt_cartel_cruiser": {
     "triangles": 24804,
-    "bytes": 977900
+    "bytes": 979500
   },
   "light/interdictor_cruiser": {
     "triangles": 15874,

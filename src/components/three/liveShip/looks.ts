@@ -206,6 +206,7 @@ export const LOOKS: Record<string, ShipLook> = {
     },
   },
   hutt_cartel_cruiser: {
+    belly: 0.165,
     rhythm: {
       ...STEADY,
       beacon: [3.4, 5.2, 0.9, 0.7],

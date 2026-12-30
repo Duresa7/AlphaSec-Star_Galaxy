@@ -122,12 +122,12 @@ SCHEMES["hammerhead"] = {
 }
 SCHEMES["hutt"] = {
     **SCHEMES["hutt"],
-    # beaten copper gone brown, green where water stood, and a faded rust red for cloth and awnings
-    "base": (0.83, 0.62, 0.46),
+    # beaten bronze gone brown, olive where water stood, and a faded rust red for cloth and awnings
+    "base": (0.86, 0.67, 0.44),
     "second": (0.52, 0.45, 0.37),
-    "accent": (0.55, 0.625, 0.525),
+    "accent": (0.585, 0.595, 0.385),
     "accent2": (0.68, 0.385, 0.29),
-    "patina": (0.46, 0.57, 0.47),
+    "patina": (0.50, 0.54, 0.31),
     "metal": (0.96, 0.79, 0.50),
     "grime": (0.22, 0.17, 0.12),
     "sheen": 0.34,
