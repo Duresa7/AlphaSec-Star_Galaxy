@@ -28,19 +28,23 @@ our own design. Plate pattern, wear, light rhythm and engine character differ on
 | Ship        | Script                 | Full              | Light            |
 | ----------- | ---------------------- | ----------------- | ---------------- |
 | Harrower    | `fleet/harrower.py`    | 115,942 / 3.64 MB | 24,364 / 0.89 MB |
-| Hammerhead  | `fleet/hammerhead.py`  | 86,126 / 3.48 MB  | 22,592 / 0.88 MB |
-| Thranta     | `fleet/thranta.py`     | 124,432 / 4.22 MB | 24,990 / 0.92 MB |
-| Hutt        | `fleet/hutt.py`        | 155,979 / 4.78 MB | 24,804 / 0.93 MB |
-| Interdictor | `fleet/interdictor.py` | 93,392 / 3.54 MB  | 16,839 / 0.74 MB |
-| Valor       | `fleet/valor.py`       | 153,531 / 4.69 MB | 24,941 / 0.91 MB |
-| Terminus    | `fleet/terminus.py`    | 92,940 / 3.34 MB  | 17,003 / 0.72 MB |
+| Hammerhead  | `fleet/hammerhead.py`  | 86,249 / 3.51 MB  | 23,668 / 0.91 MB |
+| Thranta     | `fleet/thranta.py`     | 116,789 / 4.05 MB | 24,948 / 0.91 MB |
+| Hutt        | `fleet/hutt.py`        | 155,979 / 4.79 MB | 24,804 / 0.93 MB |
+| Interdictor | `fleet/interdictor.py` | 82,685 / 3.30 MB  | 15,874 / 0.72 MB |
+| Valor       | `fleet/valor.py`       | 154,068 / 4.66 MB | 23,716 / 0.87 MB |
+| Terminus    | `fleet/terminus.py`    | 91,824 / 3.32 MB  | 16,361 / 0.71 MB |
 
 Limits: full about 150k triangles and 6 MB, light 25k and 1 MB, and 60 frames a second with two escorts
 on an integrated graphics chip.
 
 `LiveShip`, the component for the real map, is finished and tested. `README.md` says how to use it.
 
-Still open: an independent likeness check, a test on a real laptop, and putting the ships into the map,
+An independent likeness check asked for corrections on every ship but the Harrower. They are made, one
+commit per ship. The owner has still to choose between the Hutt's new bronze and olive and its earlier
+orange copper and blue-green (commit `d510242` holds that change alone).
+
+Still open: a second look by the checker, a test on a real laptop, and putting the ships into the map,
 which is a separate step.
 
 ## How it fits together
@@ -99,14 +103,13 @@ node page-speed.mjs thranta-corvette   # the real page with escorts
 On the AMD graphics built into a Ryzen 7 7700X (`RADV RAPHAEL_MENDOCINO`, `GPU=integrated`), Linux. A
 frame must take under 16.7 ms for 60 a second. A real laptop was never tested.
 
-- Review page, Hutt cruiser (the heaviest) and Thranta: 60 frames a second from the opening view and from
-  behind, 56 and 57 zoomed in very close.
-- `measure.mjs`, whole frame, near the engines: Hutt 11 ms, Valor 7, Terminus 8, Interdictor 9.
+- Review page, Hutt cruiser (the heaviest), Thranta and Valor: 60 frames a second from the opening view
+  and from behind. Zoomed in as close as the page allows: 56, 59 and 60.
+- `measure.mjs`, whole frame, near the engines: Hutt 9 ms, Valor 7.
 - **Slowest view found:** directly behind the Thranta, almost touching, with its ten flames filling the
-  screen: 28 ms, about 34 frames a second. The Harrower's own closest view takes 16 ms. Half of the
-  Thranta's time is flames. Fewer steps in the flame shader reach 19 ms but leave a visible grain, so
-  that was not kept. The review page lowers its resolution by itself when it runs slowly. The map should
-  too, or keep the camera a little further away.
+  screen: 24 ms, about 40 frames a second. It was 28 ms before its flames took 11 steps instead of more.
+  Nine steps show a visible grain. The review page lowers its resolution by itself when it runs
+  slowly. The map should too, or keep the camera a little further away.
 - 42 light ships at once, 1600 x 900: 60 frames a second.
 
 ## What did not travel in git
@@ -162,6 +165,10 @@ The Interdictor's tower came out a tenth of the length wrong until a mislabelled
   low covers and turrets.
 - The colour in `atlas.py` looks much darker on screen, because Fleet View is dim and tone mapped.
 - Changing any size or count shifts the random sequence, so plates move and triangle counts jump.
+- Set `s.seam` for thinner lines between plates and `s.patches = False` for calmer ones. Both leave other
+  ships unchanged.
+- To judge window sparkle, compare frames with and without `hide: ["windows"]`. Hull lines hide it
+  otherwise. A look's `calm` then dims rooms smaller than a pixel.
 - Use `.isMesh`, not `instanceof`: two copies of three.js can be loaded.
 - `check-page.mjs` must run from the repository root folder, which it now does itself. Otherwise the
   page's styles go missing and the tests still mostly pass, so look at the pictures.

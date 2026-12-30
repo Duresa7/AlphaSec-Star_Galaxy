@@ -81,7 +81,8 @@ Linux. `GPU=integrated` makes them draw on the processor's own chip on Linux. Pa
 - **Stillness.** With reduced motion everything stays lit and holds still. Effects move only when the
   canvas draws, so a canvas that is hidden should use `frameloop="never"`.
 - **Looks.** Flame colours, lamp rhythms and window habits are in `looks.ts`, by the ship's name inside
-  the file. A new ship needs an entry there, or it burns like a Hammerhead.
+  the file. A new ship needs an entry there, or it burns like a Hammerhead. Optional: `belly` lights the
+  underside, `calm` dims tiny far windows and `mouth` keeps a nozzle's rim visible.
 
 `npm test` covers sharing, loading and failure without a browser (`tests/liveShip.test.tsx`).
 `node scripts/ships/check-live.mjs /tmp/live` repeats it with 42 real ships in one.
