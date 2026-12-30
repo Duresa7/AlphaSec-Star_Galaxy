@@ -16,7 +16,7 @@ modules=("$@")
 # only the paint schemes that these ships wear
 schemes=$(for m in "${modules[@]}"; do sed -nE 's/.*Ship\("[a-z_]+", "([a-z]+)".*/\1/p' "fleet/$m.py"; done | sort -u)
 for c in $schemes; do
-  if [ ! -f ".cache/atlas/${c}_paint_base.png" ] || [ atlas.py -nt ".cache/atlas/${c}_paint_base.png" ]; then
+  if [ ! -f ".cache/atlas/${c}_paint_base.png" ]; then
     "$PY" atlas.py .cache/atlas "$c" &
   fi
 done

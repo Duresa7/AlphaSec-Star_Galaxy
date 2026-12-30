@@ -9,7 +9,7 @@ import math
 import bmesh
 import numpy as np
 
-from kit import MECH, PLATE, SECOND, V, newell, offset_poly, poly_area, simple, unit
+from kit import COAT, MECH, PLATE, SECOND, V, newell, offset_poly, poly_area, simple, unit
 
 TP = 0.16  # world size of one repeat of the paint texture
 DEEP = -0.0024  # floor of the gaps between plates
@@ -62,6 +62,8 @@ def shrink(c, d):
 class Face:
     """A flat side of the hull with its own 2D drawing board."""
 
+    steps = None  # how finely a curved side is followed, across and along
+
     def __init__(self, s, poly, along=(0, 1, 0)):
         self.s = s
         p = np.asarray(poly, float)
@@ -81,9 +83,51 @@ class Face:
         q = np.asarray(q, float).reshape(-1, 2)
         return self.o + q[:, :1] * self.u + q[:, 1:] * self.v + self.n * z
 
+    def normals(self, q):
+        """Smooth shading for curved sides. Flat ones need none."""
+        return None
+
+    def fit(self, c):
+        """Add points along a plate's outline wherever the side bends."""
+        if self.steps is None:
+            return c
+        out = []
+        for i in range(len(c)):
+            a, b = c[i], c[(i + 1) % len(c)]
+            L = np.linalg.norm(b - a)
+            out.append(a)
+            hits = []
+            for ax in (0, 1):
+                d = b[ax] - a[ax]
+                if abs(d) > 1e-9 and self.steps[ax]:
+                    k = np.arange(math.floor(min(a[ax], b[ax]) / self.steps[ax]) + 1, math.ceil(max(a[ax], b[ax]) / self.steps[ax]))
+                    hits += list((k * self.steps[ax] - a[ax]) / d)
+            last = 0.0
+            for t in sorted(hits):
+                if t * L > 0.006 and (1 - t) * L > 0.006 and (t - last) * L > 0.004:
+                    out.append(a + (b - a) * t)
+                    last = t
+        return np.array(out)
+
+    def pieces_of(self, c, step=None):
+        """Split a plate so that it follows the bend, and has points to carry shadow."""
+        parts = [c]
+        for ax in (0, 1):
+            size = self.steps[ax] if self.steps is not None else step
+            if not size:
+                continue
+            d = V(0, 1) if ax == 0 else V(1, 0)
+            for k in np.arange(math.floor(c[:, ax].min() / size) + 1, math.ceil(c[:, ax].max() / size)):
+                p = V(k * size, 0) if ax == 0 else V(0, k * size)
+                parts = [w for q in parts for w in split(q, p, d)]
+        return parts
+
     def drop(self, x, y):
         """Point of this face above or below a place on the ship's plan."""
         return V(x, y, self.o[2] - ((x - self.o[0]) * self.n[0] + (y - self.o[1]) * self.n[1]) / self.n[2])
+
+    def direction(self, g):
+        return unit(self.flat(self.drop(*(V(g) * 0.1)))[0] - self.flat(self.drop(0, 0))[0])
 
     def cut(self, *lines):
         """Cut along lines given as pairs of plan (x, y) or 3D points."""
@@ -102,7 +146,8 @@ class Face:
         grain lists the plan directions seams may take, so they line up over the
         whole deck. Without it a cut runs square, or at a slant, to the long edge.
         """
-        lines = [unit(self.flat(self.drop(*(V(g) * 0.1)))[0] - self.flat(self.drop(0, 0))[0]) for g in grain]
+        lines = [self.direction(g) for g in grain]
+        size = size * self.s.plate_scale
         rng, todo, out = self.s.rng, self.pieces, []
         while todo:
             c = todo.pop()
@@ -137,11 +182,118 @@ class Face:
         """Dark floor under the plates, closed at the rim."""
         s = self.s
         for c in self.pieces:
-            s.add(self.lift(c, DEEP), s.patch_uv("METAL", 0.01, 0.01, np.zeros((len(c), 2))), tint=0.16)
-        for i in range(len(self.poly)):
-            a, b = self.poly[i], self.poly[(i + 1) % len(self.poly)]
-            q = self.lift([b, a, a, b]) + self.n * np.array([0, 0, DEEP, DEEP])[:, None]
+            for q in self.pieces_of(c) if self.steps is not None else [c]:
+                s.add(self.lift(q, DEEP), s.patch_uv("METAL", 0.01, 0.01, np.zeros((len(q), 2))), tint=0.16)
+        rim = self.fit(self.poly)
+        for i in range(len(rim)):
+            a, b = rim[i], rim[(i + 1) % len(rim)]
+            q = np.concatenate([self.lift([b, a]), self.lift([a, b], DEEP)])
             s.add(q, s.patch_uv("METAL", 0.01, 0.01, np.zeros((4, 2))), tint=0.3)
+
+
+class Patch(Face):
+    """A four cornered side that may be slightly twisted, such as one wall of a loft."""
+
+    def __init__(self, s, quad, along=(0, 1, 0)):
+        super().__init__(s, quad, along)
+        p = np.asarray(quad, float)
+        self.o = p.mean(0)
+        self.corners = self.flat(p)
+        self.poly = clean(self.corners)
+        self.pieces = [self.poly]
+        self.high = (p - self.o) @ self.n
+        self.bent = len(p) == 4 and np.ptp(self.high) > 1e-4
+        if self.bent and np.ptp(self.high) > 0.0016:
+            self.steps = (0.026, 0.026) if not s.light else (0.06, 0.06)
+
+    def lift(self, q, z=0.0):
+        out = super().lift(q, z)
+        if not self.bent:
+            return out
+        q = np.asarray(q, float).reshape(-1, 2)
+        a, b, c, d = self.corners
+        w = np.full((len(q), 2), 0.5)
+        for _ in range(8):  # where the point lies between the four corners
+            x, y = w[:, :1], w[:, 1:]
+            e = a * (1 - x) * (1 - y) + b * x * (1 - y) + c * x * y + d * (1 - x) * y - q
+            dx, dy = (b - a) * (1 - y) + (c - d) * y, (d - a) * (1 - x) + (c - b) * x
+            det = dx[:, 0] * dy[:, 1] - dx[:, 1] * dy[:, 0]
+            det = np.where(np.abs(det) < 1e-12, 1e-12, det)
+            w = w - np.stack([(e[:, 0] * dy[:, 1] - e[:, 1] * dy[:, 0]) / det, (dx[:, 0] * e[:, 1] - dx[:, 1] * e[:, 0]) / det], 1)
+            w = np.clip(w, -0.2, 1.2)
+        x, y = w[:, 0], w[:, 1]
+        h = self.high
+        return out + self.n * (h[0] * (1 - x) * (1 - y) + h[1] * x * (1 - y) + h[2] * x * y + h[3] * (1 - x) * y)[:, None]
+
+
+class Skin(Face):
+    """A curved side. at(a, b) gives a point for a and b in 0..1.
+
+    Its drawing board is a flat sheet in true size: a runs across it, b along it. Cuts and
+    grain are given on that sheet, as fractions of its width and length.
+    """
+
+    def __init__(self, s, at, steps, inside, area=((0, 0), (1, 0), (1, 1), (0, 1)), res=(40, 40)):
+        self.s = s
+        g = np.array([[at(a, b) for a in np.linspace(0, 1, res[0] + 1)] for b in np.linspace(0, 1, res[1] + 1)], float)
+        m = g[res[1] // 2, res[0] // 2]
+        side = np.cross(g[res[1] // 2, res[0] // 2 + 1] - m, g[res[1] // 2 + 1, res[0] // 2] - m)
+        self.turned = side.dot(m - V(inside)) < 0
+        if self.turned:
+            g = g[:, ::-1]
+        self.size = V(np.linalg.norm(np.diff(g, axis=1), axis=2).sum(1).max(), np.linalg.norm(np.diff(g, axis=0), axis=2).sum(0).max())
+        n = np.cross(np.gradient(g, axis=1), np.gradient(g, axis=0))
+        self.grid, self.grid_n = g, n / np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-12)
+        self.n = V(0, 0, 0)
+        k = 1.0 if not s.light else 2.2
+        # whole steps only, so the bends of neighbouring plates line up
+        self.steps = tuple(L / max(1, round(L / (t * k))) if t else 0 for L, t in zip(self.size, steps))
+        self.poly = clean(self.sheet(area))
+        if poly_area(self.poly) < 0:
+            self.poly = self.poly[::-1]
+        self.pieces = [self.poly]
+
+    def sheet(self, p):
+        q = np.asarray(p, float).reshape(-1, 2)
+        return (np.stack([1 - q[:, 0], q[:, 1]], 1) if self.turned else q) * self.size
+
+    def _look(self, table, q):
+        r = np.clip(np.asarray(q, float).reshape(-1, 2) / self.size, 0, 1) * V(table.shape[1] - 1, table.shape[0] - 1)
+        i = np.minimum(r.astype(int), V(table.shape[1] - 2, table.shape[0] - 2).astype(int))
+        f = r - i
+        x, y = f[:, :1], f[:, 1:]
+        a, b = i[:, 0], i[:, 1]
+        return (table[b, a] * (1 - x) + table[b, a + 1] * x) * (1 - y) + (table[b + 1, a] * (1 - x) + table[b + 1, a + 1] * x) * y
+
+    def normals(self, q):
+        n = self._look(self.grid_n, q)
+        return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+
+    def lift(self, q, z=0.0):
+        return self._look(self.grid, q) + self.normals(q) * z
+
+    def cut(self, *lines):
+        for a, b in lines:
+            a, b = self.sheet([a, b])
+            marks = [a + (b - a) * f for f in np.linspace(0.03, 0.97, 13)]
+            self.pieces = [w for c in self.pieces for w in (split(c, a, unit(b - a)) if any(inside(c, m) for m in marks) else [c])]
+        return self
+
+    def direction(self, g):
+        return unit(V(g) * V(-1 if self.turned else 1, 1))
+
+
+def coat_uv(s, q, off, turn=1.0):
+    """Coordinates and material for a painted plate, in whichever coat is in use."""
+    if isinstance(s.coat, str):
+        q = np.asarray(q, float)
+        lo, ext = q.min(0), np.maximum(np.ptp(q, axis=0), 1e-6)
+        return dict(uvs=s.patch_uv(s.coat, *ext, (q - lo) / ext), mat=0)
+    return dict(uvs=paint_uv(q, off, turn), mat=s.coat)
+
+
+def rim_tile(s):
+    return "LIP" if s.coat == PLATE else "LIPA" if s.coat == COAT else s.coat
 
 
 def paint_uv(q, off, turn=1.0):
@@ -157,11 +309,12 @@ def panel(s, q, tint=1.0, along=None, nrm=None):
     n = newell(q)
     v = unit(q[1] - q[0]) if along is None else unit(V(along) - n * n.dot(V(along)))
     u = np.cross(v, n)
-    s.add(q, paint_uv(np.stack([q @ u, q @ v], 1), s.rng.random(2)), mat=PLATE, tint=tint, nrm=nrm)
+    s.add(q, **coat_uv(s, np.stack([q @ u, q @ v], 1), s.rng.random(2)), tint=tint, nrm=nrm)
 
 
 def slab(s, f, c, z=0.0, low=DEEP, tint=1.0, gap=0.00045, bevel=0.0009, soft=True):
     """A separate plate: bevelled worn edge, grimy rim, clean middle."""
+    c = f.fit(c)
     o = shrink(c, gap)
     i = shrink(o, bevel)
     size = math.sqrt(poly_area(c))
@@ -172,25 +325,29 @@ def slab(s, f, c, z=0.0, low=DEEP, tint=1.0, gap=0.00045, bevel=0.0009, soft=Tru
     for j in range(k):
         m = (j + 1) % k
         w = float(np.linalg.norm(o[m] - o[j]))
-        s.add([a[j], a[m], t[m], t[j]], s.patch_uv("LIP", w, 0.0022, ((0, 1), (1, 1), (1, 0), (0, 0))), tint=tint)
+        s.add([a[j], a[m], t[m], t[j]], s.patch_uv(rim_tile(s), w, 0.0022, ((0, 1), (1, 1), (1, 0), (0, 0))), tint=tint)
     core = i
     if soft and size > 0.016 and not s.light:
         core = shrink(i, 0.0035)
         r = f.lift(core, z)
         for j in range(k):
             m = (j + 1) % k
-            s.add([t[j], t[m], r[m], r[j]], paint_uv(np.array([i[j], i[m], core[m], core[j]]), off, turn), mat=PLATE, tint=np.array([0.80, 0.80, 1.0, 1.0]) * tint, ao=2)
-    parts = [core]
+            q = np.array([i[j], i[m], core[m], core[j]])
+            s.add([t[j], t[m], r[m], r[j]], **coat_uv(s, q, off, turn), nrm=f.normals(q), tint=np.array([0.80, 0.80, 1.0, 1.0]) * tint, ao=2)
     step = 0.045 if not s.light else 0.2
-    if size > step:  # enough points to carry soft shadows from towers and ridges
-        for ax in (0, 1):
-            d = V(0, 1) if ax == 0 else V(1, 0)
-            lo, hi = core[:, ax].min(), core[:, ax].max()
-            for g in np.arange(lo + step, hi - step * 0.4, step):
-                p = V(g, 0) if ax == 0 else V(0, g)
-                parts = [w for q in parts for w in split(q, p, d)]
+    if f.steps is not None:
+        parts = f.pieces_of(core)
+    else:
+        parts = [core]
+        if size > step:  # enough points to carry soft shadows from towers and ridges
+            for ax in (0, 1):
+                d = V(0, 1) if ax == 0 else V(1, 0)
+                lo, hi = core[:, ax].min(), core[:, ax].max()
+                for g in np.arange(lo + step, hi - step * 0.4, step):
+                    p = V(g, 0) if ax == 0 else V(0, g)
+                    parts = [w for q in parts for w in split(q, p, d)]
     for q in parts:
-        s.add(f.lift(q, z), paint_uv(q, off, turn), mat=PLATE, tint=tint, ao=2)
+        s.add(f.lift(q, z), **coat_uv(s, q, off, turn), nrm=f.normals(q), tint=tint, ao=2)
     return i
 
 
@@ -199,6 +356,7 @@ def rails(s, f, c, edges=None, d=0.0035, w=0.0022, h=0.0016, z=0.0, tint=1.06):
     if s.light and edges is None:  # one low step reads the same from far away
         slab(s, f, shrink(c, d), z + h * 0.7, low=z - 0.0002, tint=tint, gap=0)
         return
+    c = f.fit(c)
     o, i = shrink(c, d), shrink(c, d + w)
     for j in range(len(c)) if edges is None else edges:
         m = (j + 1) % len(c)
@@ -213,10 +371,10 @@ def ledge(s, f, q, z, h, tint=1.0, bevel=0.22):
     mid = q.mean(0)
     r = q + (mid - q) * min(bevel, 0.0006 / max(np.linalg.norm(q[1] - q[2]) / 2, 1e-6))
     a, t = f.lift(q, z - 0.0002), f.lift(r, z + h)
-    s.add(t, paint_uv(r, s.rng.random(2)), mat=PLATE, tint=tint)
+    s.add(t, **coat_uv(s, r, s.rng.random(2)), tint=tint)
     for j in range(4):
         m = (j + 1) % 4
-        s.add([a[j], a[m], t[m], t[j]], s.patch_uv("LIP", 0.01, 0.0015, ((0, 1), (1, 1), (1, 0), (0, 0))), tint=tint * 0.9)
+        s.add([a[j], a[m], t[m], t[j]], s.patch_uv(rim_tile(s), 0.01, 0.0015, ((0, 1), (1, 1), (1, 0), (0, 0))), tint=tint * 0.9)
 
 
 def bricks(s, f, c, count, z=0.0, size=(0.0022, 0.009), high=(0.0006, 0.0016), tint=1.0):
@@ -247,8 +405,8 @@ def well(s, f, c, rim=0.006, deep=0.006, tint=1.0, z=0.0, fill=1.0):
     k = len(c)
     for j in range(k):
         m = (j + 1) % k
-        s.add([a[j], a[m], t[m], t[j]], s.patch_uv("LIP", 0.02, 0.002, ((0, 1), (1, 1), (1, 0), (0, 0))), tint=tint)
-        s.add([t[j], t[m], r[m], r[j]], paint_uv(np.array([o[j], o[m], i[m], i[j]]), off), mat=PLATE, tint=tint * 1.03)
+        s.add([a[j], a[m], t[m], t[j]], s.patch_uv(rim_tile(s), 0.02, 0.002, ((0, 1), (1, 1), (1, 0), (0, 0))), tint=tint)
+        s.add([t[j], t[m], r[m], r[j]], **coat_uv(s, np.array([o[j], o[m], i[m], i[j]]), off), tint=tint * 1.03)
         s.add([r[j], r[m], b[m], b[j]], s.patch_uv("S0", 0.02, deep, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=0.7)
     s.add(b, s.patch_uv("G0", *np.maximum(np.ptp(i, axis=0), 1e-4), (i - i.min(0)) / np.maximum(np.ptp(i, axis=0), 1e-6)), tint=0.8)
     if not s.light:
@@ -270,7 +428,7 @@ def dress(s, f, c, z=0.0, tint=1.0, busy=1.0):
             rails(s, f, c, edges=[int(i) for i in np.argsort(-np.linalg.norm(e, axis=1))[:2]], d=b * 0.16, w=0.0011, h=0.0009, z=z + 0.0014)
         return
     armed = any(inside(c, f.flat(f.drop(*g))[0]) for g in getattr(s, "guns", ())) if abs(f.n[2]) > 0.3 else False
-    if 0.016 < w < 0.045 and k < 0.09 * busy and not (armed or s.light) and len(c) == 4 and b > a * 0.3 and poly_area(c) > 0.8 * a * b:
+    if 0.016 < w < 0.045 and k < 0.09 * busy and f.steps is None and not (armed or s.light) and len(c) == 4 and b > a * 0.3 and poly_area(c) > 0.8 * a * b:
         well(s, f, c, rim=min(0.007, w * 0.22), deep=0.0045, tint=tint, z=z)
         return
     top = z + float(rng.choice([0, 0, 0.0005, 0.0009, -0.0005]))
@@ -309,10 +467,52 @@ def face(s, poly, cuts=(), size=0.1, skew=(0,), along=(0, 1, 0), hidden=None, ti
     return f
 
 
+def plated(s, f, cuts=(), size=0.1, skew=(0,), tint=1.0, busy=1.0, z=0.0, grain=(), hole=None):
+    """Plate a prepared side: a Patch, a Skin, or a Face with an opening left in it."""
+    f.cut(*cuts)
+    if hole is not None:
+        f.pieces = [c for c in f.pieces if not hole(f.lift(c.mean(0))[0])]
+    f.divide(size, skew, grain=grain)
+    f.base()
+    for c in f.pieces:
+        dress(s, f, c, z, tint, busy)
+    return f
+
+
+def loft(s, rings, size=0.08, closed=False, look=None, along=None, **k):
+    """Plate the flat walls between matching rings, giving hard edges where walls meet.
+
+    look(i, j) may return settings for wall i in band j, or None to leave it out. It can
+    set coat, tint, size, cuts, busy and z.
+    """
+    R = [np.asarray(r, float) for r in rings]
+    n = len(R[0]) - (0 if closed else 1)
+    for j, (r0, r1) in enumerate(zip(R, R[1:])):
+        mid = (r0.mean(0) + r1.mean(0)) / 2
+        for i in range(n):
+            m = (i + 1) % len(r0)
+            opts = {} if look is None else look(i, j)
+            if opts is None:
+                continue
+            opts = {"size": size, **k, **opts}
+            coat = opts.pop("coat", s.coat)
+            q = np.array([r0[i], r1[i], r1[m], r0[m]])
+            keep = [e for e in range(4) if np.linalg.norm(q[e] - q[e - 1]) > 1e-6]
+            if len(keep) < 3:
+                continue
+            q = q[keep]
+            if newell(q).dot(q.mean(0) - mid) < 0:
+                q = q[::-1]
+            with s.painted(coat):
+                plated(s, Patch(s, q, along or tuple(r0[i] - r1[i])), **opts)
+
+
 # -- edges: two armour decks over a deep machinery trench ----------------------
 
 
 def plane(p):
+    if isinstance(p, (int, float)):
+        return lambda x, y: p
     return p if callable(p) else (lambda x, y, p=p: p[0] + p[1] * x + p[2] * y)
 
 

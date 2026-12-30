@@ -1,11 +1,12 @@
 // Pictures for the fleet cards, from the same camera and lights as the live preview.
 //
-//   node stills.mjs     reads src/prototypes/ships/models, writes models/stills
+//   node stills.mjs [ship ...]   reads src/prototypes/ships/models, writes models/stills
 import { Buffer } from 'node:buffer';
 import console from 'node:console';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { createServer } from 'vite';
@@ -13,6 +14,7 @@ import { launch } from './browser.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const models = path.join(root, 'src/prototypes/ships/models');
+const only = process.argv.slice(2);
 const ships = [
   'sith_dreadnought',
   'republic_frigate',
@@ -21,7 +23,7 @@ const ships = [
   'terminus_destroyer',
   'interdictor_cruiser',
   'hutt_cartel_cruiser',
-];
+].filter((ship) => !only.length || only.includes(ship));
 const server = await createServer({
   root,
   mode: 'ships-stills',

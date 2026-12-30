@@ -5,8 +5,9 @@ import hutt from './models/earlier/hutt_cartel_cruiser.glb?url';
 import huttStill from './models/stills/hutt_cartel_cruiser.webp';
 import interdictor from './models/shape/interdictor_cruiser.glb?url';
 import interdictorStill from './models/stills/interdictor_cruiser.webp';
-import republicFrigate from './models/shape/republic_frigate.glb?url';
-import republicFrigateStill from './models/stills/republic_frigate.webp';
+import hammerheadFull from './models/full/republic_frigate.glb?url';
+import hammerheadLight from './models/light/republic_frigate.glb?url';
+import hammerheadStill from './models/stills/republic_frigate.webp';
 import terminus from './models/shape/terminus_destroyer.glb?url';
 import terminusStill from './models/stills/terminus_destroyer.webp';
 import thranta from './models/shape/thranta_corvette.glb?url';
@@ -52,7 +53,7 @@ const single = (url: string, key: keyof typeof stats) => {
 
 export const STAGE_NOTE: Record<Stage, string | null> = {
   finished: null,
-  shape: 'Shape only. Detail and paint come after the Dreadnought is approved.',
+  shape: 'Shape only. Detail and paint are still to come.',
   earlier: 'Earlier version, before the extra detail.',
 };
 
@@ -77,9 +78,12 @@ export const REVIEW_SHIPS: ReviewShip[] = [
     shipClass: 'Hammerhead-class frigate',
     side: 'Galactic Republic',
     note: 'Tall hammer bow, long low body and flattened engine pods on swept arms.',
-    stage: 'shape',
-    files: single(republicFrigate, 'shape/republic_frigate'),
-    still: republicFrigateStill,
+    stage: 'finished',
+    files: {
+      full: file(hammerheadFull, 'full/republic_frigate'),
+      light: file(hammerheadLight, 'light/republic_frigate'),
+    },
+    still: hammerheadStill,
     currentModel: '/models/ships/republic_frigate.glb',
   },
   {

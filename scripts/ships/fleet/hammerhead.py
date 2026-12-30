@@ -1,209 +1,587 @@
-"""Republic Frigate (Hammerhead-class): tall hammer bow, segmented spine, three drive pods."""
+"""Republic Frigate (Hammerhead-class), following the KOTOR and KOTOR II hull.
+
+Form from shapes/hammerhead.py: an upright folded blade on a round hub, then a chain of
+hard-edged barrels that grow wider and flatter towards the stern, red-topped fairings
+standing clear of the back, and two flat open-mouthed pods carried on swept arms.
+"""
 
 import math
 
 import numpy as np
 
-from kit import ACCENT, FINE, MECH, PLATES, SECOND, SMOOTH, Ship, V
+from kit import COAT, MECH, SECOND, Ship, V, newell, poly_area, unit
+from plating import Face, Patch, Skin, edge, face, inside, ledge, loft, panel, plated, rails, shrink, slab, trench
+
+CREAM = "A1"
+HUB = V(0, 0.342, 0)
+# plan of the blade as (x, y): the fold, the widest corner and the trailing corner
+MID = ((0.0, 0.480), (0.086, 0.430), (0.050, 0.322))
+TOP, TOP_Z = ((0.034, 0.412), (0.022, 0.386)), 0.250
+LOW, LOW_Z = ((0.036, 0.414), (0.024, 0.378)), -0.240
+# the glazed slot across the blade: distance out from the fold, then the height of its middle
+SLOT = ((0.0, -0.0040), (0.30, -0.0040), (0.58, 0.0070), (1.0, 0.0070))
+SLOT_H = 0.0062
+# barrels from the neck aft: front, back, half width there, top and bottom
+BARRELS = ((0.312, 0.256, 0.047, 0.045, 0.045, -0.040), (0.264, 0.126, 0.061, 0.056, 0.0620, -0.043), (0.138, -0.016, 0.0675, 0.0615, 0.0650, -0.045),
+           (-0.002, -0.176, 0.0725, 0.0670, 0.0645, -0.045), (-0.162, -0.412, 0.0780, 0.0770, 0.0600, -0.040))
+SAG = 0.0060  # how far each barrel falls away before the next one starts
+# fairings along the back: front, back, half width, crest at front and back, underside
+FAIRINGS = ((0.264, 0.036, 0.040, 0.0995, 0.0920, 0.0690), (0.058, -0.098, 0.038, 0.0960, 0.0870, 0.0700), (-0.066, -0.424, 0.048, 0.1035, 0.0840, 0.0670))
 
 
 def build():
-    s = Ship("republic_frigate", "republic", seed=43)
-
-    # -- hammer bow: (height, front, back, half thickness)
-    head = [(0.012, 0.500, 0.372, 0.040), (0.060, 0.492, 0.375, 0.040), (0.120, 0.474, 0.380, 0.034), (0.178, 0.452, 0.384, 0.026), (0.206, 0.434, 0.387, 0.019)]
-
-    def ring(z, f, b, t):
-        # front edge, painted cheek, side wall, back wall: one half
-        return [(0.0, f), (t * 0.52, f - 0.004), (t * 0.92, f - 0.030), (t, f - 0.036), (t, b + 0.012), (t * 0.62, b), (0.0, b)]
-
-    for up in (1, -1):
-        with s.mirrored():
-            for (a, b) in zip(head, head[1:]):
-                r0, r1 = ring(*a), ring(*b)
-                for k in range(6):
-                    tl = (ACCENT, ACCENT, SECOND, PLATES, MECH, MECH)[k]
-                    q = [(*r1[k], up * b[0]), (*r1[k + 1], up * b[0]), (*r0[k + 1], up * a[0]), (*r0[k], up * a[0])]
-                    if up > 0:
-                        q = [q[1], q[0], q[3], q[2]]
-                    if abs(q[0][0]) + abs(q[1][0]) < 1e-9:
-                        continue
-                    s.panel(*q, tl)
-                    if k == 3:
-                        s.greeble(q[::-1], 26, size=(0.004, 0.016), height=(0.001, 0.0035), tiles=PLATES)
-            z, f, b, t = head[-1]
-            p = [(x, y, up * z) for x, y in ring(z, f, b, t)]
-            s.plate(p if up < 0 else p[::-1], SECOND)
-            # raised cheek armour and red flash on the side wall
-            for z0, z1, tl, d in ((0.030, 0.092, PLATES, 0.0028), (0.128, 0.170, PLATES, 0.0024), (0.098, 0.123, ACCENT, 0.0046)):
-                def side(z, y):
-                    zs = [h[0] for h in head]
-                    return float(np.interp(z, zs, [h[3] for h in head])), y
-                q = []
-                for zz, yy in ((z0, 0.394), (z0, 0.448), (z1, 0.440 - 0.05 * (z1 - 0.09)), (z1, 0.398)):
-                    q.append((side(zz, yy)[0] + d, yy, up * zz))
-                lo = [(x - d - 0.0015, y, z) for x, y, z in q]
-                order = range(4) if up > 0 else range(3, -1, -1)
-                qq, ll = [q[i] for i in order], [lo[i] for i in order]
-                if np.cross(V(qq[1]) - V(qq[0]), V(qq[2]) - V(qq[0]))[0] < 0:
-                    qq, ll = qq[::-1], ll[::-1]
-                s.plate(qq, tl, along=(0, 0, 1))
-                for i in range(4):
-                    j = (i + 1) % 4
-                    s.strip(qq[j], qq[i], ll[i], ll[j], "LIP", tint=0.7)
-        # back spine machinery and tip batteries
-        for k in range(8):
-            z = 0.026 + 0.022 * k
-            s.box((0, 0.378 + 0.0008 * k, up * z), (0.034 - 0.002 * k, 0.018, up * 0.013), MECH)
-        for sx in (-1, 1):
-            for dz in (0.0, 0.0125):
-                z = up * (0.2115 + dz)
-                x = sx * 0.0095
-                s.tube((x, 0.395, z), (x, 0.440, z), 0.0050, 0.0042, n=8, tiles="METAL", cap0=True, tint=0.8)
-                s.tube((x, 0.440, z), (x, 0.498, z), 0.0017, n=6, tint=0.65)
-                s.tube((x, 0.492, z), (x, 0.506, z), 0.0026, n=6, cap0=True, tint=0.55)
-        s.box((0, 0.412, up * 0.205), (0.030, 0.034, up * 0.024), SECOND, taper=0.25)
-        s.mast((0, 0.390, up * 0.226), 0.024, up=(0, 0, up))
-    # bridge band across the middle of the hammer
+    s = Ship("republic_frigate", "hammerhead", seed=43, engine=(1.0, 0.95, 0.68))
+    if s.light:
+        s.plate_scale = 1.9
     with s.mirrored():
-        z = 0.0125
-        for (a, b) in (((0, 0.4985), (0.0205, 0.4945)), ((0.0205, 0.4945), (0.0365, 0.469))):
-            s.viewport((b[0], b[1], z), (a[0], a[1], z), 2 * z)
-        s.strip((0.0405, 0.384, z), (0.0405, 0.464, z), (0.0405, 0.464, -z), (0.0405, 0.384, -z), "WIN")
-        s.panel((0.0365, 0.469, z), (0.0405, 0.464, z), (0.0405, 0.464, -z), (0.0365, 0.469, -z), MECH)
-        for sz in (1, -1):
-            s.box((0.019, 0.484, sz * 0.0125), (0.034, 0.020, sz * 0.0035), "METAL", tint=0.8)
-
-        # hub joint where the hammer pivots on the neck
-        s.lathe((0.030, 0.410, 0), (1, 0, 0), [(0, 0.040, "RIBS"), (0.0185, 0.038, "RIBS"), (0.0185, 0.031, "METAL"), (0.0225, 0.029, "METAL"), (0.0225, 0.0225, "RIBS"), (0.0190, 0.0215, "METAL")], n=24)
-        s.tube((0.030, 0.410, 0), (0.0495, 0.410, 0), 0.0215, n=20, capuv="HATCH")
-
-    # -- neck and spine
-    s.body([(0.385, 0, 0, 0.030, 0.034), (0.300, 0, 0, 0.030, 0.032)], n=20, pick=lambda i, j: "RIBS", tu=20)
-    s.body([(0.352, 0, 0, 0.040, 0.042), (0.340, 0, 0, 0.043, 0.045), (0.326, 0, 0, 0.043, 0.045), (0.320, 0, 0, 0.040, 0.042)], n=24, pick=lambda i, j: "METAL", tu=6, crease_v=(1, 2))
-    hull = [(0.300, 0, 0, 0.040, 0.043, 2.3), (0.292, 0, 0, 0.046, 0.049, 2.3), (0.180, 0, 0, 0.049, 0.052, 2.3), (0.172, 0, 0, 0.044, 0.047, 2.3),
-            (0.150, 0, 0, 0.044, 0.047, 2.3), (0.142, 0, 0, 0.052, 0.054, 2.3), (0.040, 0, 0, 0.055, 0.056, 2.3), (0.032, 0, 0, 0.047, 0.049, 2.3),
-            (0.008, 0, 0, 0.047, 0.049, 2.3), (0.000, 0, 0, 0.058, 0.058, 2.4), (-0.110, 0, 0, 0.060, 0.060, 2.4), (-0.118, 0, 0, 0.052, 0.052, 2.4),
-            (-0.140, 0, 0, 0.052, 0.052, 2.4), (-0.148, 0, 0, 0.062, 0.062, 2.6), (-0.262, 0, 0, 0.058, 0.058, 2.6), (-0.275, 0, 0, 0.044, 0.044, 2.4)]
-    rows = {1: PLATES, 3: MECH, 5: PLATES, 7: MECH, 9: PLATES, 11: MECH, 13: PLATES}
-    s.body(hull, n=32, pick=lambda i, j: rows.get(j, "RIBS" if j not in (14,) else SECOND), tu=8, crease_v=range(1, 15), cap0=MECH, cap1=MECH)
-
-    def spine(u, y):  # u in turns, 0 = +X, 0.25 = top
-        ys = [h[0] for h in hull][::-1]
-        rx, rz, p = (np.interp(y, ys, [h[k] for h in hull][::-1]) for k in (3, 4, 5))
-        a = u * 2 * math.pi
-        c, q = math.cos(a), math.sin(a)
-        r = (abs(c) ** p + abs(q) ** p) ** (-1 / p)
-        return V(rx * c * r, y, rz * q * r)
-
-    for y0, y1 in ((0.285, 0.187), (0.136, 0.046), (-0.006, -0.104), (-0.154, -0.255)):
-        s.studs(spine, 0, 1, y1, y0, 95, size=(0.004, 0.015), height=(0.001, 0.0035), tiles=FINE, flip=True)
-        with s.mirrored():
-            a, b = spine(0.0, y0 - 0.006), spine(0.0, y1 + 0.006)
-            s.strip(b + V(0.0012, 0, 0.0065), a + V(0.0012, 0, 0.0065), a + V(0.0012, 0, -0.0065), b + V(0.0012, 0, -0.0065), "WIN")
-            for sz in (1, -1):
-                s.box((a[0] - 0.003, (y0 + y1) / 2, sz * 0.0095 - 0.002), (0.012, y0 - y1 - 0.004, 0.004), "METAL", taper=0.05, tint=0.8)
-    # red belts around the collars
-    for y in (0.236, 0.092, -0.056):
-        s.ribbon(spine, 0.55, 0.95, y + 0.012, y - 0.012, nu=10, nv=1, tiles=ACCENT, tu=5, up=0.0046)
-
-    # -- dorsal armour shells with red caps
-    def shell(y0, y1, cz, rx, rz, w=0):
-        n = 14
-        t = np.linspace(0, 1, n + 1)
-        prof = []
-        for q in t:
-            e = min(q, 1 - q) * (y0 - y1) / 0.034
-            k = math.sqrt(max(0.0, 1 - max(0.0, 1 - e) ** 2))
-            prof.append((y0 + (y1 - y0) * q, w, cz, max(rx * (0.35 + 0.65 * k), 1e-3), max(rz * (0.25 + 0.75 * k), 1e-3), 2.6))
-        g = s.body(prof, n=28, pick=lambda i, j, a, b: ACCENT if 5 <= a <= 8 else PLATES if a < 14 else MECH, tu=4, tv=7)
-
-        def surf(u, v):
-            yy = y0 + (y1 - y0) * v
-            ys = [p[0] for p in prof][::-1]
-            a = u * 2 * math.pi
-            c, q = math.cos(a), math.sin(a)
-            r = (abs(c) ** 2.6 + abs(q) ** 2.6) ** (-1 / 2.6)
-            return V(w + np.interp(yy, ys, [p[3] for p in prof][::-1]) * c * r, yy, cz + np.interp(yy, ys, [p[4] for p in prof][::-1]) * q * r)
-
-        s.studs(surf, 0.02, 0.48, 0.12, 0.88, int(300 * (y0 - y1)), size=(0.004, 0.015), height=(0.001, 0.003), tiles=PLATES)
-        return surf
-
-    a = shell(0.262, 0.060, 0.052, 0.034, 0.034)
-    b = shell(0.034, -0.120, 0.060, 0.041, 0.036)
-    shell(0.170, -0.040, -0.052, 0.036, 0.034)
-    for sf, vs in ((a, (0.28, 0.72)), (b, (0.30, 0.70))):
-        for v in vs:
-            s.turret(sf(0.25, v) - V(0, 0, 0.0005), s=1.15)
-    for y, v in ((0.115, 0), (0.030, 0)):
-        s.turret((0, y, -0.0855), up=(0, 0, -1), s=1.05)
-    s.box((0, 0.047, 0.050), (0.030, 0.024, 0.040), SECOND, taper=0.2)
-    for k in range(3):
-        s.mast((0.006 * (k - 1), 0.047, 0.089), 0.030 - 0.007 * abs(k - 1))
-
-    # flank conduits and docking ring
-    with s.mirrored():
-        for k, r in ((0, 0.0032), (1, 0.0024), (2, 0.0024)):
-            s.pipe([(0.046, 0.300, 0.030 - 0.007 * k), (0.054, 0.140, 0.033 - 0.007 * k), (0.060, 0.000, 0.036 - 0.007 * k), (0.062, -0.150, 0.038 - 0.007 * k)], r, n=7)
-        s.lathe((0.050, 0.105, -0.022), (0.94, 0, -0.34), [(0, 0.017, "RIBS"), (0.010, 0.016, "RIBS"), (0.010, 0.011, "METAL")], n=18)
-        s.tube((0.050, 0.105, -0.022), V(0.050, 0.105, -0.022) + V(0.94, 0, -0.34) * 0.009, 0.0112, n=16, capuv="HATCH")
-
-    # -- drive section: two flank pods and one dorsal pod
-    def pod(cx, cz, k, roll):
-        """Ringed intake, armoured cowl, exposed core and a single large drive."""
-        c, z = math.cos(roll), math.sin(roll)
-        prof = [(-0.128, 0.026), (-0.138, 0.040), (-0.158, 0.049), (-0.176, 0.052), (-0.180, 0.0465), (-0.192, 0.0465), (-0.196, 0.054), (-0.310, 0.057), (-0.316, 0.050), (-0.330, 0.050), (-0.334, 0.056), (-0.408, 0.051), (-0.428, 0.046)]
-        look = {0: ACCENT, 1: ACCENT, 2: ACCENT, 4: MECH, 6: None, 8: MECH, 10: PLATES, 11: "RIBS"}
-
-        def pick(i, j, a, b):
-            if j == 6:
-                return ACCENT if a in range(2, 6) else PLATES
-            return look.get(j, "METAL")
-
-        secs = [(y, cx, cz, r * k, r * k * 0.94, 2.5) for y, r in prof]
-        s.body(secs, n=28, pick=pick, tu=7, crease_v=range(2, 12), cap0=MECH, cap1=MECH)
-
-        def surf(u, v):
-            a = u * 2 * math.pi
-            q, w = math.cos(a), math.sin(a)
-            r = (abs(q) ** 2.5 + abs(w) ** 2.5) ** (-1 / 2.5)
-            rr = np.interp(v, [p[0] for p in prof][::-1], [p[1] for p in prof][::-1]) * k
-            return V(cx + rr * q * r, v, cz + rr * 0.94 * w * r)
-
-        s.studs(surf, 0, 1, -0.306, -0.200, 70, size=(0.004, 0.017), height=(0.001, 0.004), tiles=PLATES, flip=True)
-        s.studs(surf, 0, 1, -0.400, -0.338, 60, size=(0.004, 0.014), height=(0.001, 0.0035), tiles=PLATES + SECOND, flip=True)
-        s.lathe((cx, -0.134, cz), (0, 1, 0), [(0, 0.027 * k, "METAL"), (0.010, 0.024 * k, "METAL"), (0.010, 0.017 * k, "RIBS"), (0.004, 0.015 * k, "METAL")], n=20)
-        s.tube((cx, -0.134, cz), (cx, -0.131, cz), 0.016 * k, n=16, capuv="GRILLE")
-        for j in range(6):
-            a = roll + j * math.pi / 3 + 0.5
-            d = V(math.cos(a), 0, math.sin(a) * 0.94)
-            base = V(cx, 0, cz) + d * 0.053 * k * 1.02
-            with s.at(base + V(0, -0.365, 0), x=np.cross((0, 1, 0), d), z=d):
-                s.box((0, 0, -0.002), (0.013, 0.074, 0.007), SECOND, taper=0.25)
-        s.engine((cx, -0.470, cz), 0.0405 * k, 0.050, n=28)
-
-    pod(0.112, -0.020, 1.0, 0.0)
-    pod(-0.112, -0.020, 1.0, math.pi)
-    pod(0.0, 0.092, 0.90, math.pi / 2)
-    with s.mirrored():
-        # swept struts carry the flank pods
-        for y0, y1, z in ((-0.150, -0.262, 0.0),):
-            top = [(0.045, y1, 0.018), (0.100, y1 - 0.030, 0.004), (0.100, y0 - 0.050, 0.004), (0.045, y0, 0.018)]
-            bot = [(x, y, zz - 0.030) for x, y, zz in top]
-            s.plate(top, PLATES)
-            s.plate(bot[::-1], SECOND)
-            for i in range(4):
-                j = (i + 1) % 4
-                s.strip(top[j], top[i], bot[i], bot[j], "TRENCH")
-            s.greeble(top, 24, size=(0.004, 0.014), height=(0.001, 0.0035), tiles=PLATES)
-        s.pipe([(0.040, -0.200, 0.045), (0.070, -0.235, 0.030), (0.100, -0.250, 0.022)], 0.0045, n=8)
-        s.pipe([(0.040, -0.225, 0.040), (0.070, -0.260, 0.024), (0.100, -0.275, 0.016)], 0.0035, n=8)
-        s.box((0.020, -0.205, 0.052), (0.014, 0.080, 0.016), MECH)
-        s.engine((0.024, -0.335, -0.018), 0.0125, 0.026, n=16, plume=0.8)
-    s.body([(-0.262, 0, 0.010, 0.044, 0.046, 2.6), (-0.318, 0, 0.004, 0.036, 0.040, 2.6)], n=24, pick=lambda i, j: MECH, tu=6, cap1=MECH)
-
-    # roundels on the drive cowls
-    for sx in (-1, 1):
-        q = [(sx * 0.1705, -0.235, -0.036), (sx * 0.1705, -0.271, -0.036), (sx * 0.1705, -0.271, 0.000), (sx * 0.1705, -0.235, 0.000)]
-        s.decal(q if sx < 0 else q[::-1], "INSIGNIA", up=0.0004, st=((0, 1), (1, 1), (1, 0), (0, 0)) if sx < 0 else ((0, 0), (1, 0), (1, 1), (0, 1)))
+        blade(s)
+        hub(s)
+        rail(s)
+        pod(s)
+        inner_drive(s)
+    guns(s)
+    body(s)
+    fairings(s)
+    belly(s)
+    transom(s)
     return s
+
+
+# -- blade ---------------------------------------------------------------------
+
+
+def corner(edge2d, z):
+    return V(edge2d[0], edge2d[1], z)
+
+
+def blade(s):
+    for (e1, a1), z1, sg in ((TOP, TOP_Z, 1), (LOW, LOW_Z, -1)):
+        r0, e0, a0 = (corner(p, 0.0) for p in MID)
+        e1, a1 = corner(e1, z1), corner(a1, z1)
+        # the fold leans so that each front side is truly flat
+        n = np.cross(e0 - r0, e1 - r0)
+        r1 = V(0, r0[1] - n[2] * z1 / n[1], z1)
+
+        def front(t, f):
+            return (r0 * (1 - t) + e0 * t) * (1 - f) + (r1 * (1 - t) + e1 * t) * f
+
+        sill = [front(t, abs(h + sg * SLOT_H) / abs(z1) * (1 if (h + sg * SLOT_H) * sg > 0 else -1)) for t, h in SLOT]
+        q = [*sill, e1, r1]
+        q = q if newell(np.array(q))[1] > 0 else q[::-1]
+        with s.painted():  # red front, three great plates with a narrow recess beside the fold
+            f = Face(s, q, along=(0, 0, 1))
+            marks = (0.36, 0.68) if sg > 0 else (0.42, 0.80)
+            f.cut(*[(front(-0.1, m), front(1.1, m + 0.015)) for m in marks])
+            f.cut((front(0.36, 0.0), front(0.36, marks[0] + 0.004)), (front(0.40, marks[1] + 0.006), front(0.40, 1.02)))
+            f.divide(0.17, (0,))
+            f.base()
+            for c in f.pieces:
+                red_plate(s, f, c)
+        # cream panels, taken from another ship's stores
+        if not s.light:
+            with s.painted(CREAM):
+                for t, m, w, h in (((0.70, 0.55, 0.0045, 0.010), (0.66, 0.60, 0.0035, 0.007)) if sg > 0 else ((0.72, 0.30, 0.0050, 0.008),)):
+                    c = f.flat(front(t, m))[0]
+                    slab(s, f, c + np.array([(-w, -h), (w, -h), (w, h), (-w, h)]), 0.0022, low=0.0, gap=0)
+        # grey side between the widest corner and the trailing edge
+        side = np.array([e0 + V(0, 0, sg * 0.013), a0, a1, e1])
+        side = side if newell(side)[0] > 0 else side[::-1]
+        g = Patch(s, side, along=(0, 0, 1))
+        for m in (0.34, 0.56, 0.80):
+            g.cut((e0 + (e1 - e0) * m, a0 + (a1 - a0) * m))
+        g.cut(((e0 + a0) / 2 + V(0.0, 0.012, 0), (e1 + a1) / 2))
+        plated(s, g, size=0.09, busy=1.5)
+        # red arc laid round the leading side of the hub, where grey meets the blade
+        span = 0.21, 1.02
+        with s.painted():
+            for k in range(3):
+                ts = [(span[0] + (span[1] - span[0]) * (k + f) / 3) * sg for f in ((0, 0.33, 0.67, 1) if s.full else (0, 1))]
+                q = g.flat([HUB + V(0.07, math.cos(t) * r, math.sin(t) * r) for r, order in ((0.0855, 1), (0.0665, -1)) for t in ts[::order]])
+                slab(s, g, q if poly_area(q) > 0 else q[::-1], 0.0030, low=-0.001)
+        if not s.light:
+            with s.painted(CREAM):
+                for t, m, w, h in ((0.30, 0.47, 0.0042, 0.013), (0.62, 0.50, 0.0060, 0.0050), (0.26, 0.74, 0.0035, 0.012), (0.55, 0.87, 0.0040, 0.007)):
+                    if sg < 0 and m > 0.8:
+                        continue
+                    p = (e0 * (1 - t) + a0 * t) * (1 - m) + (e1 * (1 - t) + a1 * t) * m
+                    slab(s, g, g.flat(p)[0] + np.array([(-w, -h), (w, -h), (w, h), (-w, h)]), 0.0021, low=0.0, gap=0)
+        # trailing side: a sunken channel of machinery between two lips
+        trailing(s, a0, a1, sg)
+        # end caps
+        cap = np.array([V(0, r1[1], z1), e1, a1, V(0, a1[1], z1)])
+        face(s, cap if newell(cap)[2] * sg > 0 else cap[::-1], size=0.05, busy=0.5)
+    slot(s)
+    # small brass lamps down the outer corner
+    for z in (0.200, 0.110, -0.095, -0.190):
+        (p, _), h = (TOP, TOP_Z) if z > 0 else (LOW, LOW_Z)
+        k = z / h
+        s.lamp((MID[1][0] * (1 - k) + p[0] * k + 0.0008, MID[1][1] * (1 - k) + p[1] * k, z), up=(1, 0.2, 0), kind="marker", size=0.0010)
+
+
+def red_plate(s, f, c):
+    """Large calm plate. Tall ones carry the sunken strip seen beside the fold."""
+    lo, hi = c.min(0), c.max(0)
+    w, h = hi - lo
+    i = slab(s, f, c, tint=1 + s.rng.normal(0, 0.025), gap=0.0006, bevel=0.0010)
+    if s.light:
+        return
+    if h > 0.05 and w > 0.012:
+        m = (lo + hi) / 2
+        k = np.array([(-1, -1), (1, -1), (1, 1), (-1, 1)]) * V(min(w * 0.17, 0.0050), h * 0.29) + m
+        frame_strip(s, f, k)
+    for _ in range(int(w * h / 1.6e-4)):  # a scatter of thin cover strips
+        p = lo + (hi - lo) * s.rng.random(2)
+        l, t = s.rng.uniform(0.003, 0.011), s.rng.uniform(0.0008, 0.0016)
+        q = p + np.array([(-t, -l), (t, -l), (t, l), (-t, l)]) / 2
+        if all(inside(i, x) for x in p + (q - p) * 1.7):
+            ledge(s, f, q, 0.0, s.rng.uniform(0.0005, 0.0011), s.rng.uniform(0.85, 1.05))
+
+
+def frame_strip(s, f, c, z=0.0, deep=0.0):
+    """Raised border round a darker inlaid panel."""
+    rails(s, f, c, d=0.0, w=0.0013, h=0.0011, z=z)
+    slab(s, f, shrink(c, 0.0019), z + 0.0004, low=z - 0.0002, tint=0.72, gap=0, soft=False)
+
+
+def trailing(s, a0, a1, sg):
+    """Back of the blade, seen past the hull: stepped spine box, sunken ladder of slots."""
+    w0, w1 = a0[0], a1[0]
+    q = lambda m, t: V((w0 * (1 - m) + w1 * m) * t, a0[1] * (1 - m) + a1[1] * m, a1[2] * m)
+    # outer lip
+    lip = np.array([q(0.0, 1.0), q(0.0, 0.66), q(1.0, 0.66), q(1.0, 1.0)])
+    face(s, lip if newell(lip)[1] < 0 else lip[::-1], size=0.09, along=(0, 0, 1), busy=0.6)
+    back = V(0, 0.0065, 0)
+    inner = [q(1.0, 0.66), q(1.0, 0.0), q(0.0, 0.0), q(0.0, 0.66)]
+    wallq = np.array([p + back for p in inner])
+    wallq = wallq if newell(wallq)[1] < 0 else wallq[::-1]
+    face(s, wallq, cuts=[(q(m, 0) + back, q(m, 0.66) + back) for m in np.linspace(0.36, 0.94, 7)], size=0.10, along=(0, 0, 1), busy=0.8, tint=0.86)
+    cheek = np.array([q(0.0, 0.66), q(1.0, 0.66), q(1.0, 0.66) + back, q(0.0, 0.66) + back])
+    panel(s, cheek if newell(cheek)[0] < 0 else cheek[::-1], tint=0.6, along=(0, 0, 1))
+    # stepped box standing on the hub
+    for m0, m1, t, y in ((0.20, 0.46, 0.60, 0.016), (0.46, 0.60, 0.50, 0.009)):
+        b = [q(m0, t), q(m0, 0.0), q(m1, 0.0), q(m1, t * 0.97)]
+        o = [p - V(0, y, 0) * (1.0 if k < 2 else 0.72) for k, p in enumerate(b)]
+        for w, want in ((o, (0, -1, 0)), ([b[0], b[3], o[3], o[0]], (1, 0, 0)), ([b[2], b[3], o[3], o[2]], (0, 0, sg)), ([b[0], b[1], o[1], o[0]], (0, 0, -sg))):
+            w = np.array(w)
+            face(s, w if newell(w).dot(V(want)) > 0 else w[::-1], size=0.06, along=(0, 0, 1), busy=0.8)
+    if not s.light:
+        for m in (0.70, 0.78, 0.86):  # ladder of framed slots
+            p = q(m, 0.0) + V(0.0, 0.0055, 0)
+            with s.at(p, x=(1, 0, 0), z=(0, -1, 0)):
+                s.box((0, 0, 0), (w1 * 0.9, 0.0060, 0.0022), SECOND, taper=0.1)
+                s.box((0, 0, 0.0018), (w1 * 0.66, 0.0026, 0.0006), "GRILLE", taper=0.0, tint=0.35)
+
+
+def slot(s):
+    """The command deck: one strip of blue glass, level at the fold and stepping up to the cheeks."""
+    r, e = corner(MID[0], 0), corner(MID[1], 0)
+    d = unit(e - r)
+    n = V(-d[1], d[0], 0) if d[0] < 0 else V(d[1], -d[0], 0) * -1
+    n = n if n[1] > 0 else -n
+    pts = [r + (e - r) * t + V(0, 0, h) for t, h in SLOT]
+    back = -n * 0.0068
+    up = V(0, 0, SLOT_H)
+    for a, b in zip(pts, pts[1:]):
+        # floor, ceiling and rear wall of the slot
+        for q, want, tint in (([a + up + back, b + up + back, b - up + back, a - up + back], n, 0.5), ([a - up, b - up, b - up + back, a - up + back], up, 0.7), ([a + up, b + up, b + up + back, a + up + back], -up, 0.4)):
+            q = np.array(q)
+            q = q if newell(q).dot(want) > 0 else q[::-1]
+            s.add(q, s.patch_uv("S0", 0.03, 0.008, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=tint)
+        L = np.linalg.norm(b - a)
+        for v0, v1, wide in ((0.10, 0.62, (0.0042, 0.0085)), (0.72, 0.90, (0.0022, 0.0110))):
+            x = 0.0010
+            while x < L - 0.002:
+                w = min(s.rng.uniform(*wide) * (1.6 if s.light else 1), L - x - 0.0008)
+                if w < 0.0012:
+                    break
+                z0, z1 = SLOT_H * (1 - 2 * v0), SLOT_H * (1 - 2 * v1)
+                o = back * 0.86
+                p = [a + (b - a) * (g / L) + V(0, 0, z) + o for g, z in ((x, z0), (x + w, z0), (x + w, z1), (x, z1))]
+                p = np.array(p)
+                p = p if -newell(p).dot(n) > 0 else p[[1, 0, 3, 2]]
+                s.panes.append((p, 1, 1.0 if s.rng.random() < 0.16 else float(s.rng.uniform(0.62, 0.95))))
+                x += w + 0.0007
+        if not s.light:  # mullions standing in front of the glass
+            for g in np.arange(0.5, max(1, int(L / 0.013)) + 0.4) / max(1, int(L / 0.013)):
+                if g > 1:
+                    continue
+                p = a + (b - a) * g + back * 0.45
+                with s.at(p, x=d, y=n):
+                    s.box((0, 0, -SLOT_H), (0.0011, 0.0036, SLOT_H * 2), "METAL", taper=0.0, tint=0.55)
+    # the slot runs on round the corner as a dark band, as far as the hub
+    c = corner(MID[2], 0)
+    side = unit(np.cross(c - e, (0, 0, 1)))
+    side = side if side[0] > 0 else -side
+    p0, p1, h = e - side * 0.0030, c - side * 0.0030, V(0, 0, 0.0132)
+    q = np.array([p0 - h, p1 - h, p1 + h, p0 + h])
+    s.add(q if newell(q).dot(side) > 0 else q[::-1], s.patch_uv("G1", 0.10, 0.02, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=0.55)
+    for m, w in ((0.06, 0.10), (0.18, 0.13)):
+        x0, x1 = e + (c - e) * m, e + (c - e) * (m + w)
+        q = np.array([x0 + V(0, 0, 0.0115), x1 + V(0, 0, 0.0115), x1 + V(0, 0, 0.0040), x0 + V(0, 0, 0.0040)]) - side * 0.0026
+        s.panes.append((q if -newell(q).dot(side) > 0 else q[[1, 0, 3, 2]], 1, 0.9))
+    # cheek end of the slot
+    q = np.array([pts[-1] + up, pts[-1] - up, pts[-1] - up + back * 1.6, pts[-1] + up + back * 1.6])
+    panel(s, q if newell(q)[0] < 0 else q[::-1], tint=0.5, along=(0, 0, 1))
+
+
+# -- hub, cheeks and guns ------------------------------------------------------
+
+
+def wheel(s, c, axis, r0, r1, n, z=0.0, first=0.0, arc=2 * math.pi, step=3, tint=1.0, light_n=None):
+    """Ring of separate wedge plates on a flat disc."""
+    axis = unit(axis)
+    a = unit(np.cross(axis, (0, 0, 1)))
+    b = np.cross(axis, a)
+    at = lambda t, r: V(c) + (a * math.cos(t) + b * math.sin(t)) * r
+    n = (light_n or max(3, n // 2)) if s.light else n
+    step = 2 if s.light else step
+    f = Face(s, [at(t, r1) for t in np.linspace(0, 2 * math.pi, 25)[:-1]], along=a)
+    for k in range(n):
+        ts = np.linspace(first + arc * k / n, first + arc * (k + 1) / n, step + 1)
+        q = f.flat([at(t, r1) for t in ts] + [at(t, r0) for t in ts[::-1]])
+        slab(s, f, q, z, low=z - 0.004, tint=tint * (1 + s.rng.normal(0, 0.04)))
+
+
+def drum(s, a, b, r, n=36, bands=1, tile="RIBS", tint=1.0):
+    """Short cylinder, plated in curved lengths."""
+    a, b = V(a), V(b)
+    d = unit(b - a)
+    x = unit(np.cross(d, (0, 0, 1) if abs(d[2]) < 0.9 else (0, 1, 0)))
+    y = np.cross(d, x)
+    k = 3 if not s.light else 2
+    for i in range(k):
+        t0, t1 = 2 * math.pi * i / k, 2 * math.pi * (i + 1) / k
+        f = Skin(s, lambda u, v: a + (b - a) * v + (x * math.cos(t0 + (t1 - t0) * u) + y * math.sin(t0 + (t1 - t0) * u)) * r, (2 * math.pi * r / n, 0), (a + b) / 2, res=(36, 4))
+        plated(s, f, size=0.07, busy=0.3, tint=tint)
+
+
+def hub(s):
+    drum(s, HUB + V(0, 0, 0), HUB + V(0.066, 0, 0), 0.068, n=30)
+    # stepped cheek: outer ring of wedges, a raised inner ring, then the gun drum
+    s.annulus(HUB + V(0.0640, 0, 0), (1, 0, 0), 0.020, 0.068, 28, "RIBS", tint=0.3)
+    wheel(s, HUB + V(0.0675, 0, 0), (1, 0, 0), 0.0445, 0.0678, 12)
+    s.lathe(HUB + V(0.064, 0, 0), (1, 0, 0), [(0, 0.0435, "METAL"), (0.0100, 0.0420, "METAL")], n=30, tint=0.8)
+    wheel(s, HUB + V(0.0745, 0, 0), (1, 0, 0), 0.0270, 0.0420, 8, first=0.2, tint=0.94)
+    s.lathe(HUB + V(0.070, 0, 0), (1, 0, 0), [(0, 0.0265, "RIBS"), (0.0070, 0.0265, "METAL"), (0.0085, 0.0240, "METAL")], n=26, tint=0.75)
+    wheel(s, HUB + V(0.0830, 0, 0), (1, 0, 0), 0.0120, 0.0240, 6, first=0.5)
+    s.lathe(HUB + V(0.078, 0, 0), (1, 0, 0), [(0, 0.0118, "METAL"), (0.0120, 0.0112, "METAL"), (0.0135, 0.0085, "METAL"), (0.0135, 0.0, "METAL")], n=18, tint=0.9)
+    # twin guns through the cheek, with heavy square shrouds towards the muzzle
+    for z in (-0.0082, 0.0082):
+        y = HUB[1]
+        x = 0.0960
+        s.box((x - 0.002, y - 0.006, z - 0.0055), (0.012, 0.034, 0.011), "METAL", taper=0.12, tint=0.9)
+        s.tube((x, y, z), (x, y + 0.072, z), 0.0026, n=10, cap0=True, tint=0.75)
+        s.tube((x, y + 0.004, z), (x, y + 0.030, z), 0.0040, 0.0034, n=10, tint=0.9)
+        with s.at((x, y + 0.072, z), x=(1, 0, 0), z=(0, 1, 0)):
+            s.box((0, 0, 0), (0.0082, 0.0082, 0.0400), "METAL", taper=0.10, tint=0.8, base=True)
+            s.box((0, 0, 0.0398), (0.0040, 0.0040, 0.0010), "METAL", taper=0.0, tint=0.1)
+        if not s.light:
+            for k in range(3):
+                s.box((x, y + 0.080 + 0.009 * k, z + (0.0040 if z > 0 else -0.0052)), (0.0050, 0.0042, 0.0012), "GRILLE", tint=0.5)
+    s.box((0.0935, HUB[1] - 0.014, -0.0125), (0.010, 0.018, 0.025), SECOND, taper=0.1)
+
+
+def guns(s):
+    # lower battery: two stacked pairs of long sleeved guns, clearly the stronger one
+    s.box((0, 0.394, -0.262), (0.034, 0.046, 0.022), SECOND, taper=0.08, base=True)
+    with s.at((0, 0.394, -0.262), x=(1, 0, 0), z=(0, 0, -1)):
+        s.box((0, 0, 0), (0.044, 0.030, 0.0080), "METAL", taper=0.15, tint=0.8)
+        s.box((0, -0.002, 0.0080), (0.012, 0.024, 0.0200), "METAL", taper=0.15, tint=0.7)
+    for x, z, y in ((0.0130, -0.2675, 0.466), (0.0215, -0.2835, 0.458)):
+        for sx in (-1, 1):
+            s.box((sx * x * 0.6, 0.388, z - 0.0030), (x * 1.1, 0.016, 0.006), "METAL", taper=0.05, tint=0.7, base=True)
+            s.tube((sx * x, 0.346, z), (sx * x, 0.404, z), 0.0056, 0.0052, n=12, cap0=True, tint=0.95)
+            s.tube((sx * x, 0.350, z), (sx * x, 0.356, z), 0.0064, n=12, cap0=True, tint=0.7)
+            s.tube((sx * x, 0.404, z), (sx * x, 0.424, z), 0.0040, n=10, tint=0.8)
+            s.tube((sx * x, 0.424, z), (sx * x, y - 0.012, z), 0.0026, n=8, tint=0.7)
+            s.tube((sx * x, y - 0.014, z), (sx * x, y, z), 0.0036, n=8, cap0=True, captint=0.2, tint=0.75)
+    # slim single gun on top
+    s.tube((0, 0.396, 0.249), (0, 0.396, 0.256), 0.012, 0.010, n=14, tint=0.8)
+    s.box((0, 0.394, 0.255), (0.013, 0.022, 0.0085), SECOND, taper=0.18)
+    s.tube((0, 0.402, 0.2600), (0, 0.430, 0.2620), 0.0032, n=8, tint=0.85)
+    s.tube((0, 0.430, 0.2620), (0, 0.468, 0.2650), 0.0019, n=8, tint=0.7)
+    s.mast((0.005, 0.386, 0.2620), 0.022)
+
+
+# -- body ----------------------------------------------------------------------
+
+
+def ring(y, w, top, low, flat=0.60):
+    """Cross section of a barrel: flat roof, sloped shoulder, upright side, chine and keel."""
+    h = top - low
+    half = [(w * flat, top), (w * 0.90, top - h * 0.13), (w, top - h * 0.34), (w, low + h * 0.30), (w * 0.80, low + h * 0.07), (w * 0.52, low)]
+    return np.array([(x, y, z) for x, z in half] + [(-x, y, z) for x, z in half[::-1]])
+
+
+def body(s):
+    # dark core that shows in the gaps between barrels
+    core = [ring(y, w - 0.010, top - 0.010, low + 0.010) for y, w, top, low in ((0.310, 0.050, 0.044, -0.040), (-0.405, 0.074, 0.054, -0.040))]
+    for i in range(12):
+        j = (i + 1) % 12
+        q = np.array([core[0][i], core[1][i], core[1][j], core[0][j]])
+        q = q if newell(q).dot(q.mean(0) - (core[0].mean(0) + core[1].mean(0)) / 2) > 0 else q[::-1]
+        s.add(q, s.patch_uv("G1", 0.1, 0.02, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=0.3)
+    for k, (y0, y1, w0, w1, top, low) in enumerate(BARRELS):
+        flat = 0.56 + 0.04 * k
+        # a turned-down front shoulder, the long flat sides, then a lip that hangs over the next barrel
+        rings = [ring(y0 + 0.005, w0 * 0.82, top - 0.0165, low + 0.010, flat), ring(y0 - 0.006, w0 * 0.965, top - 0.0045, low + 0.002, flat), ring(y0 - 0.020, w0 * 1.012, top, low, flat), ring(y1, w1, top - SAG, low, flat)]
+        L = y0 - y1
+
+        def look(i, j):
+            i = min(i, 10 - i) if i < 11 else 11
+            if i in (3, 4) and k < 4 and j == 2:  # behind the side rail
+                return dict(size=0.2, busy=0.2, tint=0.8)
+            if j < 2:
+                return dict(size=0.5 if j else 0.09, busy=0, tint=0.93 if j == 0 else 1.05)
+            if i == 1:
+                return dict(size=0.12, busy=1.2)
+            if i in (5, 11):
+                return dict(size=0.11, busy=0.9)
+            return dict(size=0.10, busy=1.3)
+
+        loft(s, rings, closed=True, look=look, along=(0, 1, 0))
+        # back lip: a thin edge and a dark return
+        a, b = rings[-1], ring(y1, w1 - 0.0065, top - SAG - 0.0065, low + 0.0065, flat)
+        for i in range(12):
+            j = (i + 1) % 12
+            q = np.array([a[i], a[j], b[j], b[i]])
+            panel(s, q if newell(q)[1] < 0 else q[::-1], tint=0.62, along=a[j] - a[i])
+        if s.light:
+            continue
+        # clusters of raised fittings on the upper shoulder, as on the Harbinger
+        for sx in (-1, 1):
+            for _ in range(2 if k else 1):
+                y = s.rng.uniform(y1 + L * 0.2, y0 - L * 0.25)
+                f = (y0 - y) / L
+                w = w0 + (w1 - w0) * f
+                h = top - low
+                p0, p1 = V(w * 0.90, y, top - h * 0.13), V(w, y, top - h * 0.34)
+                m, n = (p0 + p1) / 2, unit(V((p0 - p1)[2], 0, (p1 - p0)[0]))
+                with s.at(m * V(sx, 1, 1), x=(0, 1, 0), z=n * V(sx, 1, 1)):
+                    for _ in range(9):
+                        a_, b_ = s.rng.uniform(-0.013, 0.013), s.rng.uniform(-0.0055, 0.0055)
+                        s.box((a_, b_, 0), (s.rng.uniform(0.002, 0.008), s.rng.uniform(0.0012, 0.0030), s.rng.uniform(0.0010, 0.0022)), SECOND, tint=0.9)
+
+
+def fairings(s):
+    """Raised back plates, red over grey, standing on struts above a deep shadow."""
+    for k, (y0, y1, w, z0, z1, under) in enumerate(FAIRINGS):
+        def cut(y, wide, crest, base, flat=0.62):
+            h = crest - base
+            half = [(wide * flat, crest), (wide * 0.93, crest - h * 0.34), (wide, base + h * 0.16), (wide * 0.96, base)]
+            return np.array([(x, y, z) for x, z in half] + [(-x, y, z) for x, z in half[::-1]])
+
+        # nose drops in two flat steps; the tail is cut off square
+        L = y0 - y1
+        rings = [cut(y0, w * 0.62, under + 0.0060, under - 0.0030), cut(y0 - 0.012, w * 0.84, z0 - 0.0140, under - 0.001), cut(y0 - 0.030, w * 0.96, z0 - 0.0040, under), cut(y0 - 0.054, w, z0, under), cut(y0 - L * 0.60, w, z0 * 0.5 + z1 * 0.5 + 0.002, under), cut(y1 + 0.012, w * 0.99, z1 + 0.001, under), cut(y1, w * 0.93, z1 - 0.006, under + 0.002)]
+
+        def look(i, j):
+            side = min(i, 6 - i)
+            red = j < 3 or (j == 3 and side >= 2) or (side == 3 and (k == 2 or j == 5))
+            if side == 0:
+                return dict(size=0.09, busy=0.3, tint=0.85)
+            return dict(coat=COAT if red else s.coat, size=0.12 if j > 2 else 0.20, busy=0.9 if j > 2 else 0.2)
+
+        # columns run over the top, so walk them from port base to starboard base
+        R = [r[[4, 5, 6, 7, 0, 1, 2, 3]] for r in rings]
+        loft(s, R, look=look, along=(0, 1, 0))
+        for r, sg in ((R[0], 1), (R[-1], -1)):
+            face(s, r if newell(r)[1] * sg > 0 else r[::-1], size=0.09, along=(1, 0, 0), busy=0.8, tint=0.8)
+        low = np.array([p for r in R for p in (r[0],)] + [r[-1] for r in R[::-1]])
+        low[:, 2] = under - 0.0002
+        s.add(low if newell(low)[2] < 0 else low[::-1], s.patch_uv("G0", 0.1, 0.1, np.stack([np.clip(0.5 + low[:, 0] / 0.1, 0, 1), (low[:, 1] - low[:, 1].min()) / np.ptp(low[:, 1])], 1)), tint=0.35)
+        # struts and conduits in the gap
+        for sx in (-1, 1):
+            for y in np.linspace(y0 - 0.03, y1 + 0.02, max(2, int(L / 0.035))):
+                s.box((sx * w * 0.70, y, under - 0.012), (0.0075, 0.0055, 0.0125), "METAL", taper=0.0, tint=0.55)
+            if not s.light:
+                s.pipe([(sx * w * 0.86, y0 - 0.02, under - 0.0025), (sx * w * 0.86, y1 + 0.01, under - 0.0025)], 0.0012, n=6, tint=0.6)
+        if not s.light:
+            for y in (y0 - L * 0.42, y0 - L * 0.80):  # cream repair panels and twin louvres
+                z = z0 + (z1 - z0) * (y0 - y) / L
+                with s.at((0.008 * (1 if k % 2 else -1), y, z + 0.0006)):
+                    s.box((0, 0, 0), (0.0130, 0.0085, 0.0014), CREAM, taper=0.06)
+                    s.box((0.020 * (-1 if k % 2 else 1), 0.004, 0), (0.0075, 0.0140, 0.0016), SECOND, taper=0.08)
+    s.dish((0.0, -0.150, 0.1035), 0.0085, aim=(0.4, 0.5, 0.7))
+    s.mast((0.014, -0.395, 0.0850), 0.030)
+    s.ballgun((0.0, 0.150, 0.0975), s=0.8)
+    s.ballgun((0.0, -0.300, 0.0935), s=0.8, fwd=(0, -1, 0))
+
+
+def rail(s):
+    """Slotted rail from the cheek to the arms, two lips over a run of machinery."""
+    o = [(0.048, 0.316), (0.048, -0.020), (0.0770, -0.020), (0.0745, 0.120), (0.0700, 0.300), (0.0660, 0.316)]
+    t, b = edge(s, o, 0.0045, -0.0145, lips=0.0052, inset=0.0065, open_edges=(0,), windows=0.45, buttress=0.050, busy=1.0)
+    face(s, t, size=0.10, busy=1.0)
+    face(s, b, size=0.12, busy=0.5)
+    # swept arm, a flat slotted beam reaching into the mouth of the pod
+    o = [(0.050, 0.060), (0.050, -0.120), (0.150, -0.262), (0.156, -0.150), (0.133, -0.062), (0.080, 0.056)]
+    t, b = edge(s, o, (0.0190, -0.300, 0), (0.0040, -0.300, 0), lips=0.0040, inset=0.0062, open_edges=(0,), windows=0.3, buttress=0.04, busy=1.2)
+    face(s, t, [((0.062, 0.062), (0.128, -0.120)), ((0.050, -0.030), (0.150, -0.140))], size=0.08, busy=1.0)
+    face(s, b, [((0.066, 0.060), (0.130, -0.150))], size=0.10, busy=0.4)
+
+
+def inner_drive(s):
+    """Round drive tucked under the shoulder, between hull and pod."""
+    a, b = V(0.080, -0.215, 0.000), V(0.080, -0.448, -0.005)
+    d = unit(b - a)
+    s.tube(a + V(0, 0.030, 0), a, 0.010, 0.0232, n=18, tiles="METAL", tint=0.85)
+    drum(s, a, a + d * 0.090, 0.0238, n=20)
+    s.lathe(a + d * 0.090, d, [(0, 0.0238, "METAL"), (0.002, 0.0205, "RIBS"), (0.012, 0.0205, "RIBS"), (0.014, 0.0245, "METAL")], n=22, tint=0.6)
+    drum(s, a + d * 0.104, a + d * 0.196, 0.0250, n=20)
+    s.lathe(a + d * 0.196, d, [(0, 0.0250, "METAL"), (0.003, 0.0225, "METAL"), (0.040, 0.0205, "RIBS")], n=22, tint=0.7)
+    s.engine((0.080, -0.476, -0.006), 0.0165, 0.036, n=20, plume=0.8)
+    # saddle that ties it to the hull
+    for y in (-0.262, -0.352):
+        s.box((0.074, y, 0.016), (0.030, 0.020, 0.012), SECOND, taper=0.12)
+        s.box((0.080, y, 0.0275), (0.014, 0.012, 0.0030), "METAL", taper=0.15, tint=0.7)
+
+
+# -- side pods -----------------------------------------------------------------
+
+
+TILT = -22
+
+
+def hexagon(c, rx, rz, rake=0.0, k=0.60):
+    """Flat eight sided section, wide and low, dropping away outboard."""
+    a = math.radians(TILT)
+    q = [(1, 0.28), (k, 1), (-k, 1), (-1, 0.28), (-1, -0.28), (-k, -1), (k, -1), (1, -0.28)]
+    out = []
+    for x, z in q:
+        x, z = x * rx, z * rz
+        p = V(c[0] + x * math.cos(a) - z * math.sin(a), c[1], c[2] + x * math.sin(a) + z * math.cos(a))
+        p[1] += rake * (p[2] - c[2])
+        out.append(p)
+    return np.array(out)
+
+
+def pod(s):
+    sec = [((0.146, -0.082, -0.0345), 0.049, 0.0285, 1.0), ((0.147, -0.100, -0.0350), 0.056, 0.0345, 0.95), ((0.148, -0.128, -0.0365), 0.0575, 0.0360, 0.8),
+           ((0.148, -0.158, -0.0375), 0.0575, 0.0365, 0.55), ((0.148, -0.270, -0.0400), 0.0575, 0.0370, 0.10), ((0.146, -0.372, -0.0395), 0.0560, 0.0350, 0.0)]
+    R = [hexagon(c, rx, rz, rk) for c, rx, rz, rk in sec]
+
+    def look(i, j):
+        if j < 2:
+            return dict(coat=COAT, size=0.09, busy=0.4)
+        if j == 2:
+            return dict(coat=CREAM if i in (0, 1, 2, 7, 3) else COAT, size=0.2, busy=0.0)
+        broad = i in (1, 5)
+        return dict(size=0.115, busy=1.3 if broad else 0.8)
+
+    loft(s, R, closed=True, look=look, along=(0, 1, 0))
+    # mouth: a thick lip, then a dark throat full of machinery round the arm
+    (c, rx, rz, rk) = sec[0]
+    lip, back = hexagon(c, rx - 0.009, rz - 0.009, rk), hexagon((c[0], c[1] - 0.085, c[2]), rx - 0.012, rz - 0.011, 0.3)
+    for i in range(8):
+        j = (i + 1) % 8
+        q = np.array([R[0][i], R[0][j], lip[j], lip[i]])
+        with s.painted():
+            panel(s, q if newell(q)[1] > 0 else q[::-1], along=R[0][j] - R[0][i])
+        q = np.array([lip[i], lip[j], back[j], back[i]])
+        m = (lip.mean(0) + back.mean(0)) / 2
+        q = q if newell(q).dot(m - q.mean(0)) > 0 else q[::-1]
+        s.add(q, s.patch_uv("G1", 0.03, 0.08, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=0.6)
+        if not s.light:
+            s.greeble(q, 14, size=(0.003, 0.012), height=(0.001, 0.0035), tiles=MECH, margin=0)
+    s.add(back if newell(back)[1] > 0 else back[::-1], s.patch_uv("G0", 0.08, 0.05, np.clip((back[:, [0, 2]] - back[:, [0, 2]].min(0)) / np.ptp(back[:, [0, 2]], axis=0), 0, 1)), tint=0.6)
+    # the two arms of the mount, clear to see in the open mouth
+    a = math.radians(TILT)
+    u, up = V(math.cos(a), 0, math.sin(a)), V(-math.sin(a), 0, math.cos(a))
+    for e, h in ((-0.012, 0.003), (0.016, 0.000)):
+        p = V(c) + u * e + up * h
+        s.tube(p + V(0, 0.030, 0) - u * 0.010, p + V(0, -0.085, 0), 0.0062, n=12, cap0=True, tint=0.85)
+        s.tube(p + V(0, 0.014, 0) - u * 0.0045, p + V(0, 0.004, 0) - u * 0.0015, 0.0080, n=12, cap0=True, tint=0.6)
+    for x in (-0.030, 0.034):  # lamps just inside the lip
+        s.lamp(V(c) + u * x + up * 0.010 + V(0, -0.006, 0), up=(0, 1, 0), kind="guide", size=0.0011)
+    # dark ribbed tail, stepping down to the slot of the drive
+    tail = [hexagon((0.146, -0.372, -0.0395), 0.0510, 0.0305), hexagon((0.143, -0.420, -0.0370), 0.0490, 0.0275), hexagon((0.139, -0.462, -0.0340), 0.0440, 0.0205)]
+    q = np.array(R[-1])
+    for i in range(8):
+        j = (i + 1) % 8
+        w = np.array([R[-1][i], R[-1][j], tail[0][j], tail[0][i]])
+        panel(s, w if newell(w)[1] < 0 else w[::-1], tint=0.6, along=w[1] - w[0])
+        for r0, r1 in zip(tail, tail[1:]):
+            w = np.array([r0[i], r0[j], r1[j], r1[i]])
+            w = w if newell(w).dot(w.mean(0) - r0.mean(0)) > 0 else w[::-1]
+            s.add(w, s.patch_uv("G1", 0.04, 0.04, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=0.5)
+    n = 9 if not s.light else 4
+    for k in range(n):  # hoops
+        f = (k + 0.5) / n
+        r0 = tail[0] * (1 - f) + tail[-1] * f if f > 1 else (tail[0] * (1 - 2 * f) + tail[1] * 2 * f if f < 0.5 else tail[1] * (2 - 2 * f) + tail[2] * (2 * f - 1))
+        hoop(s, r0, 0.0022, 0.0030)
+    s.engine((0.138, -0.478, -0.0325), 0.0130, 0.034, outlet=("slot", 3.0), up=(0.38, 0, 1), plume=0.8)
+    # deck gear on the pod's back
+    roof = lambda x, y: V(0.148, y, -0.040) + u * x + up * 0.0368
+    for x, y, sc in ((-0.012, -0.205, 0.9), (0.016, -0.290, 0.8)):
+        s.ballgun(roof(x, y), up=up, fwd=(0, 1, 0), s=sc)
+
+
+def hoop(s, r, out, wide):
+    """Rib that follows a closed section."""
+    c = r.mean(0)
+    big = np.array([p + unit(p - c) * out for p in r])
+    y = V(0, wide / 2, 0)
+    for i in range(len(r)):
+        j = (i + 1) % len(r)
+        for q in ([big[i] + y, big[j] + y, big[j] - y, big[i] - y], [r[i] + y, r[j] + y, big[j] + y, big[i] + y], [r[i] - y, r[j] - y, big[j] - y, big[i] - y]):
+            q = np.array(q)
+            n = newell(q)
+            ref = q.mean(0) - (r[i] + r[j]) / 2 if abs(n[1]) > 0.7 else q.mean(0) - c
+            q = q if n.dot(ref) > 0 else q[::-1]
+            s.add(q, s.patch_uv("METAL", 0.02, wide, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=0.7)
+
+
+# -- belly and stern -----------------------------------------------------------
+
+
+def belly(s):
+    """Slung cargo pod with a red mouth, open to the front."""
+    def cut(y, w, top, low):
+        h = top - low
+        half = [(w * 0.72, top), (w, top - h * 0.30), (w, low + h * 0.34), (w * 0.62, low)]
+        return np.array([(x, y, z) for x, z in half] + [(-x, y, z) for x, z in half[::-1]])
+
+    R = [cut(0.118, 0.034, -0.040, -0.0740), cut(0.104, 0.0375, -0.036, -0.0790), cut(0.076, 0.0385, -0.034, -0.0805), cut(-0.080, 0.0385, -0.034, -0.0790), cut(-0.150, 0.0300, -0.034, -0.0560)]
+    loft(s, R, closed=True, look=lambda i, j: None if i == 7 else dict(coat=COAT if j < 2 else s.coat, size=0.08, busy=0.4 if j < 2 else 1.1), along=(0, 1, 0))
+    lip, back = cut(0.117, 0.0275, -0.046, -0.0685), cut(0.060, 0.0265, -0.047, -0.0670)
+    for i in range(8):
+        j = (i + 1) % 8
+        q = np.array([R[0][i], R[0][j], lip[j], lip[i]])
+        with s.painted():
+            panel(s, q if newell(q)[1] > 0 else q[::-1], along=q[1] - q[0])
+        q = np.array([lip[i], lip[j], back[j], back[i]])
+        q = q if newell(q).dot((lip.mean(0) + back.mean(0)) / 2 - q.mean(0)) > 0 else q[::-1]
+        s.add(q, s.patch_uv("G1", 0.03, 0.05, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=0.6)
+    s.add(back if newell(back)[1] > 0 else back[::-1], s.region_uv("HANGAR", np.clip(np.stack([0.5 + back[:, 0] / 0.056, 0.5 - (back[:, 2] + 0.057) / 0.024], 1), 0, 1)), tint=0.8)
+    s.bay_point(np.array([(0.0265, 0.117, -0.0675), (-0.0265, 0.117, -0.0675), (-0.0265, 0.117, -0.0475), (0.0265, 0.117, -0.0475)]), V(0, 1, 0))
+    r = R[-1]
+    face(s, r if newell(r)[1] < 0 else r[::-1], size=0.05, along=(1, 0, 0), tint=0.7)
+    with s.mirrored():
+        s.ballgun((0.030, 0.205, -0.0415), up=(0, 0, -1), s=0.8)
+        s.ballgun((0.026, -0.230, -0.0440), up=(0, 0, -1), s=0.8)
+    s.dock((0, 0.010, -0.0803), 0.0100, (0, 0, -1))
+
+
+def transom(s):
+    """Wide flat stern between the drives: a deep framed recess with lit machinery decks."""
+    y0, y1, w0, w1, top, low = BARRELS[-1]
+    outer = ring(y1, w1 - 0.0065, top - SAG - 0.0065, low + 0.0065, 0.72)
+    back = outer.copy()
+    back[:, 1] += 0.020
+    for i in range(12):
+        j = (i + 1) % 12
+        q = np.array([outer[i], outer[j], back[j], back[i]])
+        q = q if newell(q).dot(outer.mean(0) - q.mean(0)) > 0 else q[::-1]
+        s.add(q, s.patch_uv("S0", 0.04, 0.02, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=0.45)
+    s.add(back if newell(back)[1] < 0 else back[::-1], s.patch_uv("G1", 0.12, 0.08, np.clip((back[:, [0, 2]] - back[:, [0, 2]].min(0)) / np.ptp(back[:, [0, 2]], axis=0), 0, 1)), tint=0.55)
+    y = y1 + 0.020
+    for z0, z1, w in ((0.0360, 0.0215, 0.052), (0.0140, -0.0010, 0.058), (-0.0085, -0.0235, 0.050)):
+        a0, a1, b1, b0 = V(-w, y - 0.002, z0), V(w, y - 0.002, z0), V(w, y - 0.002, z1), V(-w, y - 0.002, z1)
+        trench(s, a0, a1, b1, b0, V(0, -1, 0), 0.009, windows=0.9, busy=1.0, buttress=0.022)
+    for z in (0.0180, -0.0050):  # two full width beams
+        q = [(-0.064, y, z + 0.002), (0.064, y, z + 0.002), (0.064, y, z - 0.002), (-0.064, y, z - 0.002)]
+        s.box((0, y - 0.006, z - 0.0020), (0.128, 0.015, 0.0040), SECOND, taper=0.02, base=True)
+    s.dock((0, y1 + 0.006, 0.0065), 0.0085, (0, -1, 0), along=(0, 0, 1))
+    for sx in (-1, 1):
+        s.lamp((sx * 0.052, y1 - 0.0005, 0.041), up=(0, -1, 0), kind="beacon", size=0.0014)

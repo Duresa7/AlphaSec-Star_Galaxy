@@ -149,6 +149,7 @@ const FRAGMENT = /* glsl */ `
     float neck = uJet.x * (1.0 - 0.7 * u) * mix(1.0, 0.70 + 0.30 * cos(phase), uJet.z * 0.8);
     float core = exp(-pow(rho / neck, 2.0 * uFill)) * exp(-out_ / (vEngine.y * uJet.y));
     core *= 1.0 + uJet.z * 2.6 * knot + 0.5 * n;
+    core *= smoothstep(1.0, 0.45, u); // a wide outlet must not end in a square edge
     float throat = exp(-(z + vEngine.x) * 2.2) * smoothstep(0.8, 0.2 + 0.5 * (1.0 - 1.0 / uFill), rho);
     // A centre body leaves a dark middle that the gas closes over further out.
     float shut = vCoreB.w * (1.0 - smoothstep(0.0, 5.5, z));

@@ -1,7 +1,15 @@
 {
+  "full/republic_frigate": {
+    "triangles": 86126,
+    "bytes": 3650448
+  },
   "full/sith_dreadnought": {
     "triangles": 115942,
     "bytes": 3818416
+  },
+  "light/republic_frigate": {
+    "triangles": 22592,
+    "bytes": 924628
   },
   "light/sith_dreadnought": {
     "triangles": 24364,
@@ -10,10 +18,6 @@
   "shape/interdictor_cruiser": {
     "triangles": 7718,
     "bytes": 88856
-  },
-  "shape/republic_frigate": {
-    "triangles": 7876,
-    "bytes": 100460
   },
   "shape/terminus_destroyer": {
     "triangles": 10112,

@@ -40,11 +40,13 @@ const PAINT_SCALE = 4; // plating.py stores a quarter of the repeat, so it fits 
 // Paint for the large plates. It repeats, so it needs no space for tiles.
 const PAINT = { base: 82, normal: 84, orm: 76 };
 const maps = {};
-function paint(scheme, detail) {
-  maps[`${scheme}/paint/${detail}`] ??= Promise.all(
+function paint(scheme, detail, sheet) {
+  maps[`${scheme}/${sheet}/${detail}`] ??= Promise.all(
     Object.entries(PAINT).map(async ([kind, quality]) => {
-      const size = (kind === 'orm' ? 1024 : 2048) / (detail === 'light' ? 4 : 1);
-      const image = sharp(path.join(atlasDir, `${scheme}_paint_${kind}.png`));
+      // The accent coat covers less of the ship, so only its colour is kept at full size.
+      const small = kind === 'orm' || (sheet === 'coat' && kind === 'normal');
+      const size = (small ? 1024 : 2048) / (detail === 'light' ? 4 : 1);
+      const image = sharp(path.join(atlasDir, `${scheme}_${sheet}_${kind}.png`));
       return [
         kind,
         await image
@@ -54,7 +56,7 @@ function paint(scheme, detail) {
       ];
     }),
   ).then(Object.fromEntries);
-  return maps[`${scheme}/paint/${detail}`];
+  return maps[`${scheme}/${sheet}/${detail}`];
 }
 
 function atlas(scheme, detail) {
@@ -119,10 +121,11 @@ async function pack(name) {
           'KHR_materials_emissive_strength',
           strength.createEmissiveStrength().setEmissiveStrength(1.6),
         );
-    } else if (material.getName() === 'plates') {
-      const set = await paint(info.scheme, info.detail);
+    } else if (['plates', 'accent'].includes(material.getName())) {
+      const sheet = material.getName() === 'plates' ? 'paint' : 'coat';
+      const set = await paint(info.scheme, info.detail, sheet);
       const map = (kind) =>
-        doc.createTexture(`paint_${kind}`).setImage(set[kind]).setMimeType('image/webp');
+        doc.createTexture(`${sheet}_${kind}`).setImage(set[kind]).setMimeType('image/webp');
       const [base, orm] = [map('base'), map('orm')];
       material
         .setBaseColorTexture(base)

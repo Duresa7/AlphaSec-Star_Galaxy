@@ -103,6 +103,23 @@ SCHEMES = {
     ),
 }
 
+# Each ship has its own paint, so no two hulls share plate marks, wear or trim. "style"
+# says how its large sheet is drawn (see draw_styled) and "coat" is its second paint.
+# The Harrower wears "sith" as it is.
+SCHEMES["hammerhead"] = {
+    **SCHEMES["republic"],
+    # weathered ivory over grey, with brick red and a few cream replacement panels
+    "base": (0.80, 0.785, 0.735),
+    "second": (0.60, 0.60, 0.585),
+    "accent": (0.80, 0.475, 0.375),
+    "accent2": (0.84, 0.76, 0.56),
+    "metal": (0.70, 0.70, 0.68),
+    "window2": (0.16, 0.50, 1.0),
+    "seed": 41,
+    "style": dict(blocks=(26, 120, 900, 0.90, 1.07), dashes=(150, 24, 260, 3, 9, 0.74, 1.13), across=(20, 30, 160, 4, 9, 0.80, 1.08), seams=5, covers=5, rivets=2, scratches=9, patches=5, soot=0.85, wear=0.8),
+    "coat": dict(blocks=(16, 200, 1100, 0.90, 1.06), dashes=(90, 30, 300, 3, 8, 0.72, 1.10), across=(10, 30, 120, 4, 8, 0.78, 1.0), seams=3, covers=2, rivets=1, scratches=12, soot=0.8, wear=1.0, worn=-0.05, fade=0.02),
+}
+
 
 # --------------------------------------------------------------------------
 # helpers
@@ -584,9 +601,10 @@ def shade(t, s, wear=1.0):
 
     # accent paint is sprayed over the hull colour and has worn through
     chip_field = mid * 0.55 + fine * 0.28 + big * 0.35
-    exposed = smoothstep(1.35, 1.6, chip_field + (edge * 1.5 + line * 0.8) * wear)
+    worn = s.get("worn", 0.0)
+    exposed = smoothstep(1.35 - worn, 1.6 - worn, chip_field + (edge * 1.5 + line * 0.8) * wear)
     paint = t.accent * (1 - exposed * 0.95)
-    fade = 1 + 0.07 * big[..., None]
+    fade = 1 + s.get("fade", 0.07) * big[..., None]
     col = col * (1 - paint[..., None]) + np.array(s["accent"], np.float32) * fade * paint[..., None]
 
     # chips through the hull coat to undercoat, a few to bare metal
@@ -606,7 +624,7 @@ def shade(t, s, wear=1.0):
     col *= v[..., None]
 
     # oil and soot streaks run fore and aft
-    grime = np.clip(smoothstep(0.7, 2.6, streak + 0.4 * big) * 0.34 + cavity * 0.25, 0, 0.7)
+    grime = np.clip(smoothstep(0.7, 2.6, streak + 0.4 * big) * 0.34 * s.get("soot", 1.0) + cavity * 0.25, 0, 0.7)
     over(grime * (1 - 0.4 * t.mech), s["grime"])
 
     if "patina" in s:
@@ -657,6 +675,8 @@ def draw_region(name, index, fine=False):
     """Draw and shade one atlas region at full size."""
     s = SCHEMES[name]
     key, (x, y, w, h) = list(REGIONS.items())[index]
+    if key == "A1" and "accent2" in s:  # a second, lighter accent such as replaced panels
+        s = {**s, "accent": s["accent2"]}
     t = Tile(w, h, np.random.default_rng(s["seed"] * 100 + index))
     if fine:
         draw_plates(t, *FINE_TILES[key], "accent" if key[0] == "A" else None)
@@ -742,6 +762,100 @@ def draw_paint(name):
     return {"base": c, "normal": nrm * 0.5 + 0.5, "orm": down(np.stack([o, r, m], -1), 2)}
 
 
+def draw_styled(name, which):
+    """A ship's own seamless sheet. V runs fore and aft on the hull.
+
+    blocks   (count, shortest, longest, darkest, lightest) areas of slightly different tone
+    dashes   (count, shortest, longest, thinnest, thickest, darkest, lightest) marks along V
+    across   the same, running the other way
+    diagonal the same, at `angle` degrees from V
+    seams, covers, rivets, scratches, patches   how many of each
+    hammer   depth of a beaten surface; scales draws rows of overlapping leaves
+    soot, wear, worn   grime, chipped edges, and accent paint worn through
+    """
+    s = SCHEMES[name]
+    y = s["style"] if which == "paint" else s["coat"]
+    s = {**s, "soot": y.get("soot", 1.0), "worn": y.get("worn", 0.0), "fade": y.get("fade", 0.07), "second": s.get("accent2", s["second"])}
+    rng = np.random.default_rng(s["seed"] * 100 + (77 if which == "paint" else 78))
+    t = Tile(SIZE, SIZE, rng)
+    n = t.w
+
+    def box(x, y0, w, h, **kw):
+        """A rectangle that wraps round the edges of the sheet."""
+        x, y0, w, h = int(x) % n, int(y0) % n, max(1, int(w)), max(1, int(h))
+        for a0, a1 in ((x, min(x + w, n)), (0, x + w - n)):
+            for b0, b1 in ((y0, min(y0 + h, n)), (0, y0 + h - n)):
+                if a1 > a0 and b1 > b0:
+                    t.rect(a0, b0, a1, b1, **kw)
+
+    def frame(x, y0, w, h, sides, width, **kw):
+        for i in sides:
+            box(*((x, y0, w, width), (x, y0, width, h), (x + w - width, y0, width, h), (x, y0 + h - width, w, width))[i], **kw)
+
+    count, lo, hi, dark, pale = y["blocks"]
+    for _ in range(count * 3):
+        w, h = np.exp(rng.uniform(np.log(lo), np.log(hi), 2))
+        box(*rng.uniform(0, n, 2), w, h, val=("*", rng.uniform(dark, pale)))
+    if "hammer" in y:
+        t.z += y["hammer"] * (noise((n, n), rng, 34) + 0.6 * noise((n, n), rng, 17))
+    for r0 in range(y.get("scales", 0)):  # rows of leaves, each lying over the next
+        size = n / y["scales"]
+        for c0 in range(y["scales"]):
+            v, x0 = 1 + rng.normal(0, 0.045), (c0 + 0.5 * (r0 % 2)) * size
+            box(x0, r0 * size, size, size, val=("*", v), z=("+", rng.uniform(-0.5, 0.5)))
+            frame(x0, r0 * size, size, size, (0, 1), 5, z=("+", -2.6), line=0.8)
+            box(x0 + 8, r0 * size + 6, size - 16, 5, val=("*", 1.12))
+    for key, flip in (("dashes", False), ("across", True)):
+        if key not in y:
+            continue
+        count, lo, hi, thin, thick, dark, pale = y[key]
+        for _ in range(count):  # in loose groups, as if left by work crews
+            cx, cy = rng.uniform(0, n, 2)
+            for _ in range(int(rng.integers(2, 9))):
+                l, w = np.exp(rng.uniform(np.log(lo), np.log(hi))), rng.uniform(thin, thick)
+                dx, dy = rng.normal(0, 110 if not flip else 150), rng.normal(0, 150 if not flip else 110)
+                v = rng.uniform(dark, 0.94) if rng.random() < 0.6 else rng.uniform(1.0, max(pale, 1.0))
+                box(cx + dx, cy + dy, *((l, w) if flip else (w, l)), val=("*", v), z=("+", rng.choice([-0.7, 0.0, 0.5])))
+    if "diagonal" in y:
+        count, lo, hi, thin, thick, dark, pale = y["diagonal"]
+        for _ in range(count):
+            a = np.radians(y["angle"] * rng.choice([-1, 1]))
+            l, w, (x, y0) = rng.uniform(lo, hi), rng.uniform(thin, thick), rng.uniform(0, n, 2)
+            d = np.arange(0, l, 0.7)
+            for e in np.arange(0, w, 0.7):
+                i = ((y0 + d * np.cos(a) - e * np.sin(a)).astype(int) % n, (x + d * np.sin(a) + e * np.cos(a)).astype(int) % n)
+                t.z[i] = -2.0
+                t.line[i] = np.maximum(t.line[i], 0.7 if w < 5 else 0.25)
+    for _ in range(y.get("patches", 0)):  # panels replaced from another ship's stores
+        w, h = rng.uniform(70, 170), rng.uniform(110, 330)
+        x, y0 = rng.uniform(0, n, 2)
+        box(x, y0, w, h, second=0.9, z=("+", 1.4))
+        frame(x - 3, y0 - 3, w + 6, h + 6, range(4), 3, z=("+", -2.0), line=0.8)
+    for _ in range(y["seams"] * 6):
+        w, h = rng.uniform(260, 1700, 2)
+        frame(*rng.uniform(0, n, 2), w, h, rng.permutation(4)[: int(rng.integers(1, 4))], 3, z=("+", -2.2), line=0.8)
+    for _ in range(y["covers"] * 6):
+        w, h = rng.uniform(46, 200, 2)
+        x, y0 = rng.uniform(0, n, 2)
+        box(x, y0, w, h, val=("*", rng.uniform(0.90, 1.05)))
+        frame(x, y0, w, h, range(4), 2, z=("+", -2.0), line=0.9)
+        if rng.random() < 0.35:
+            for k in np.arange(12, h - 12, 11):
+                box(x + 9, y0 + k, w - 18, 5, z=("+", -2.5), line=0.6)
+    for _ in range(y["rivets"] * 9):
+        x, y0, up = *rng.uniform(0, n, 2), rng.random() < 0.5
+        for k in range(int(rng.integers(8, 34))):
+            box(x + (0 if up else k * 17), y0 + (k * 17 if up else 0), 4, 4, z=("+", 1.3))
+    for _ in range(y["scratches"] * 6):
+        box(*rng.uniform(0, n, 2), 2, rng.uniform(30, 260), val=("*", 1.16), z=("+", -0.5))
+    if which == "coat":
+        t.accent[:] = 1.0
+    c, z, rough, m, o, _ = shade(t, s, wear=y["wear"])
+    c, z, rough, m, o = (down(a) for a in (c, z, rough, m, o))
+    nrm = normal_from(blur(z, 0.7), 0.5)
+    return {"base": c, "normal": nrm * 0.5 + 0.5, "orm": down(np.stack([o, rough, m], -1), 2)}
+
+
 def assemble(parts):
     maps = [np.zeros((SIZE, SIZE, 3), np.float32) for _ in range(4)]
     for (x, y, w, h), part in zip(REGIONS.values(), parts):
@@ -772,13 +886,23 @@ def write_png(path, a):
         f.write(chunk(b"IEND", b""))
 
 
+def sheets_only(out, names):
+    """Redraw just the large sheets, for tuning a ship's paint."""
+    jobs = [(n, w) for n in names for w in ("paint", "coat") if w == "paint" or "coat" in SCHEMES[n]]
+    with ProcessPoolExecutor() as pool, ThreadPoolExecutor(8) as writers:
+        for (n, w), maps in zip(jobs, pool.map(draw_styled, *zip(*jobs))):
+            for k, img in maps.items():
+                writers.submit(write_png, os.path.join(out, f"{n}_{w}_{k}.png"), img)
+
+
 def main(out, names):
     os.makedirs(out, exist_ok=True)
     with ProcessPoolExecutor(min(14, max(2, (os.cpu_count() or 4) // 2))) as pool, ThreadPoolExecutor(12) as writers:
         jobs = {n: [pool.submit(draw_region, n, i) for i in range(len(REGIONS))] for n in names}
         keys = list(REGIONS)
         fine = {n: {i: pool.submit(draw_region, n, i, True) for i, k in enumerate(keys) if k in FINE_TILES} for n in names}
-        sheets = {n: pool.submit(draw_paint, n) for n in names}
+        sheets = {n: pool.submit(draw_styled, n, "paint") if "style" in SCHEMES[n] else pool.submit(draw_paint, n) for n in names}
+        coats = {n: pool.submit(draw_styled, n, "coat") for n in names if "coat" in SCHEMES[n]}
         for n, fs in jobs.items():
             parts = [f.result() for f in fs]
             sharp = [fine[n][i].result() if i in fine[n] else q for i, q in enumerate(parts)]
@@ -787,8 +911,11 @@ def main(out, names):
                     writers.submit(write_png, os.path.join(out, f"{label}_{k}.png"), img)
             for k, img in sheets[n].result().items():
                 writers.submit(write_png, os.path.join(out, f"{n}_paint_{k}.png"), img)
+            for k, img in (coats[n].result() if n in coats else {}).items():
+                writers.submit(write_png, os.path.join(out, f"{n}_coat_{k}.png"), img)
             print("atlas", n, flush=True)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2:] or list(SCHEMES))
+    draw = sheets_only if os.environ.get("ONLY") == "sheets" else main
+    draw(sys.argv[1], sys.argv[2:] or list(SCHEMES))
