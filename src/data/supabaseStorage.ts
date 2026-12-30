@@ -1,3 +1,4 @@
+import { starSystems } from './galaxyData';
 import * as THREE from 'three';
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
@@ -141,6 +142,7 @@ export interface DbFleet {
 }
 
 export function dbToSystem(row: DbSystem): StarSystem {
+  const base = starSystems.find((system) => system.id === row.id);
   const planets: Planet[] =
     Array.isArray(row.planets) && row.planets.length > 0
       ? row.planets.map((p, i) => ({
@@ -180,11 +182,11 @@ export function dbToSystem(row: DbSystem): StarSystem {
     name: row.name,
     position: new THREE.Vector3(row.position_x, row.position_y, row.position_z),
     faction: planets[0]?.faction || 'neutral',
-    starType: 'white',
-    importance: 'minor',
+    starType: base?.starType ?? 'white',
+    importance: base?.importance ?? 'minor',
     description: planets[0]?.description || `Custom planet: ${row.name}`,
-    region: 'unknown_regions',
-    isCustom: true,
+    region: base?.region ?? 'unknown_regions',
+    isCustom: !base,
     customColor: row.custom_color || '#FFFFFF',
     markerSize: row.marker_size ?? undefined,
     planets,

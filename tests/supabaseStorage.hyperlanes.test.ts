@@ -62,6 +62,24 @@ describe('supabaseStorage hyperlane system mapping', () => {
     return latest?.value as { upsert: ReturnType<typeof vi.fn> };
   };
 
+  it('keeps bundled metadata on saved overrides and custom status on other ids', async () => {
+    const row = { name: 'Edited', position_x: 7, planets: [{ description: 'Saved text' }] };
+    mocks.state.selectData = [
+      { ...row, id: 'coruscant' },
+      { ...row, id: 'player-world' },
+    ];
+    const [override, custom] = await loadCustomSystems();
+    expect(override).toMatchObject({
+      region: 'core_worlds',
+      importance: 'capital',
+      starType: 'yellow',
+      isCustom: false,
+      position: { x: 7 },
+      planets: [{ description: 'Saved text' }],
+    });
+    expect(custom.isCustom).toBe(true);
+  });
+
   it('maps saved hyperlane arrays when loading custom systems', async () => {
     mocks.state.selectData = [
       {
