@@ -354,6 +354,12 @@ function issue(change: PendingChange, error: unknown) {
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
   if (/faction no longer exists/i.test(message))
     return change.name + ' references a missing faction. Choose another faction and save again.';
+  // The database learns about new ships in its own update, which can come after the site's.
+  if (/custom_fleets_model_type_check/.test(message))
+    return (
+      change.name +
+      ' has a new lead ship that cannot be saved yet: the shared map is still being updated. Your change stays here, unsaved. To save now, choose another lead ship.'
+    );
   if (code)
     return (
       change.name + ' was rejected by the database (' + code + '). Check its details and try again.'

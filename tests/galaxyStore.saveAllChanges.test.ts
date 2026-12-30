@@ -459,6 +459,32 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     expect(get().pendingChanges).toHaveLength(1);
   });
 
+  it('says why a new ship cannot be saved yet, and keeps it with everything else', async () => {
+    const store = useGalaxyDataStore.getState;
+    mocks.loadCustomFleets.mockResolvedValueOnce([buildFleet('dawn'), buildFleet('dusk')]);
+    await store().initializeData();
+    store().updateFleetStats('dawn', { modelType: 'thranta' });
+    store().updateFleetStats('dusk', { commander: 'Someone' });
+    mocks.saveFleet.mockImplementation(async (item: Fleet) => {
+      if (item.modelType === 'thranta')
+        throw {
+          code: '23514',
+          message:
+            'new row for relation "custom_fleets" violates check constraint "custom_fleets_model_type_check"',
+        };
+      return item;
+    });
+    await store().saveAllChanges();
+    expect(store().writeError).toMatch(/dawn.*lead ship.*cannot be saved yet.*update/i);
+    expect(store().writeError).not.toMatch(/23514|constraint/);
+    expect(store().pendingChanges.map((c) => c.id)).toEqual(['dawn']);
+    expect(store().fleets.find((f) => f.id === 'dawn')?.modelType).toBe('thranta');
+    // Once the database knows the ship, the same work goes through.
+    mocks.saveFleet.mockImplementation(async (item: Fleet) => item);
+    await store().saveAllChanges();
+    expect(store().pendingChanges).toEqual([]);
+  });
+
   it('settles matching remote deletions, even when queued, but requires consent after a remote edit', async () => {
     await load();
     await get().removeCustomSystem(world.id);

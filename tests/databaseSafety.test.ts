@@ -3,6 +3,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { beforeAll, afterAll, beforeEach, it, expect } from 'vitest';
+import { shipCatalog } from '../src/data/shipCatalog';
 
 // Isolated PostgreSQL, with auth.uid() supplied by a session setting in place of a JWT.
 const db = new PGlite();
@@ -27,8 +28,12 @@ beforeAll(async () => {
   const versions = [
     '20260212173931',
     '20260214195743',
+    '20260215202132',
     '20260228181735',
+    '20260303030916',
+    '20260303033019',
     '20260303035456',
+    '20260304022619',
     '20260309193958',
     '20260310133231',
     '20260315203026',
@@ -87,6 +92,40 @@ it('accepts a built-in faction whose row was missing before the migration', asyn
     "begin; insert into custom_fleets(id,name,faction) values ('new','New','contested')",
   );
   await db.exec('rollback');
+});
+
+it('accepts every ship of the catalogue as a lead ship, and nothing else', async () => {
+  const fly = (model: string) =>
+    db.query("insert into custom_fleets(id,name,model_type) values ('ship','Ship',$1)", [model]);
+  const accepted = async (model: string) => {
+    await db.exec('begin');
+    try {
+      await fly(model);
+      return true;
+    } catch (error) {
+      expect(String(error)).toContain('custom_fleets_model_type_check');
+      return false;
+    } finally {
+      await db.exec('rollback');
+    }
+  };
+  for (const { modelType } of shipCatalog)
+    expect([modelType, await accepted(modelType)]).toEqual([modelType, true]);
+  expect(await accepted('venator')).toBe(false);
+  expect(await accepted('death_star')).toBe(false);
+});
+
+it('keeps the full schema file in step with the list of lead ships', () => {
+  const lists = [
+    ...readFileSync('supabase/migration.sql', 'utf8').matchAll(
+      /check \(model_type in \((.*?)\)\)/g,
+    ),
+  ];
+  expect(lists).toHaveLength(2);
+  for (const [, list] of lists) {
+    const names = list.split(',').map((name) => name.trim().replace(/'/g, ''));
+    expect(names.sort()).toEqual(shipCatalog.map((ship) => ship.modelType).sort());
+  }
 });
 
 it('rolls faction removal back on a failed transfer and rejects stale system assignments', async () => {
