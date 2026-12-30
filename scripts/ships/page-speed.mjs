@@ -1,12 +1,12 @@
 // Frame rate of the real review page, escorts included, on a chosen graphics chip.
 //
-//   ADAPTER=0,113297 node page-speed.mjs
+//   GPU=integrated node page-speed.mjs
 import console from 'node:console';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { chromium } from '@playwright/test';
 import { createServer } from 'vite';
+import { launch } from './browser.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 process.chdir(root);
@@ -18,9 +18,7 @@ const server = await createServer({
   server: { port: 5194, strictPort: true, host: '127.0.0.1', watch: null, hmr: false },
 });
 await server.listen();
-const args = ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'];
-if (process.env.ADAPTER) args.push(`--use-adapter-luid=${process.env.ADAPTER}`);
-const browser = await chromium.launch({ args });
+const browser = await launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   await page.route(/googletagmanager|google-analytics/, (r) => r.abort());

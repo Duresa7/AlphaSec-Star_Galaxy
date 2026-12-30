@@ -1,8 +1,7 @@
 // Frame time and memory of live ships, on whichever graphics chip you choose.
 //
 //   node measure.mjs '<json list of views>' [seconds per view]
-//   ADAPTER=0,113297   run on that chip (two halves of its LUID, decimal), such as an
-//                      integrated one; without it the browser picks the fast one
+//   GPU=integrated     draw on the integrated chip (see browser.mjs)
 //
 // Draws a lead ship and two escorts at 1920 x 1080, as Fleet View does, as fast as the
 // chip allows, and reads the graphics timer for the time spent on each frame.
@@ -10,8 +9,8 @@ import console from 'node:console';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { chromium } from '@playwright/test';
 import { createServer } from 'vite';
+import { launch } from './browser.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const [list, seconds = '4'] = process.argv.slice(2);
@@ -24,9 +23,7 @@ const server = await createServer({
   server: { port: 5191, strictPort: true, host: '127.0.0.1', watch: null, hmr: false },
 });
 await server.listen();
-const args = ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'];
-if (process.env.ADAPTER) args.push(`--use-adapter-luid=${process.env.ADAPTER}`);
-const browser = await chromium.launch({ args });
+const browser = await launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   page.on('pageerror', (e) => console.error('page:', e.message));

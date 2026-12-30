@@ -19,6 +19,7 @@ generated here. No third-party models or images are used.
 | `compare.py`     | Lays them beside the private reference pictures                 |
 | `page-speed.mjs` | Frame rate of the real review page with escorts                 |
 | `stills.mjs`     | Pictures for the fleet cards                                    |
+| `browser.mjs`    | Starts headless Chrome on a chosen graphics chip                |
 | `publish.sh`     | Copies built ships into the review page                         |
 | `check-page.mjs` | Clicks through the review page in a headless browser            |
 
@@ -41,13 +42,14 @@ To check the plain shapes against the reference pictures:
 
 ```bash
 SHIPS=shapes DRAFT=1 blender -b -P build.py -- .cache/raw/shapes hammerhead harrower valor thranta terminus interdictor
-python compare.py jobs .cache/shapes.json && node shapes.mjs .cache/shapes.json && python compare.py sheet
+python3 compare.py jobs .cache/shapes.json && node shapes.mjs .cache/shapes.json && python3 compare.py sheet
 ```
 
 `CLAY=1 node pack.mjs .cache/raw/shapes .cache/atlas .cache/out/shape` packs the grey shapes for the
 review page. `bash publish.sh` then copies everything into place.
 
-Set `BLENDER` if Blender is installed somewhere else. Paint colours are in `SCHEMES` in `atlas.py`.
+Set `BLENDER` to the Blender to use. The ships were built with 5.3.0. The browser scripts run on Windows and
+Linux. `GPU=integrated` makes them draw on the processor's own chip on Linux. Paint colours are in `SCHEMES` in `atlas.py`.
 
 ## Rules the models follow
 

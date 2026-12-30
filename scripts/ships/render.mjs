@@ -10,8 +10,8 @@ import process from 'node:process';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from '@playwright/test';
 import { createServer } from 'vite';
+import { launch } from './browser.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
@@ -100,9 +100,7 @@ const server = await createServer({
   server: { port: 5181, strictPort: true, host: '127.0.0.1', watch: null },
 });
 await server.listen();
-const browser = await chromium.launch({
-  args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'],
-});
+const browser = await launch();
 try {
   await mkdir(outDir, { recursive: true });
   const names = only.length

@@ -20,6 +20,15 @@ ROOT = os.path.normpath(os.path.join(HERE, "../.."))
 REFS, OUT, RAW, TMP = (os.path.join(ROOT, p) for p in ("output/ships/references", os.environ.get("OUT", "output/ships/shapes-latest"), os.environ.get("RAW", "scripts/ships/.cache/raw/shapes"), "scripts/ships/.cache/shapes"))
 
 
+def lettering(size):
+    for name in ("arial.ttf", "LiberationSans-Regular.ttf", "DejaVuSans.ttf"):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            pass
+    return ImageFont.load_default(size)
+
+
 def basis(az, el, roll):
     a, e, r = np.radians([az, el, roll])
     back = np.array([-np.sin(a) * np.cos(e), np.cos(a) * np.cos(e), np.sin(e)])
@@ -54,7 +63,7 @@ def jobs(path, names):
 
 def sheet(names):
     os.makedirs(OUT, exist_ok=True)
-    font, small = ImageFont.truetype("arial.ttf", 24), ImageFont.truetype("arial.ttf", 18)
+    font, small = lettering(24), lettering(18)
     W, over = 760, []
     for name, ship in views(names).items():
         rows = []

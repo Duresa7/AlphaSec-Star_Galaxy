@@ -1,7 +1,7 @@
 // Opens the review page headless, exercises it and saves screenshots.
 //
 //   node check-page.mjs <outDir>
-//   ADAPTER=0,113297   use that graphics chip, such as an integrated one
+//   GPU=integrated     use that graphics chip (see browser.mjs)
 //
 // Runs its own server on port 5181 with no database settings and blocks analytics.
 import assert from 'node:assert/strict';
@@ -10,8 +10,8 @@ import process from 'node:process';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from '@playwright/test';
 import { createServer } from 'vite';
+import { launch } from './browser.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const outDir = path.resolve(process.argv[2]);
@@ -25,9 +25,7 @@ const server = await createServer({
   server: { port: 5181, strictPort: true, host: '127.0.0.1', watch: null, hmr: false },
 });
 await server.listen();
-const args = ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'];
-if (process.env.ADAPTER) args.push(`--use-adapter-luid=${process.env.ADAPTER}`);
-const browser = await chromium.launch({ args });
+const browser = await launch();
 const problems = [];
 const hosts = new Set();
 const address = 'http://127.0.0.1:5181/prototypes/ships';
@@ -246,8 +244,8 @@ const checks = {
 
 let failed = false;
 const only = process.argv[3]; // part of a check's name, to run just that one
-for (const [name, run] of Object.entries(checks)) {
-  if (only && !name.includes(only)) continue;
+const attempt = async ([name, run]) => {
+  if (only && !name.includes(only)) return;
   try {
     await run();
     console.log(`pass  ${name}`);
@@ -255,7 +253,12 @@ for (const [name, run] of Object.entries(checks)) {
     failed = true;
     console.log(`FAIL  ${name}\n${e.stack}`);
   }
-}
+};
+// The first two do not depend on timing, so they share the machine. The rest count
+// frames and moving pixels, and each needs it alone.
+const list = Object.entries(checks);
+await Promise.all(list.slice(0, 2).map(attempt));
+for (const check of list.slice(2)) await attempt(check);
 await browser.close();
 await server.close();
 console.log('hosts contacted:', [...hosts].join(', '));

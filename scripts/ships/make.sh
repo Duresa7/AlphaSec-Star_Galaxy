@@ -8,7 +8,8 @@
 # Needs Blender 5.x, Python 3 with numpy, and `npm install` in this folder.
 set -euo pipefail
 cd "$(dirname "$0")"
-BLENDER="${BLENDER:-/c/Program Files/Blender Foundation/Blender 5.3/blender.exe}"
+BLENDER="${BLENDER:-blender}"
+PY=$(command -v python3 || command -v python)
 read -ra details <<<"${DETAIL:-plain}"
 modules=("$@")
 [ ${#modules[@]} -gt 0 ] || modules=(hammerhead thranta valor harrower terminus interdictor hutt)
@@ -16,7 +17,7 @@ modules=("$@")
 schemes=$(for m in "${modules[@]}"; do sed -nE 's/.*Ship\("[a-z_]+", "([a-z]+)".*/\1/p' "fleet/$m.py"; done | sort -u)
 for c in $schemes; do
   if [ ! -f ".cache/atlas/${c}_paint_base.png" ] || [ atlas.py -nt ".cache/atlas/${c}_paint_base.png" ]; then
-    python atlas.py .cache/atlas "$c" &
+    "$PY" atlas.py .cache/atlas "$c" &
   fi
 done
 for d in "${details[@]}"; do
