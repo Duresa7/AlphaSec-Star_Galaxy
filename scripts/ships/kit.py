@@ -1431,7 +1431,8 @@ class Ship:
         tris = {m: len(v) for m, v in idx.items()}
         self._write(path, P, N, U, col, C, glow, idx, panes, points)
         count = {x: sum(1 for a in points if a["kind"] == x) for x in ("engine", "light", "bay")}
-        return dict(name=self.name, scheme=self.scheme, detail=self.detail, triangles=sum(tris.values()) + 2 * len(panes), hull=tris[HULL], windows=len(panes), points=count, size=[round(float(x), 3) for x in (hi - lo) * k])
+        self.frame = [round(float(x), 6) for x in (*c, k)]
+        return dict(name=self.name, scheme=self.scheme, frame=self.frame, detail=self.detail, triangles=sum(tris.values()) + 2 * len(panes), hull=tris[HULL], windows=len(panes), points=count, size=[round(float(x), 3) for x in (hi - lo) * k])
 
     def _navigation_lamps(self, allp):
         """Port, starboard, stern and masthead lamps at the hull's own extremes."""

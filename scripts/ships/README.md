@@ -13,6 +13,9 @@ generated here. No third-party models or images are used.
 | `render.mjs`     | Renders ships under the app's own lights                        |
 | `live.mjs`       | Stills and clips with live engines and lamps at exact times     |
 | `measure.mjs`    | Frame time and memory on a chosen graphics chip                 |
+| `shapes/*.py`    | Plain grey forms of the six named ships, before any detail      |
+| `shapes.mjs`     | Renders those forms from exact cameras                          |
+| `compare.py`     | Lays them beside the private reference pictures                 |
 | `check-page.mjs` | Clicks through the review page in a headless browser            |
 
 ## Rebuild
@@ -29,6 +32,13 @@ DRAFT=1 bash make.sh hutt # faster shading while changing shapes
 
 `DETAIL="full light plain" bash make.sh` builds several versions at once into
 `.cache/out/<version>`. `bash make.sh bench` builds a test block with every outlet shape.
+
+To check the plain shapes against the reference pictures:
+
+```bash
+SHIPS=shapes DRAFT=1 blender -b -P build.py -- .cache/raw/shapes hammerhead harrower valor thranta terminus interdictor
+python compare.py jobs .cache/shapes.json && node shapes.mjs .cache/shapes.json && python compare.py sheet
+```
 
 Set `BLENDER` if Blender is installed somewhere else. Paint colours are in `SCHEMES` in `atlas.py`.
 
