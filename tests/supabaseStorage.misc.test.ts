@@ -13,7 +13,9 @@ const mocks = await vi.hoisted(async () => {
   };
 
   const customFactionsSelect = vi.fn(() => answers(state.customFactions));
-  const customFactionsUpsert = vi.fn(async () => ({ error: null }));
+  const customFactionsUpsert = vi.fn(() => ({
+    select: async () => ({ data: [{ id: 'new_faction' }], error: null }),
+  }));
   const customFactionsUpdated = vi.fn(async () => ({
     data: { id: 'new_faction' } as { id: string } | null,
     error: null,
@@ -157,7 +159,7 @@ describe('supabaseStorage misc behavior', () => {
         is_builtin: false,
         created_by: 'user-1',
       },
-      { onConflict: 'id' },
+      { onConflict: 'id', ignoreDuplicates: true },
     );
   });
 

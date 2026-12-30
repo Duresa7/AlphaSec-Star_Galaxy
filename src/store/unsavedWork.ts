@@ -16,6 +16,9 @@ export const registerUnsavedWork = (source: UnsavedWork) => {
   work = source;
 };
 
+/** Whoever this tab last knew to be signed in, until they sign out by choice. */
+export const workOwner = () => owner;
+
 export const unsavedWork = () => work?.describe() ?? null;
 
 /** Nothing of it is left for whoever uses this tab next. */

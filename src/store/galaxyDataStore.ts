@@ -26,6 +26,7 @@ import {
   loadSetting,
   updateSetting,
   mayEditMap,
+  wasDeleted,
   getAuthenticatedUserId,
 } from '@/data/supabaseStorage';
 import { TOPDOWN_MARKER_MAX_SIZE, TOPDOWN_MARKER_MIN_SIZE } from '@/config/topDownMarkerConfig';
@@ -294,7 +295,6 @@ function sameContent(sent: StarSystem | Fleet, row: StarSystem | Fleet) {
       equalJSON(
         sent.planets.map((planet) => ({
           ...planet,
-          description: planet.description || 'Custom planet: ' + planet.name,
           hyperlanes: planet.hyperlanes?.length ? planet.hyperlanes : undefined,
         })),
         row.planets,
@@ -424,6 +424,9 @@ async function write(draft: Draft, uid: string, previous: Value): Promise<Value>
     : saveFleet(after as Fleet, uid, previous as Fleet | undefined);
 }
 
+/** Whether the map shows unsaved work, which it does only to someone who can save it. */
+let showsUnsaved = true;
+
 export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
   // Project the same journal into the visible map, pending list and legacy
   // dirty flags in one notification. Keep selector references on unrelated events.
@@ -444,9 +447,10 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     let systems = target ? state.systems : _systemsSnapshot.map(cloneSystem);
     let fleets = target ? state.fleets : _fleetsSnapshot.map(cloneFleet);
     let currentYear = target ? state.currentYear : _yearSnapshot;
-    for (const item of target ? [target] : changes) {
-      const draft = drafts.find((d) => matches(d, item));
-      const value = draft && summarize(draft) ? draft.after : shared(item);
+    const mine = showsUnsaved ? drafts : [];
+    for (const item of target ? [target] : mine) {
+      const draft = mine.find((d) => matches(d, item));
+      const value = draft ? draft.after : shared(item);
       if (item.kind === 'system')
         systems = replace(systems, item.id, value as StarSystem | undefined);
       if (item.kind === 'fleet') fleets = replace(fleets, item.id, value as Fleet | undefined);
@@ -477,6 +481,15 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       canUndo: history.canUndo,
       hasPendingChanges: changes.length > 0,
     });
+  }
+
+  /**
+   * `told` means that a live message said so. Those come in order, so whatever they say about the
+   * same item next is newer, and nothing older has to be kept from coming back.
+   */
+  function remoteDelete(target: Target, told: boolean) {
+    remote(target, undefined);
+    if (told) deletedVersions.delete(keyOf(target));
   }
 
   function remote(target: Target, value: Value) {
@@ -510,7 +523,12 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     if (!history.record(target, before, operation)) return;
     const { conflicts } = get();
     const change = summarize(history.drafts().find((d) => matches(d, target))!);
-    if (!contested || change?.change !== 'edited' || conflicts.some((c) => matches(c, target))) {
+    if (
+      !contested ||
+      !change ||
+      change.change === 'created' ||
+      conflicts.some((c) => matches(c, target))
+    ) {
       publish(target);
       return;
     }
@@ -583,17 +601,20 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     }
     record(target, undefined, { fields: [], apply: () => item });
   }
-  function remove(kind: 'system' | 'fleet', id: string) {
+  function remove(kind: 'system' | 'fleet', id: string, seen?: StarSystem | Fleet) {
     const target = { kind, id };
     const current = (kind === 'system' ? get().systems : get().fleets).find((s) => s.id === id);
     if (!current?.isCustom || (kind === 'system' ? _baseSystemsById : _baseFleetsById).has(id))
       return;
     const conflict = get().conflicts.find((c) => matches(c, target));
-    if (conflict?.deleted || conflict?.collision) {
+    // During a save, something new clashes with its own echo until the answer comes. The deletion
+    // then waits like any other change made meanwhile.
+    if (!get().isWriting && (conflict?.deleted || conflict?.collision)) {
       get().revertChange(kind, id);
       return;
     }
-    record(target, current, { fields: [], apply: () => undefined });
+    const contested = seen !== undefined && !sameContent(seen, current);
+    record(target, current, { fields: [], apply: () => undefined }, contested);
   }
 
   return {
@@ -704,9 +725,9 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     },
 
     applyRemoteSystemUpsert: (system) => remote({ kind: 'system', id: system.id }, system),
-    applyRemoteSystemDelete: (id) => remote({ kind: 'system', id }, undefined),
+    applyRemoteSystemDelete: (id, told = false) => remoteDelete({ kind: 'system', id }, told),
     applyRemoteFleetUpsert: (fleet) => remote({ kind: 'fleet', id: fleet.id }, fleet),
-    applyRemoteFleetDelete: (id) => remote({ kind: 'fleet', id }, undefined),
+    applyRemoteFleetDelete: (id, told = false) => remoteDelete({ kind: 'fleet', id }, told),
     applyRemoteYear: (year) => remote(timeline, year),
     versions: (kind) => {
       const items: Array<StarSystem | Fleet> =
@@ -726,8 +747,8 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       add('system', cloneSystem({ ...system, isCustom: true, stored: undefined })),
     addCustomFleet: async (fleet) =>
       add('fleet', cloneFleet({ ...fleet, isCustom: true, stored: undefined })),
-    removeCustomSystem: async (id) => remove('system', id),
-    removeCustomFleet: async (id) => remove('fleet', id),
+    removeCustomSystem: async (id, seen) => remove('system', id, seen),
+    removeCustomFleet: async (id, seen) => remove('fleet', id, seen),
 
     updatePlanetStats: (id, planetId, updates, contested) => {
       const system = get().systems.find((s) => s.id === id);
@@ -879,7 +900,16 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
             if (attempts.has(key)) {
               const { kind, id } = submitted;
               const now = await (kind === 'timeline' ? loadYear() : loadMapRow(kind, id));
-              if (now && attempts.has(key)) remote(submitted, now);
+              // Something new can have arrived after all and been deleted since. Without a trace
+              // of that it never arrived, and is sent again.
+              const gone =
+                !now &&
+                kind !== 'timeline' &&
+                change.change === 'created' &&
+                (await wasDeleted(kind, id));
+              // A live message can have settled it during these questions.
+              if (blocked()) continue;
+              if ((now || gone) && attempts.has(key)) remote(submitted, now || undefined);
               if (blocked()) continue;
               attempts.delete(key);
             }
@@ -968,6 +998,11 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       } finally {
         set({ isWriting: false });
       }
+    },
+    showUnsaved: (show) => {
+      if (show === showsUnsaved) return;
+      showsUnsaved = show;
+      publish();
     },
     discardAllChanges: async () => {
       if (!get().isWriting) get().forgetChanges();

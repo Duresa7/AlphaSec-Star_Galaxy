@@ -41,4 +41,9 @@ export async function catchUpWith(
     // With another version by now, it was made again after the list was read.
     if (!now.has(id) && known.get(id) === version) onDelete(id);
   }
+  // A row can be left out because it was deleted since, but also because this account may not see
+  // it for a moment. Either way the next try can tell.
+  if ([...now].some(([id, version]) => !deleted(id) && !store.holdsVersion(kind, id, version))) {
+    throw new Error(`Not every ${kind} that changed has come.`);
+  }
 }

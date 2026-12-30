@@ -75,9 +75,11 @@ interface DbPlanet {
   appearance?: unknown;
 }
 
+/** A row edited by hand can hold plain text where a list belongs. It shows as the one item it is. */
 const sanitizeStringArray = (value: unknown): string[] | undefined => {
-  if (!Array.isArray(value)) return undefined;
-  const items = value
+  const list = typeof value === 'string' ? [value] : value;
+  if (!Array.isArray(list)) return undefined;
+  const items = list
     .filter((item): item is string => typeof item === 'string')
     .map((item) => item.trim())
     .filter(Boolean);
@@ -149,20 +151,41 @@ export interface DbFleet {
   created_by: string | null;
 }
 
+/** The map wrote this for a planet nobody had described. Only exactly this counts as no record. */
+const isDefaultRecord = (text: unknown, name: string) =>
+  typeof text === 'string' && text.trim() === `Custom planet: ${name}`.trim();
+
+/**
+ * Two planets of an old row can share an ID, and an edit to one would then reach both. On the map
+ * each gets its own. What is stored stays as it is, because saving goes by their order.
+ */
+function distinctIds() {
+  const taken = new Set<string>();
+  return (wanted: string, place: number) => {
+    let id = wanted;
+    while (taken.has(id)) id += `-${place}`;
+    taken.add(id);
+    return id;
+  };
+}
+
 export function dbToSystem(row: DbSystem): StarSystem {
   const base = starSystems.find((system) => system.id === row.id);
+  const distinct = distinctIds();
   const planets: Planet[] =
     Array.isArray(row.planets) && row.planets.length > 0
       ? row.planets
           .map((stored: DbPlanet | null) => stored ?? {})
           .map((p: Partial<DbPlanet>, i) => ({
-            id: p.id || `${row.id}${i === 0 ? '-prime' : `-planet-${i + 1}`}`,
+            id: distinct(p.id || `${row.id}${i === 0 ? '-prime' : `-planet-${i + 1}`}`, i + 1),
             name: p.name || row.name,
             type: (p.type || 'terrestrial') as Planet['type'],
             position: new THREE.Vector3(0, 0, 0),
             radius: typeof p.radius === 'number' ? p.radius : 1,
             faction: p.faction || 'neutral',
-            description: p.description || `Custom planet: ${p.name || row.name}`,
+            description: isDefaultRecord(p.description, p.name || row.name)
+              ? ''
+              : (sanitizeText(p.description) ?? ''),
             hyperlanes: sanitizeStringArray(p.hyperlanes),
             climate: sanitizeText(p.climate),
             terrain: sanitizeText(p.terrain),
@@ -182,7 +205,7 @@ export function dbToSystem(row: DbSystem): StarSystem {
             position: new THREE.Vector3(0, 0, 0),
             radius: 1,
             faction: 'neutral' as const,
-            description: `Custom planet: ${row.name}`,
+            description: '',
             systemId: row.id,
           },
         ];
@@ -195,7 +218,7 @@ export function dbToSystem(row: DbSystem): StarSystem {
     faction: planets[0]?.faction || 'neutral',
     starType: base?.starType ?? 'white',
     importance: base?.importance ?? 'minor',
-    description: planets[0]?.description || `Custom planet: ${row.name}`,
+    description: planets[0]?.description ?? '',
     region: base?.region ?? 'unknown_regions',
     isCustom: !base,
     customColor: row.custom_color ?? undefined,
@@ -364,6 +387,18 @@ export async function mayEditMap() {
   return role === 'admin' || role === 'bossman';
 }
 
+/** Whether the history of the map says that this was deleted. */
+export async function wasDeleted(kind: 'system' | 'fleet', id: string) {
+  const { data, error } = await supabase
+    .from('audit_logs')
+    .select('id')
+    .eq('action', `${kind}_deleted`)
+    .eq('entity_id', id)
+    .limit(1);
+  if (error) throw error;
+  return data.length > 0;
+}
+
 type MapTable = 'custom_systems' | 'custom_fleets' | 'custom_factions';
 
 /** The server cuts a longer answer off at this many rows, without saying so. */
@@ -466,17 +501,6 @@ export async function insertCustomSystem(system: StarSystem, userId: string) {
 }
 
 /**
- * Postgres leaves a large column out of the live update when the save did not mention it. Map tabs
- * still running the previous version read that as an empty list and can save it over the real one,
- * so an unchanged list is sent back exactly as it was stored.
- */
-function sendWithList(patch: Record<string, unknown>, column: string, stored: unknown) {
-  if (Object.keys(patch).length && !(column in patch) && Array.isArray(stored)) {
-    patch[column] = stored;
-  }
-}
-
-/**
  * A list may only be written over a list, or over nothing. A row whose list never arrived is not
  * the shared version, so it is loaded again first.
  */
@@ -509,15 +533,16 @@ export async function saveSystem(
       const edits = changes(planet, old);
       const dropped = Object.keys(old).filter((key) => !(key in planet));
       if (raw && i in raw && !Object.keys(edits).length && !dropped.length) return kept;
-      if (kept != null && typeof kept !== 'object') {
+      if (kept != null && (typeof kept !== 'object' || Array.isArray(kept))) {
         throw new UnreadableListError(system.name, 'planets');
       }
       const merged: Record<string, unknown> = { ...(kept ?? old), ...edits };
       for (const key of dropped) delete merged[key];
+      // Under another name, the default text would pass for something people wrote.
+      if ('name' in edits && isDefaultRecord(merged.description, old.name)) merged.description = '';
       return merged;
     });
   }
-  sendWithList(patch, 'planets', raw);
   const result = await writeVersion('custom_systems', system.id, updatedAt, patch);
   return dbToSystem(confirmed<DbSystem>(result));
 }
@@ -553,7 +578,6 @@ export async function saveFleet(fleet: Fleet, userId: string, previous: Fleet | 
   if (!previous?.stored?.updatedAt) throw new MapConflictError();
   const patch = changes(serializeFleetForDb(fleet, userId), serializeFleetForDb(previous, userId));
   if (patch.composition) checkList(previous.stored.composition, fleet.name, 'ships');
-  sendWithList(patch, 'composition', previous.stored.composition);
   const result = await writeVersion('custom_fleets', fleet.id, previous.stored.updatedAt, patch);
   return dbToFleet(confirmed<DbFleet>(result));
 }
@@ -818,9 +842,10 @@ export async function loadFactions(): Promise<FactionConfig[]> {
   return factions.sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
-export async function upsertFaction(faction: FactionConfig, userId: string): Promise<void> {
-  if (!supabaseConfigured) return;
-  const { error } = await supabase.from('custom_factions').upsert(
+/** Adds a faction. One with the same ID stays as it is, and then this resolves to true. */
+export async function upsertFaction(faction: FactionConfig, userId: string): Promise<boolean> {
+  if (!supabaseConfigured) return false;
+  const query = supabase.from('custom_factions').upsert(
     {
       id: faction.id,
       label: faction.label,
@@ -830,12 +855,14 @@ export async function upsertFaction(faction: FactionConfig, userId: string): Pro
       is_builtin: faction.isBuiltin,
       created_by: userId,
     },
-    { onConflict: 'id' },
+    { onConflict: 'id', ignoreDuplicates: true },
   );
+  const { data, error } = await query.select('id');
   if (error) {
-    logger.error('Failed to upsert faction:', error);
+    logger.error('Failed to add faction:', error);
     throw error;
   }
+  return data.length === 0;
 }
 
 type FactionFields = Partial<

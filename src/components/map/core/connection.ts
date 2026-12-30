@@ -5,7 +5,7 @@ import { logger } from '@/utils/logger';
 
 /** A shorter break than this is not worth a word. */
 const MOMENT_MS = 5000;
-/** The first connection may take longer, behind the loading screen. */
+/** The first connection may take longer, behind the loading screen, and so may a second try. */
 const OPENING_MS = 12_000;
 /** The server says when it starts to pass changes on. Some versions may not. */
 const LISTENING_MS = 3000;
@@ -108,7 +108,10 @@ export function stayInTouch(
     }
     running = false;
     if (stopped.signal.aborted) return;
-    if (failed) return ask(step(RETRY_MS, failures++));
+    if (failed) {
+      mayBeStale(OPENING_MS);
+      return ask(step(RETRY_MS, failures++));
+    }
     failures = 0;
     if (listening && started === losses) current();
     if (again) ask();

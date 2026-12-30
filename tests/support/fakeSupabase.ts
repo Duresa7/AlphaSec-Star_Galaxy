@@ -122,7 +122,10 @@ export function fakeSupabase(tables: Tables) {
   function session(user: string, lasts = HOUR) {
     const expires = now() + lasts;
     return {
-      access_token: `member.${user}.${expires}.${++issued}`,
+      // Shaped like the real ones: whose it is can be read, and the last part would be the signature.
+      access_token: ['member', btoa(JSON.stringify({ sub: user, exp: expires })), ++issued].join(
+        '.',
+      ),
       refresh_token: `renew.${user}.${issued}`,
       token_type: 'bearer',
       expires_in: lasts,
@@ -145,8 +148,9 @@ export function fakeSupabase(tables: Tables) {
   function whoIs(token: string | null | undefined) {
     const parts = (token ?? '').replace(/^Bearer /, '').split('.');
     if (parts[0] !== 'member') return null;
-    if (Number(parts[2]) <= now()) throw new Error('JWT expired');
-    return parts[1];
+    const { sub, exp } = JSON.parse(atob(parts[1])) as { sub: string; exp: number };
+    if (exp <= now()) throw new Error('JWT expired');
+    return sub;
   }
   const roleOf = (user: string | null) =>
     user === null ? null : (tables.profiles.find((p) => p.id === user)?.role ?? 'user');
@@ -232,6 +236,7 @@ export function fakeSupabase(tables: Tables) {
       found = [];
       for (const sent of [body].flat() as Row[]) {
         const known = rows.find((r) => r.id !== undefined && r.id === sent.id);
+        if (known && prefer.includes('ignore-duplicates')) continue;
         if (known && !prefer.includes('merge-duplicates')) {
           return { status: 409, body: { code: '23505', message: 'duplicate key' } };
         }

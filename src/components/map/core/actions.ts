@@ -508,19 +508,20 @@ function deleted(kind: MarkerKind, id: string, name: string) {
 export function remove(resolved: Resolved) {
   if (!isCustom(resolved)) return;
   if (resolved.kind === 'fleet') {
-    void data().removeCustomFleet(resolved.fleet.id);
+    void data().removeCustomFleet(resolved.fleet.id, resolved.fleet);
     deleted('fleet', resolved.fleet.id, resolved.fleet.name);
     return;
   }
   // A menu can have been open for a while, so this goes by the system as it is now.
   const system = data().systems.find((s) => s.id === resolved.system.id);
   if (!system) return;
-  if (isOnePlace(system)) removeSystem(system);
+  if (isOnePlace(system)) removeSystem(system, resolved.system);
   else askToDeleteSystem(system);
 }
 
-function removeSystem(system: StarSystem) {
-  void data().removeCustomSystem(system.id);
+/** `seen` is what someone had before them when they chose to delete it. */
+function removeSystem(system: StarSystem, seen: StarSystem) {
+  void data().removeCustomSystem(system.id, seen);
   deleted('system', system.id, placeName(system));
 }
 
@@ -536,7 +537,7 @@ function askToDeleteSystem(system: StarSystem) {
       const now = data().systems.find((s) => s.id === system.id);
       if (!now) return;
       // Someone else can add or rename a planet while the question is open.
-      if (planetList(now) === planetList(system)) removeSystem(now);
+      if (planetList(now) === planetList(system)) removeSystem(now, system);
       else askToDeleteSystem(now);
     },
   });
@@ -592,9 +593,16 @@ export function unsaved() {
 /** Puts everything away that only an editor may use. The work itself is kept, out of sight. */
 export function stopEditing() {
   leaveMap();
+  data().showUnsaved(false);
   if (unsaved()) {
     ui().notify('You can no longer edit the map. What you did not save is kept in this tab.');
   }
+}
+
+/** Brings the work back for whoever may edit again. */
+export function resumeEditing() {
+  ui().dismissToast();
+  data().showUnsaved(true);
 }
 
 /** The map as someone finds it who was never here. Only the look stays, as it does on a reload. */
