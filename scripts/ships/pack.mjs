@@ -13,6 +13,7 @@ import {
   EXTMeshoptCompression,
   EXTTextureWebP,
   KHRMaterialsEmissiveStrength,
+  KHRMaterialsUnlit,
   KHRMeshQuantization,
 } from '@gltf-transform/extensions';
 import { quantize, reorder, weld } from '@gltf-transform/functions';
@@ -20,11 +21,6 @@ import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import sharp from 'sharp';
 
 const [rawDir, atlasDir, outDir, ...only] = process.argv.slice(2);
-const ENGINE = {
-  republic: [1.0, 0.2, 0.012],
-  sith: [0.02, 0.26, 1.0],
-  hutt: [0.24, 0.9, 0.012],
-};
 const WEBP = {
   base: { quality: 84, effort: 5, smartSubsample: true },
   normal: { quality: 86, effort: 5, smartSubsample: true },
@@ -36,17 +32,23 @@ await MeshoptEncoder.ready;
 await MeshoptDecoder.ready;
 await mkdir(outDir, { recursive: true });
 
+// The light version is drawn small, so half size textures are enough.
+const LIGHT = { base: 1024, normal: 1024, orm: 512, emissive: 512 };
 const maps = {};
-function atlas(scheme) {
-  maps[scheme] ??= Promise.all(
-    Object.entries(WEBP).map(async ([kind, options]) => [
-      kind,
-      await sharp(path.join(atlasDir, `${scheme}_${kind}.png`))
-        .webp(options)
-        .toBuffer(),
-    ]),
+function atlas(scheme, detail) {
+  const set = detail === 'full' ? `${scheme}_full` : scheme;
+  maps[`${set}/${detail}`] ??= Promise.all(
+    Object.entries(WEBP).map(async ([kind, options]) => {
+      let image = sharp(path.join(atlasDir, `${set}_${kind}.png`));
+      if (detail === 'light')
+        image = image.resize(LIGHT[kind], LIGHT[kind], { kernel: 'lanczos3' });
+      return [
+        kind,
+        await image.webp(detail === 'light' ? { ...options, quality: 76 } : options).toBuffer(),
+      ];
+    }),
   ).then(Object.fromEntries);
-  return maps[scheme];
+  return maps[`${set}/${detail}`];
 }
 
 async function pack(name) {
@@ -55,6 +57,7 @@ async function pack(name) {
       EXTMeshoptCompression,
       EXTTextureWebP,
       KHRMaterialsEmissiveStrength,
+      KHRMaterialsUnlit,
       KHRMeshQuantization,
     ])
     .registerDependencies({
@@ -64,13 +67,15 @@ async function pack(name) {
   const info = JSON.parse(await readFile(path.join(rawDir, `${name}.json`), 'utf8'));
   const doc = await io.read(path.join(rawDir, `${name}.glb`));
   doc.setLogger(new Logger(Logger.Verbosity.WARN));
-  const images = await atlas(info.scheme);
+  const images = await atlas(info.scheme, info.detail);
   const texture = (kind) =>
     doc.createTexture(`${info.scheme}_${kind}`).setImage(images[kind]).setMimeType('image/webp');
 
   const strength = doc.createExtension(KHRMaterialsEmissiveStrength);
+  const unlit = doc.createExtension(KHRMaterialsUnlit);
   doc.createExtension(EXTTextureWebP).setRequired(true);
   const emissive = texture('emissive');
+  const { engine } = doc.getRoot().listNodes()[0].getExtras();
 
   for (const material of doc.getRoot().listMaterials()) {
     material.setBaseColorFactor([1, 1, 1, 1]);
@@ -95,18 +100,20 @@ async function pack(name) {
         .setMetallicFactor(0)
         .setRoughnessFactor(1)
         .setEmissiveTexture(emissive)
-        .setEmissiveFactor([1, 1, 1])
+        .setEmissiveFactor(engine)
         .setExtension(
           'KHR_materials_emissive_strength',
           strength.createEmissiveStrength().setEmissiveStrength(7),
         );
+    } else if (material.getName() === 'windows') {
+      material.setExtension('KHR_materials_unlit', unlit.createUnlit());
     } else {
       material
         .setBaseColorFactor([0, 0, 0, 1])
         .setMetallicFactor(0)
         .setRoughnessFactor(1)
         .setAlphaMode('BLEND')
-        .setEmissiveFactor(ENGINE[info.scheme])
+        .setEmissiveFactor(engine)
         .setExtension(
           'KHR_materials_emissive_strength',
           strength.createEmissiveStrength().setEmissiveStrength(1.15),
@@ -127,7 +134,12 @@ async function pack(name) {
   await doc.transform(
     weld(),
     reorder({ encoder: MeshoptEncoder, target: 'size' }),
-    quantize({ quantizePosition: 14, quantizeNormal: 8, quantizeTexcoord: 13, quantizeColor: 8 }),
+    quantize({
+      quantizePosition: info.detail === 'full' ? 16 : 14,
+      quantizeNormal: 8,
+      quantizeTexcoord: info.detail === 'full' ? 14 : 12,
+      quantizeColor: 8,
+    }),
   );
   doc
     .createExtension(EXTMeshoptCompression)
@@ -141,7 +153,7 @@ async function pack(name) {
   }
   const row = { ...info, vertices, bytes: out.length };
   console.log(
-    `${name.padEnd(22)} ${String(info.triangles).padStart(6)} tris ${String(vertices).padStart(6)} verts ${(out.length / 1048576).toFixed(2)} MB`,
+    `${info.detail.padEnd(6)} ${name.padEnd(22)} ${String(info.triangles).padStart(6)} tris ${String(vertices).padStart(6)} verts ${(out.length / 1048576).toFixed(2)} MB`,
   );
   return row;
 }

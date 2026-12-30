@@ -11,6 +11,8 @@ generated here. No third-party models or images are used.
 | `build.py`       | Runs a ship inside Blender and writes raw geometry              |
 | `pack.mjs`       | Adds textures and compresses to the final GLB                   |
 | `render.mjs`     | Renders ships under the app's own lights                        |
+| `live.mjs`       | Stills and clips with live engines and lamps at exact times     |
+| `measure.mjs`    | Frame time and memory on a chosen graphics chip                 |
 | `check-page.mjs` | Clicks through the review page in a headless browser            |
 
 ## Rebuild
@@ -25,6 +27,9 @@ bash make.sh harrower     # one ship
 DRAFT=1 bash make.sh hutt # faster shading while changing shapes
 ```
 
+`DETAIL="full light plain" bash make.sh` builds several versions at once into
+`.cache/out/<version>`. `bash make.sh bench` builds a test block with every outlet shape.
+
 Set `BLENDER` if Blender is installed somewhere else. Paint colours are in `SCHEMES` in `atlas.py`.
 
 ## Rules the models follow
@@ -34,3 +39,8 @@ Set `BLENDER` if Blender is installed somewhere else. Paint colours are in `SCHE
 - Compressed with meshopt and WebP. The site's loader reads both without fetching a decoder.
 - `render.mjs` expects the app's night sky map at `.cache/night.hdr`. Download it from the address in
   `node_modules/@react-three/drei/helpers/environment-assets.js`.
+- Engines, lamps and hangar bays are exported as named points (`engine_01`, `light_nav_01`, `bay_01`).
+  `src/prototypes/ships/effects` attaches the live flames and lights to them, so the effects work on
+  any ship built here. Flame colours are in `effects/looks.ts`.
+- An engine outlet is a point, line or triangle grown by a rounding, which gives round, slot and
+  triangular nozzles. `hole` adds the dark centre of a ring drive.

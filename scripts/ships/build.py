@@ -13,6 +13,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 
+import kit  # noqa: E402
+
+kit.DETAIL = os.environ.get("DETAIL", "plain")
 out, *names = sys.argv[sys.argv.index("--") + 1 :]
 os.makedirs(out, exist_ok=True)
 for name in names:

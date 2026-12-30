@@ -14,11 +14,11 @@ from contextlib import contextmanager
 
 import bmesh
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.geometry import tessellate_polygon
 
-from atlas import REGIONS, SIZE, TILE
+from atlas import REGIONS, SCHEMES, SIZE, TILE
 
 T = 0.115  # world size of one 512 px plate tile
 PX = T / 512  # world size of one atlas pixel
@@ -30,7 +30,14 @@ ACCENT = ("A0", "A1")
 SECOND = ("S0", "S1")
 MECH = ("G0", "G1")
 
-HULL, GLOW, PLUME = 0, 1, 2
+HULL, GLOW, PLUME, PANE = 0, 1, 2, 3
+
+# How much geometry to build. build.py sets this before a ship is made.
+#   plain  hull as painted, plus live window panes and effect points
+#   full   real plates, trenches and fittings, for Fleet View
+#   light  reduced, for fleet builder cards and escorts
+DETAIL = "plain"
+TF = 0.06  # tile size in the full version, so close-ups stay sharp
 
 
 def V(*a):
@@ -94,6 +101,62 @@ def smooth_interp(x, xp, fp):
             + fp[k + 1] * t * t * (3 - 2 * t) + h[k] * m[k + 1] * t * t * (t - 1))
 
 
+def poly_area(q):
+    r = np.roll(q, -1, 0)
+    return float((q[:, 0] * r[:, 1] - r[:, 0] * q[:, 1]).sum() / 2)
+
+
+def cross2(a, b):
+    return a[0] * b[1] - a[1] * b[0]
+
+
+def clip_rect(poly, r):
+    """Clip a polygon to an axis aligned rectangle."""
+    x0, y0, x1, y1 = r
+    out = [tuple(q) for q in poly]
+    for ax, lim, sg in ((0, x0, 1), (0, x1, -1), (1, y0, 1), (1, y1, -1)):
+        src, out = out, []
+        for i in range(len(src)):
+            a, b = src[i - 1], src[i]
+            da, db = (a[ax] - lim) * sg, (b[ax] - lim) * sg
+            if (da >= 0) != (db >= 0):
+                f = da / (da - db)
+                out.append((a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f))
+            if db >= 0:
+                out.append(b)
+        if len(out) < 3:
+            return np.zeros((0, 2))
+    q = np.array(out)
+    q = q[np.linalg.norm(q - np.roll(q, 1, 0), axis=1) > 1e-6]
+    keep = [i for i in range(len(q)) if abs(cross2(unit(q[i] - q[i - 1]), unit(q[(i + 1) % len(q)] - q[i]))) > 1e-4]
+    return q[keep] if len(keep) >= 3 else np.zeros((0, 2))
+
+
+def simple(q):
+    """False when clipping a concave outline left two parts joined by a bridge."""
+    n = len(q)
+    for i in range(n):
+        a, b = q[i], q[(i + 1) % n]
+        d, L = unit(b - a), np.linalg.norm(b - a)
+        for j in range(n):
+            if j in (i, (i + 1) % n):
+                continue
+            r = q[j] - a
+            if abs(cross2(d, r)) < 1e-7 and 1e-7 < d.dot(r) < L - 1e-7:
+                return False
+    return True
+
+
+def emitters(a):
+    """Points standing in for one engine's light: one for a round nozzle, three for a wide one."""
+    core = a["core"].reshape(3, 2)
+    if np.abs(core).max() < 0.05:
+        return [(a["pos"], 1.0)]
+    side = np.cross(a["up"], a["dir"])
+    spots = [(0, 0), core[0] * 0.6, core[1] * 0.6] + ([core[2] * 0.6] if np.linalg.norm(core[2] - core[1]) > 0.05 else [])
+    return [(a["pos"] + (side * x + a["up"] * y) * a["radius"], 0.62) for x, y in spots]
+
+
 def curve(*pts):
     """Profile function through (x, value) points."""
     p = sorted(pts)
@@ -101,21 +164,89 @@ def curve(*pts):
     return lambda x: smooth_interp(np.clip(x, xs[0], xs[-1]), xs, ys)
 
 
+class Outlet:
+    """The mouth of an engine: a point, line or triangle, grown outward by a rounding.
+
+    In nozzle units, where 1 is the largest circle that fits. The live flame uses the
+    same few numbers, so geometry and exhaust always agree.
+    """
+
+    def __init__(self, shape, r, n, pos, s, t, d):
+        kind = shape[0] if shape else "round"
+        if kind == "round":
+            self.core, self.c, self.reach = np.zeros((3, 2)), 1.0, 1.0
+        elif kind == "slot":
+            a = shape[1] - 1
+            self.core, self.c = V([(-a, 0), (a, 0), (a, 0)]).reshape(3, 2), 1.0
+            self.reach = math.sqrt(1 + 4 * a / math.pi)
+        else:
+            corners = V(shape[1])
+            side = np.linalg.norm(np.roll(corners, 1, 0) - np.roll(corners, -1, 0), axis=1)
+            centre = (corners * side[:, None]).sum(0) / side.sum()
+            self.c = shape[2] if len(shape) > 2 else 0.2
+            self.core = (corners - centre) / r * (1 - self.c)
+            self.reach = math.sqrt(abs(poly_area(corners)) / math.pi) / r
+        self.r, self.pos, self.s, self.t = r, pos, s, t
+        base, nor = [], []
+        if kind == "round":
+            ang = 2 * math.pi * np.arange(n) / n
+            nor = np.stack([np.cos(ang), np.sin(ang)], 1)
+            base = np.zeros((n, 2))
+        else:
+            pts = self.core[:2] if kind == "slot" else self.core
+            if kind != "slot" and cross2(pts[1] - pts[0], pts[2] - pts[0]) < 0:
+                pts = pts[::-1]
+            k = max(3, n // 2 if kind == "slot" else n // 4)
+            for i in range(len(pts)):
+                e0, e1 = pts[i] - pts[i - 1], pts[(i + 1) % len(pts)] - pts[i]
+                a0 = math.atan2(-e0[0], e0[1])
+                turn = (math.atan2(-e1[0], e1[1]) - a0) % (2 * math.pi)
+                for f in np.linspace(0, 1, k):
+                    base.append(pts[i])
+                    nor.append((math.cos(a0 + turn * f), math.sin(a0 + turn * f)))
+        self.base, self.nor, self.n = np.array(base), np.array(nor), len(base)
+        self.normals = self.nor[:, :1] * s + self.nor[:, 1:] * t
+
+    def flat(self, f, grow=0.0):
+        return self.base * f + self.nor * (self.c * f + grow)
+
+    def at(self, y, f, grow=0.0):
+        """The outline at a point on the axis, shrunk by f and grown by nozzle radii."""
+        q = self.flat(f, grow) * self.r
+        return y + q[:, :1] * self.s + q[:, 1:] * self.t
+
+    def spine(self, y, f):
+        q = self.base * f * 0.55 * self.r
+        return y + q[:, :1] * self.s + q[:, 1:] * self.t
+
+
 class Ship:
-    def __init__(self, name, scheme, seed=1):
+    def __init__(self, name, scheme, seed=1, engine=None):
         self.name, self.scheme = name, scheme
+        self.engine_colour = engine or SCHEMES[scheme]["engine"]
         self.rng = np.random.default_rng(seed)
         self.faces = []  # (pts, uvs, normals or None, material, tint, ao)
         self.xf = np.eye(4)
         self.tint = 1.0
+        self.full, self.light = DETAIL == "full", DETAIL == "light"
+        self.detail = DETAIL
+        self.anchors = []  # named points the live effects attach to
+        self.panes = []  # single windows: (corners, colour index, lit level)
 
     # -- placement ---------------------------------------------------------
 
     @contextmanager
     def mirrored(self):
         """Everything built inside is also copied across the centre line."""
-        start = len(self.faces)
+        start, a0, w0 = len(self.faces), len(self.anchors), len(self.panes)
         yield
+        for a in self.anchors[a0:]:
+            b = {**a, "pos": a["pos"] * V(-1, 1, 1), "dir": a["dir"] * V(-1, 1, 1)}
+            if "up" in a:
+                b["up"], b["core"] = a["up"] * V(-1, 1, 1), a["core"] * V(-1, 1, -1, 1, -1, 1)
+            self.anchors.append(b)
+        for q, c, lit in self.panes[w0:]:
+            self.panes.append((q[[1, 0, 3, 2]] * V(-1, 1, 1), c, lit))
         for p, uv, n, m, t, ao in self.faces[start:]:
             f = V(-1, 1, 1)
             self.faces.append(((p * f)[::-1], uv[::-1], None if n is None else (n * f)[::-1], m, None if t is None else t[::-1] if isinstance(t, np.ndarray) else t, ao))
@@ -146,6 +277,18 @@ class Ship:
         p = np.asarray(p, float).reshape(-1, 3)
         return p @ self.xf[:3, :3].T + self.xf[:3, 3]
 
+    def anchor(self, kind, pos, d, **data):
+        """Record a named point: an engine, a lamp or a bay."""
+        d = unit(self.xf[:3, :3] @ V(d))
+        if "up" in data:
+            data["up"] = unit(self.xf[:3, :3] @ V(data["up"]))
+        k = float(np.linalg.norm(self.xf[:3, 0]))
+        self.anchors.append(dict(kind=kind, pos=self.tf(pos)[0], dir=d, **{a: b * k if a in ("radius", "depth", "width", "height", "size") else b for a, b in data.items()}))
+
+    def lamp(self, pos, up=(0, 0, 1), kind="marker", size=0.0012):
+        """A small light fitting. Its colour and rhythm follow from its kind."""
+        self.anchor("light", pos, up, type=kind, size=size)
+
     def add(self, pts, uvs, nrm=None, mat=HULL, tint=None, ao=True, world=False):
         p = np.asarray(pts, float) if world else self.tf(pts)
         if nrm is not None and not world:
@@ -169,7 +312,8 @@ class Ship:
         """A random window of a tile at true texel scale, for small parts."""
         name = tiles if isinstance(tiles, str) else tiles[self.rng.integers(len(tiles))]
         _, _, rw, rh = REGIONS[name]
-        fw, fh = min(w / PX / rw, 1), min(h / PX / rh, 1)
+        px = TF / 512 if self.full else PX
+        fw, fh = min(w / px / rw, 1), min(h / px / rh, 1)
         o = self.rng.random(2) * (1 - V(fw, fh))
         return self.region_uv(name, o + np.asarray(st, float) * V(fw, fh))
 
@@ -179,6 +323,9 @@ class Ship:
         """Cover a planar polygon with hull tiles, cut on the tile grid."""
         p = self.tf(pts)
         if len(p) < 3:
+            return
+        if self.full and not isinstance(tiles, str) and tiles[0] in "P0 P1 S0 A0 P3".split():
+            self.armour(p, tiles, along, tint)
             return
         n = newell(p)
         if np.linalg.norm(n) < 0.5:
@@ -233,6 +380,12 @@ class Ship:
         H = (np.linalg.norm(q[3] - q[0]) + np.linalg.norm(q[2] - q[1])) / 2
         if L < 1e-5 or H < 1e-5:
             return
+        if kind in ("WIN", "WINB") and not self.light:
+            self.windows(q, L, H, 2 if kind == "WIN" and H > 0.0052 else 1)
+            kind = "TRENCH"
+        if self.full and kind in ("LIP", "LIPA") and H > 0.0016 and L > 0.012:
+            self.armour(self.tf(q[::-1]), ACCENT if kind == "LIPA" else SMOOTH, self.xf[:3, :3] @ (q[1] - q[0]), tint, lo=0.012, hi=0.05, plain=True)
+            return
         _, _, w, h = REGIONS[kind]
         s = L / H * h / w  # atlas widths needed at true aspect
         s = min(s, L / (w * PX) * 2.0)  # never squeeze a thin band too much
@@ -245,10 +398,199 @@ class Ship:
             uv = self.region_uv(kind, [(o, 0), (o + k, 0), (o + k, 1), (o, 1)])
             self.add(pts[::-1], uv[::-1], tint=tint)
 
+    def bay_point(self, p, n):
+        """Register a lit bay opening, with a line of guide lamps along its sill."""
+        a, b = p[1] - p[0], p[2] - p[1]
+        if abs(a[2]) > abs(b[2]):
+            a, b = b, a
+        self.anchor("bay", p.mean(0), n, width=np.linalg.norm(a), height=np.linalg.norm(b), across=(self.xf[:3, :3] @ unit(a)).tolist())
+        k = max(3, int(np.linalg.norm(a) / 0.012))
+        low = p.mean(0) - np.abs(b) / 2 * V(0, 0, 1) if abs(n[2]) < 0.7 else p.mean(0) - b / 2
+        for i in range(k + 1):
+            self.lamp(low + a * ((i / k - 0.5) * 0.94) + n * 0.002, up=n, kind="guide", size=0.0009)
+
+    def windows(self, q, L, H, rows):
+        """Rows of separate panes on a wall, grouped into lit and dark rooms."""
+
+        def at(u, v):
+            return (q[0] * (1 - u) + q[1] * u) * (1 - v) + (q[3] * (1 - u) + q[2] * u) * v
+
+        n = -newell(q)
+        n = n if np.linalg.norm(n) > 0.5 else V(0, 0, 1)
+        out = n * 0.00025
+        h = min(0.0025, H * (0.24 if rows == 2 else 0.42))
+        for r in range(rows):
+            c = 0.5 if rows == 1 else (0.30, 0.70)[r]
+            v0, v1 = c - h / H / 2, c + h / H / 2
+            x = 0.002 + self.rng.random() * 0.006
+            while x < L - 0.004:
+                run, w = int(self.rng.integers(3, 12)), float(self.rng.choice([0.0021, 0.0021, 0.0032, 0.0050]))
+                lit = self.rng.random() < 0.74
+                alt = self.rng.random() < 0.16
+                for _ in range(run):
+                    if x + w > L - 0.002:
+                        break
+                    if lit or self.rng.random() < 0.35:
+                        p = np.array([at(x / L, v0), at((x + w) / L, v0), at((x + w) / L, v1), at(x / L, v1)]) + out
+                        self.panes.append((self.tf(p), int(alt), (0.92 if lit else 0.10)))
+                    x += w + 0.0011
+                x += 0.002 + self.rng.random() * 0.012
+            if self.full:  # sill and lintel, so the panes sit back in the wall
+                for v, s in ((v0 - 0.10 * h / H, -1), (v1 + 0.10 * h / H, 1)):
+                    a, b = at(0, v), at(1, v)
+                    t = unit(q[3] - q[0]) * s * h * 0.30
+                    e = n * 0.0013
+                    uv = self.patch_uv("LIP", L, h * 0.3, ((0, 0), (1, 0), (1, 1), (0, 1)))
+                    for f in ([a + e, b + e, b + t + e, a + t + e], [a, b, b + e, a + e], [a + t + e, b + t + e, b + t, a + t]):
+                        f = np.array(f)
+                        m = newell(f)
+                        ref = f.mean(0) - (a + b + t) / 2
+                        f = f if m.dot(ref) > 0 else f[::-1]
+                        self.add(f, uv, tint=0.75)
+
+    # -- real armour plates (full version) ---------------------------------
+
+    def armour(self, p, tiles, along, tint=None, lo=0.0130, hi=0.050, plain=False):
+        """Cover a planar polygon with separate chamfered plates over machinery.
+
+        p is in ship space. Gaps between plates are real, a few plates are left
+        off to show what is underneath, and others carry vents, hatches or a
+        second layer.
+        """
+        p = np.asarray(p, float)
+        n = newell(p)
+        if np.linalg.norm(n) < 0.5:
+            return
+        a = V(along)
+        v = a - n * a.dot(n)
+        if np.linalg.norm(v) < 0.1:
+            v = V(1, 0, 0) - n * n[0]
+        v = unit(v)
+        u = np.cross(v, n)
+        d = float((p @ n).mean())
+        flat = np.stack([p @ u, p @ v], 1)
+        t0 = self.tint if tint is None else tint * self.tint
+
+        def lift(q, z):
+            return q[:, :1] * u + q[:, 1:] * v + n * (d + z)
+
+        area = abs(poly_area(flat))
+        if area < 4e-6:
+            self.add(p, self.patch_uv(tiles, 0.004, 0.004, np.zeros((len(p), 2))), tint=t0, world=True)
+            return
+        deep = -0.0009 if plain else -0.0022
+        old, self.xf = self.xf, np.eye(4)
+        full, self.full = self.full, False
+        self.plate(lift(flat, deep), "G0", along=tuple(v), cell=1, tint=0.8 if not plain else 0.55)
+        # skirt from the rim down to the base
+        rim, low = lift(flat, 0.0), lift(flat, deep)
+        for i in range(len(p)):
+            j = (i + 1) % len(p)
+            self.add([rim[i], rim[j], low[j], low[i]], self.patch_uv("METAL", 0.01, 0.002, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=0.5, world=True)
+        self.full = full
+        (x0, y0), (x1, y1) = flat.min(0), flat.max(0)
+        rects = []
+        if plain:
+            x = 0.0
+            L = y1 - y0
+            while x < L - 1e-6:
+                w = min(self.rng.uniform(lo, hi), L - x)
+                w = L - x if L - x - w < lo * 0.6 else w
+                rects.append((x0, y0 + x, x1, y0 + x + w))
+                x += w
+        else:
+            self._panels(x0, y0, x1, y1, lo, hi, rects)
+        concave = any(cross2(flat[i] - flat[i - 1], flat[(i + 1) % len(flat)] - flat[i]) < -1e-12 for i in range(len(flat)))
+        edge = "LIPA" if tiles[0] == "A0" else "LIP"
+        dim = 0.72 if tiles[0] == "S0" else 1.0
+        for r in rects:
+            c = clip_rect(flat, r)
+            if len(c) < 3 or poly_area(c) < 1.2e-6:
+                continue
+            w, l = c.max(0) - c.min(0)
+            whole = len(c) == 4 and poly_area(c) > 0.98 * w * l
+            k = self.rng.random()
+            if not plain and whole and min(w, l) > 0.011 and k < 0.13:
+                self._open_bay(lift, c, w, l, u, v, n, deep, vent=k < 0.07)
+                continue
+            top = self.rng.uniform(-0.0004, 0.0) if plain else float(self.rng.choice([-0.0007, -0.0003, 0.0, 0.0004, 0.0008]))
+            tt = t0 * (1 + self.rng.normal(0, 0.035))
+            if concave and len(c) > 5 and not simple(c):
+                self.add(lift(c, top), self.patch_uv(tiles, w, l, (c - c.min(0)) / (w, l)), tint=tt, world=True)
+                continue
+            self._slab_panel(lift, c, deep, top, tiles, edge, tt, dim)
+            if plain or not whole or min(w, l) < 0.010:
+                continue
+            m = c.mean(0)
+            o = lift(m[None], top)[0]
+            if k < 0.27:  # second, smaller plate
+                s2 = m + (c - m) * V(self.rng.uniform(0.45, 0.8), self.rng.uniform(0.45, 0.8))
+                self._slab_panel(lift, s2, top - 0.0002, top + 0.0009, tiles, edge, tt * 0.98, dim)
+            elif k < 0.31:
+                with self.at(o, x=u, y=v, z=n):
+                    self.tube((0, 0, -0.0002), (0, 0, 0.0009), min(w, l) * 0.30, min(w, l) * 0.27, n=12, capuv="HATCH", tint=tt)
+            elif k < 0.46:
+                with self.at(o, x=u, y=v, z=n):
+                    for _ in range(int(self.rng.integers(1, 4))):
+                        a0, b0 = self.rng.uniform(0.10, 0.34, 2)
+                        x, y = self.rng.uniform(-0.28, 0.28, 2) * V(w, l)
+                        self.box((x, y, -0.0002), (w * a0, l * b0, self.rng.uniform(0.0007, 0.0022)), tiles, tint=tt)
+        self.xf = old
+
+    def _panels(self, x0, y0, x1, y1, lo, hi, out):
+        w, h = x1 - x0, y1 - y0
+        if (w <= hi and h <= hi and self.rng.random() < 0.62) or (w < 2 * lo and h < 2 * lo):
+            out.append((x0, y0, x1, y1))
+        elif (w > h * self.rng.uniform(0.6, 1.2) and w >= 2 * lo) or h < 2 * lo:
+            c = x0 + self.rng.uniform(lo, w - lo)
+            self._panels(x0, y0, c, y1, lo, hi, out)
+            self._panels(c, y0, x1, y1, lo, hi, out)
+        else:
+            c = y0 + self.rng.uniform(lo, h - lo)
+            self._panels(x0, y0, x1, c, lo, hi, out)
+            self._panels(x0, c, x1, y1, lo, hi, out)
+
+    def _slab_panel(self, lift, c, z0, z1, tiles, edge, tint, dim):
+        """One plate: worn sloping edges and a painted top."""
+        size = math.sqrt(poly_area(c))
+        g, b = min(0.00045, size * 0.05), min(0.00055, size * 0.07)
+        o = offset_poly(c, g)
+        i = offset_poly(c, g + b)
+        if poly_area(o) <= 0 or poly_area(i) < 0.4 * poly_area(c):
+            o = c + (c.mean(0) - c) * 0.05
+            i = c + (c.mean(0) - c) * 0.12
+        lo, ext = i.min(0), np.maximum(i.max(0) - i.min(0), 1e-6)
+        self.add(lift(i, z1), self.patch_uv(tiles, ext[0], ext[1], (i - lo) / ext), tint=tint, world=True)
+        a, t = lift(o, z0), lift(i, z1)
+        for j in range(len(c)):
+            k = (j + 1) % len(c)
+            uv = self.patch_uv(edge, float(np.linalg.norm(o[k] - o[j])), 0.002, ((0, 1), (1, 1), (1, 0), (0, 0)))
+            self.add([a[j], a[k], t[k], t[j]], uv, tint=tint * dim, world=True)
+
+    def _open_bay(self, lift, c, w, l, u, v, n, deep, vent):
+        """A missing plate: louvres, or conduit and boxes in the recess."""
+        o = lift(c.mean(0)[None], deep)[0]
+        with self.at(o, x=u, y=v, z=n):
+            if vent:
+                k = max(3, int(l / 0.0021))
+                for i in range(k):
+                    y = (i + 0.5) / k * l * 0.86 - l * 0.43
+                    self.box((0, y, 0), (w * 0.84, l * 0.86 / k * 0.45, 0.0019), "METAL", taper=0.2, tint=0.65)
+                return
+            for _ in range(int(3 + w * l / 5e-5)):
+                a, b = self.rng.uniform(0.12, 0.36, 2) * V(w, l)
+                x, y = self.rng.uniform(-0.32, 0.32, 2) * V(w, l)
+                self.box((x, y, 0), (a, b, self.rng.uniform(0.0008, 0.0024)), MECH, tint=1.15)
+            for _ in range(2):
+                x = self.rng.uniform(-0.36, 0.36) * w
+                self.tube((x, -l * 0.44, 0.0014), (x, l * 0.44, 0.0014), 0.0005, n=5, tint=0.9)
+
     def decal(self, pts, region, up=0.0008, st=((0, 0), (1, 0), (1, 1), (0, 1)), tint=None, mat=HULL):
         p = np.array(pts, float)
         n = newell(p)
         self.add(p + n * up, self.region_uv(region, st), tint=tint, mat=mat)
+        if region == "HANGAR":
+            self.bay_point(p, n)
 
     # -- slabs: the layered armour decks -----------------------------------
 
@@ -316,6 +658,15 @@ class Ship:
                     L, H = np.linalg.norm(a1 - a0), np.linalg.norm(a1 - b1)
                     if fringe and kind in ("TRENCH", "PIPES") and L > 0.02 and H > 0.004:
                         self.greeble([b0, b1, a1, a0], int(round(L * fringe)), size=(H * 0.45, H * 0.8), height=(0.0015, 0.0055), tiles=MECH + SECOND, stack=0.15, margin=0)
+        edges = [i for i in range(n) if i not in open_edges]
+        around = sum(float(np.linalg.norm(P[(i + 1) % n] - P[i])) for i in edges)
+        if around > 0.42 and hgt > 0.009:
+            for i in edges:
+                a, b = between(P, 1 - fc)[[i, (i + 1) % n]]
+                out = unit((b[1] - a[1], a[0] - b[0], 0))
+                k = int(np.linalg.norm(b - a) / 0.072 + 0.35)
+                for m in range(k):
+                    self.lamp(a + (b - a) * ((m + 0.5 + self.rng.uniform(-0.18, 0.18)) / k) + out * 0.0005, up=out, kind="marker", size=0.0010)
         if cap_bot:
             self.plate(lift(inner, bot)[::-1], under or tiles, tint=tint, cell=cell)
         return lift(inner, top), lift(inner, bot)[::-1]
@@ -346,6 +697,8 @@ class Ship:
         """Smooth sided cylinder or cone from a to b."""
         a, b = V(a), V(b)
         r1 = r0 if r1 is None else r1
+        if self.light:
+            n = max(3, int(round(n * (0.45 if r0 < 0.012 else 0.7))))
         d = unit(b - a)
         s = unit(np.cross(d, (0, 0, 1) if abs(d[2]) < 0.9 else (1, 0, 0)))
         t = np.cross(d, s)
@@ -409,6 +762,8 @@ class Ship:
             self.add(q, uv, tint=tint)
 
     def dome(self, c, r, up=(0, 0, 1), h=None, n=12, m=4, tiles="METAL", tint=None):
+        if self.light:
+            n, m = max(6, n // 2), max(2, m // 2)
         c, up = V(c), unit(up)
         h = r if h is None else h
         s = unit(np.cross(up, (0, 1, 0) if abs(up[1]) < 0.9 else (1, 0, 0)))
@@ -548,6 +903,8 @@ class Ship:
     def rail(self, width, z, rows, bands, fringe=0):
         """Hull rim on the +X side. bands: (z0, z1, inset0, inset1, trim) down the wall."""
         rows = sorted(rows)  # aft to fore, so the wall faces outward
+        for y in np.arange(rows[0] + 0.05, rows[-1] - 0.03, 0.082):
+            self.lamp((width(y) - bands[0][2] + 0.0006, y, z(y) + bands[0][1]), up=(1, 0, 0.2), kind="marker", size=0.0010)
         for y0, y1 in zip(rows, rows[1:]):
             for z0, z1, i0, i1, kind in bands:
                 def p(y, zz, i):
@@ -631,6 +988,7 @@ class Ship:
 
     def studs(self, surf, u0, u1, v0, v1, count, size=(0.005, 0.02), height=(0.0015, 0.004), tiles=PLATES, flip=False, tint=None):
         """Scatter fittings over a surface function."""
+        count = int(count * (0.16 if self.light else 1))
         for _ in range(count):
             u, v = self.rng.uniform(u0, u1), self.rng.uniform(v0, v1)
             e = 1e-3
@@ -651,6 +1009,7 @@ class Ship:
 
     def greeble(self, quad, count, size=(0.006, 0.03), height=(0.002, 0.008), tiles=PLATES, margin=0.06, stack=0.3, sink=0.0006, tint=None):
         """Scatter fittings over a planar polygon, aligned with its long axis."""
+        count = int(round(count * (0.16 if self.light else 1.0)))
         p = self.tf(quad)
         n = newell(p)
         tri = tessellate_polygon([[Vector(q) for q in p]])
@@ -689,10 +1048,99 @@ class Ship:
             h = self.rng.uniform(*height)
             with self.at(u * o2[0] + v * o2[1] + n * (d - sink), x=u, y=v, z=n):
                 tl = tiles[self.rng.integers(len(tiles))]
+                if self.full and min(w, l) > 0.004 and self.rng.random() < 0.55:
+                    self.fitting(w, l, h, tl, tint)
+                    continue
                 self.box((0, 0, 0), (w, l, h), tl, taper=self.rng.choice([0.05, 0.15, 0.3]), tint=tint)
                 if self.rng.random() < stack and min(w, l) > 0.007:
                     self.box((w * self.rng.uniform(-0.15, 0.15), l * self.rng.uniform(-0.2, 0.2), h), (w * 0.5, l * self.rng.uniform(0.3, 0.6), h * self.rng.uniform(0.4, 0.9)), tl, tint=tint)
         self.xf = old
+
+    def fitting(self, w, l, h, tl, tint=None):
+        """A modelled hull fitting in the local frame, w by l and about h high."""
+        k = self.rng.random()
+        m = min(w, l)
+        if k < 0.22:  # louvred intake
+            self.box((0, 0, 0), (w, l, h * 0.55), tl, taper=0.06, tint=tint)
+            n = max(3, min(9, int(l / 0.0016)))
+            for i in range(n):
+                self.box((0, (i + 0.5) / n * l * 0.8 - l * 0.4, h * 0.5), (w * 0.78, l * 0.8 / n * 0.5, h * 0.35), "METAL", tint=0.55)
+        elif k < 0.40:  # pressure tanks in a cradle
+            n = 2 if w > l * 0.8 else 1
+            for i in range(n):
+                x = (i - (n - 1) / 2) * w * 0.48
+                self.tube((x, -l * 0.42, h * 0.55), (x, l * 0.42, h * 0.55), min(w / n * 0.40, h * 0.6), n=8, cap0=True, tint=0.95)
+            for y in (-0.28, 0.28):
+                self.box((0, y * l, 0), (w * 0.95, l * 0.10, h * 0.9), "METAL", tint=0.6)
+        elif k < 0.58:  # pipe run with elbows
+            for i in range(3):
+                x = (i - 1) * w * 0.30
+                e = l * (0.45 - 0.09 * i)
+                self.pipe([(x, -l * 0.45, 0), (x, -l * 0.45, h * 0.6), (x, e, h * 0.6), (x, e, 0)], min(w * 0.10, 0.0011), n=5)
+        elif k < 0.74:  # stepped equipment housing
+            self.box((0, 0, 0), (w, l, h * 0.5), tl, tint=tint)
+            self.box((w * 0.10, l * 0.12, h * 0.45), (w * 0.6, l * 0.5, h * 0.6), tl, tint=tint)
+            self.box((-w * 0.22, -l * 0.28, h * 0.45), (w * 0.3, l * 0.24, h * 0.35), MECH)
+            self.tube((w * 0.28, -l * 0.30, h * 0.4), (w * 0.28, -l * 0.30, h * 0.95), m * 0.13, n=7, tint=0.8)
+        elif k < 0.88:  # sensor dome on a plinth
+            self.box((0, 0, 0), (m, m, h * 0.35), tl, tint=tint)
+            self.dome((0, 0, h * 0.35), m * 0.36, n=10, m=3, tint=0.9)
+        else:  # access hatch with grab rails
+            self.box((0, 0, 0), (w, l, h * 0.3), tl, taper=0.05, tint=tint)
+            self.tube((0, 0, h * 0.28), (0, 0, h * 0.42), m * 0.36, m * 0.33, n=12, capuv="HATCH")
+            for sx in (-1, 1):
+                self.pipe([(sx * w * 0.42, -l * 0.25, h * 0.3), (sx * w * 0.42, -l * 0.25, h * 0.7), (sx * w * 0.42, l * 0.25, h * 0.7), (sx * w * 0.42, l * 0.25, h * 0.3)], 0.0003, n=4)
+
+    def dish(self, pos, r, up=(0, 0, 1), aim=(0.3, 0.5, 0.8)):
+        """Sensor dish on a yoke, hollow with a feed horn."""
+        n = 24 if self.full else 10
+        with self.at(pos, x=np.cross((0, 1, 0), up), z=up):
+            self.tube((0, 0, 0), (0, 0, r * 0.35), r * 0.42, r * 0.34, n=12, tint=0.7)
+            for sx in (-1, 1):
+                self.box((sx * r * 0.30, 0, r * 0.3), (r * 0.10, r * 0.26, r * 0.55), "METAL", tint=0.75)
+            d = unit(aim)
+            c = V(0, 0, r * 0.80)
+            a = unit(np.cross(d, (0, 1, 0.01)))
+            b = np.cross(d, a)
+            ang = np.linspace(0, 2 * math.pi, n + 1)
+            ring = np.cos(ang)[:, None] * a + np.sin(ang)[:, None] * b
+            prof = [(0.02, -0.02), (0.35, 0.03), (0.7, 0.14), (1.0, 0.30)]
+            g = np.array([[c + e * r * q + d * r * z for e in ring] for q, z in prof])
+            self.skin(g, lambda i, j: "METAL", tu=n // 4, tv=3, closed=True, tint=1.0)
+            self.skin(g - d * r * 0.035, lambda i, j: "METAL", tu=n // 4, tv=3, closed=True, tint=0.6, flip=True)
+            for k in range(3):
+                e = ring[(k * n) // 3]
+                self.tube(c + e * r * 0.8 + d * r * 0.18, c + d * r * 0.62, r * 0.018, n=4, cap1=False, tint=0.7)
+            self.tube(c + d * r * 0.55, c + d * r * 0.72, r * 0.07, r * 0.05, n=8, cap0=True, tint=0.6)
+            self.tube(c - d * r * 0.16, c - d * r * 0.02, r * 0.20, r * 0.24, n=10, cap0=True, tint=0.6)
+        self.lamp(V(pos) + V(up) * r * 0.36 + V(0, -r * 0.40, 0), up=(0, -1, 0), kind="marker")
+
+    def dock(self, pos, r, d, along=(0, 1, 0)):
+        """Docking port: collar, latches, guide rails and a segmented door."""
+        d = unit(d)
+        with self.at(pos, x=np.cross(along, d), z=d):
+            n = 28 if self.full else 14
+            self.lathe((0, 0, -r * 0.05), (0, 0, 1), [(0, r * 1.25, "RIBS"), (r * 0.16, r * 1.20, "METAL"), (r * 0.16, r * 1.02, "METAL"), (r * 0.34, r * 0.98, "RIBS"), (r * 0.34, r * 0.80, "METAL")], n=n)
+            for i in range(n):  # inner wall of the collar
+                a0, a1 = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
+                e0, e1 = V(math.cos(a0), math.sin(a0), 0) * r * 0.80, V(math.cos(a1), math.sin(a1), 0) * r * 0.80
+                q = np.array([e0 + V(0, 0, r * 0.29), e1 + V(0, 0, r * 0.29), e1, e0])
+                self.add(q, self.patch_uv("METAL", 0.004, 0.003, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=0.6)
+            for i in range(6):  # iris door
+                a0, a1 = 2 * math.pi * i / 6, 2 * math.pi * (i + 1) / 6
+                e = [V(math.cos(a), math.sin(a), 0) * r * 0.80 for a in np.linspace(a0, a1, 4)]
+                q = np.array([V(0, 0, r * 0.05)] + [x + V(0, 0, r * (0.02 + 0.05 * (i % 2))) for x in e])
+                self.add(q, self.patch_uv(SECOND, r, r, np.clip(0.5 + q[:, :2] / r * 0.5, 0, 1)), tint=0.8)
+            for i in range(8):
+                a = 2 * math.pi * (i + 0.5) / 8
+                e = V(math.cos(a), math.sin(a), 0)
+                with self.at(e * r * 1.12 + V(0, 0, r * 0.10), x=(-e[1], e[0], 0), z=(0, 0, 1)):
+                    self.box((0, 0, 0), (r * 0.20, r * 0.16, r * 0.22), "METAL", taper=0.2, tint=0.7)
+        for k in range(4):
+            a = math.pi / 4 + k * math.pi / 2
+            x = unit(np.cross(along, d))
+            e = x * math.cos(a) + np.cross(d, x) * math.sin(a)
+            self.lamp(V(pos) + e * r * 0.90 + d * r * 0.31, up=d, kind="guide", size=0.0009)
 
     # -- fitted parts ------------------------------------------------------
 
@@ -719,8 +1167,28 @@ class Ship:
                 bx = (k - (barrels - 1) / 2) * w * 0.62 / max(barrels - 1, 1)
                 a = V(bx, r * 0.45, z0 + h * 0.55)
                 d = V(0, math.cos(e), math.sin(e))
-                self.tube(a, a + d * r * 1.1, 0.0015 * s, n=6, tint=0.7)
-                self.tube(a + d * r * 1.1, a + d * r * 3.0, 0.00085 * s, n=5, tint=0.55)
+                if not self.full:
+                    self.tube(a, a + d * r * 1.1, 0.0015 * s, n=6, tint=0.7)
+                    self.tube(a + d * r * 1.1, a + d * r * 3.0, 0.00085 * s, n=5, tint=0.55)
+                    continue
+                self.box(a + V(0, r * 0.12, -0.0022 * s), (0.0044 * s, r * 0.5, 0.0044 * s), "METAL", taper=0.2, tint=0.7)
+                self.tube(a, a + d * r * 0.75, 0.0017 * s, n=12, tint=0.75)
+                self.tube(a + d * r * 0.75, a + d * r * 1.35, 0.0012 * s, 0.0011 * s, n=10, tint=0.9)
+                self.tube(a + d * r * 1.35, a + d * r * 1.45, 0.0015 * s, n=10, cap0=True, tint=0.6)
+                self.tube(a + d * r * 1.45, a + d * r * 2.75, 0.00085 * s, 0.00075 * s, n=9, tint=0.65)
+                self.tube(a + d * r * 2.72, a + d * r * 3.02, 0.0012 * s, n=9, cap0=True, tint=0.5)
+                self.tube(a + V(0.0021 * s, 0, 0.0007 * s), a + V(0.0021 * s, 0, 0.0007 * s) + d * r * 1.1, 0.0004 * s, n=5, tint=0.9)
+            if self.full:
+                for sx in (-1, 1):
+                    self.box((sx * w * 0.47, -r * 0.30, z0), (w * 0.10, r * 1.1, h * 0.72), tiles, taper=0.25)
+                    self.tube((sx * w * 0.36, -r * 0.1, z0 + h * 0.86), (sx * w * 0.52, -r * 0.1, z0 + h * 0.86), r * 0.13, n=9, tint=0.7)
+                    self.pipe([(sx * w * 0.2, -r * 0.92, z0 + h * 0.1), (sx * w * 0.2, -r * 0.98, z0 + h * 0.6), (sx * w * 0.2, -r * 0.72, z0 + h * 0.9)], 0.00035 * s, n=4)
+                self.tube((w * 0.2, -r * 0.55, z0 + h * 0.95), (w * 0.2, -r * 0.55, z0 + h * 1.12), r * 0.17, r * 0.15, n=10, capuv="HATCH")
+                self.box((-w * 0.2, -r * 0.35, z0 + h * 0.95), (w * 0.16, r * 0.4, h * 0.22), "METAL", tint=0.6)
+                self.box((0, -r * 0.95, z0 + h * 0.15), (w * 0.5, r * 0.22, h * 0.5), "GRILLE", tint=0.8)
+                for k in range(10):
+                    a = 2 * math.pi * k / 10
+                    self.box((r * 1.17 * math.cos(a), r * 1.17 * math.sin(a), 0.0018 * s), (r * 0.12, r * 0.12, 0.0008 * s), "METAL", tint=0.8)
 
     def ballgun(self, pos, up=(0, 0, 1), fwd=(0, 1, 0), s=1.0):
         """Small domed point-defence mount."""
@@ -731,56 +1199,171 @@ class Ship:
             for sx in (-1, 1):
                 self.tube((sx * r * 0.35, r * 0.5, r * 0.6), (sx * r * 0.35, r * 2.4, r * 1.0), 0.0007 * s, n=4, tint=0.5)
 
-    def engine(self, pos, r, depth=None, d=(0, -1, 0), n=20, housing=1.0, shell="RIBS", plume=1.0, collar="METAL"):
-        """Thruster: collar, bell, lit throat and a soft exhaust cone."""
-        pos, d = V(pos), unit(d)
-        depth = depth or r * 1.1
-        a = pos - d * depth * housing
-        self.tube(a, pos - d * depth * 0.30, r * 0.92, r * 1.06, n=n, tiles=shell, cap1=False)
-        self.annulus(pos - d * depth * 0.30, d, r * 1.06, r * 1.15, n, "RIBS", 0.7, flip=True)
-        self.tube(pos - d * depth * 0.30, pos, r * 1.15, r * 1.08, n=n, tiles=collar, cap1=False)
-        self.annulus(pos, d, r * 1.08, r * 0.93, n, "METAL", 0.8)
-        # inner wall runs from the lip to the throat, facing inward
-        s = unit(np.cross(d, (0, 0, 1) if abs(d[2]) < 0.9 else (1, 0, 0)))
-        t = np.cross(d, s)
-        c1 = pos - d * depth * 0.75
-        r1 = r * 0.76
-        for i in range(n):
-            a0, a1 = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
-            e0, e1 = math.cos(a0) * s + math.sin(a0) * t, math.cos(a1) * s + math.sin(a1) * t
-            q = np.array([pos + e0 * r * 0.93, pos + e1 * r * 0.93, c1 + e1 * r1, c1 + e0 * r1])
-            k = 0.4 / n
-            uv = self.region_uv("NOZZLE", [(i * k, 0), ((i + 1) * k, 0), ((i + 1) * k, 1), (i * k, 1)])
-            if newell(q).dot(e0) > 0:
-                q, uv = q[::-1], uv[::-1]
-            self.add(q, uv, ao=False, tint=1.0)
-        ang = [2 * math.pi * i / n for i in range(n)]
-        q = np.array([c1 + (math.cos(x) * s + math.sin(x) * t) * r1 for x in ang])
-        uv = self.region_uv("ENGINE", [(0.5 + 0.5 * math.cos(x), 0.5 + 0.5 * math.sin(x)) for x in ang])
-        if newell(q).dot(d) < 0:
-            q, uv = q[::-1], uv[::-1]
-        self.add(q, uv, mat=GLOW, tint=1.0, ao=False)
-        if plume:
-            self.plume(pos - d * depth * 0.35, d, r * 0.86, r * 1.9 * plume, n=max(12, n // 2 * 2))
+    def engine(self, pos, r=None, depth=None, d=(0, -1, 0), n=20, housing=1.0, shell="RIBS", plume=1.0, collar="METAL", outlet=None, up=(0, 0, 1), hole=0.0, power=1.0, rim=0.15):
+        """Thruster: housing, collar, bell, lit throat and a still exhaust.
 
-    def plume(self, pos, d, r, L, n=16):
-        """Soft exhaust: two nested cones that fade out, drawn as glow only."""
-        pos, d = V(pos), unit(d)
-        s = unit(np.cross(d, (0, 0, 1) if abs(d[2]) < 0.9 else (1, 0, 0)))
-        t = np.cross(d, s)
-        for rr, LL, al in ((1.0, 1.0, 0.36), (0.68, 0.8, 0.62)):
+        outlet  None for a round nozzle, ("slot", half length over half height), or
+                ("tri", three (side, up) corners measured from pos, corner rounding 0..1)
+        hole    radius of a dark centre body, as a share of the nozzle, for ring drives
+        power   how hard it burns next to the ship's other engines
+        """
+        d = unit(d)
+        t = unit(V(up) - d * d.dot(V(up)))
+        s = np.cross(t, d)
+        pos = V(pos)
+        if outlet and outlet[0] == "tri":
+            corners = V(outlet[1])
+            side = np.linalg.norm(np.roll(corners, 1, 0) - np.roll(corners, -1, 0), axis=1)
+            centre = (corners * side[:, None]).sum(0) / side.sum()
+            r = 2 * abs(poly_area(corners)) / side.sum()
+            pos = pos + s * centre[0] + t * centre[1]
+        o = Outlet(outlet, r, max(10, n // 2) if self.light else n, pos, s, t, d)
+        depth = depth or r * 1.1
+        self.anchor("engine", pos, d, up=t, radius=r, depth=depth * 0.75, core=o.core.ravel(), rounding=o.c, hole=hole, power=power)
+        a, step, lip = pos - d * depth * housing, pos - d * depth * 0.30, pos
+        self.loft(o.at(a, 0.92), o.at(step, 1.0, 0.06), o.normals, shell)
+        self.loft(o.at(step, 1.0, rim), o.at(step, 1.0, 0.06), -d, "RIBS", 0.7)
+        self.loft(o.at(step, 1.0, rim), o.at(lip, 1.0, rim * 0.55), o.normals, collar)
+        self.loft(o.at(lip, 1.0, rim * 0.55), o.at(lip, 0.93), d, "METAL", 0.8)
+        # inner wall runs from the lip to the throat, facing inward
+        c1 = pos - d * depth * 0.75
+        self.loft(o.at(lip, 0.93), o.at(c1, 0.76), -o.normals, "NOZZLE", 1.0, ao=False)
+        k = o.n
+        outer, inner = o.at(c1, 0.76), o.at(c1, 0.76 * hole) if hole else o.spine(c1, 0.76)
+        for i in range(k):
+            j = (i + 1) % k
+            q = np.array([outer[i], outer[j], inner[j], inner[i]])
+            uv = self.region_uv("ENGINE", 0.5 + np.array([o.nor[i] * 0.46, o.nor[j] * 0.46, o.nor[j] * 0.46 * hole, o.nor[i] * 0.46 * hole]))
+            keep = [z for z in range(4) if np.linalg.norm(q[z] - q[z - 1]) > 1e-9]
+            if len(keep) < 3:
+                continue
+            q, uv = q[keep], uv[keep]
+            self.add(*((q, uv) if newell(q).dot(d) > 0 else (q[::-1], uv[::-1])), mat=GLOW, tint=1.0, ao=False)
+        if hole:
+            self._centre_body(o, c1, lip, d, hole, depth)
+        elif outlet:
+            self._louvres(o, c1, s, t, d, r, depth)
+        if self.full and not outlet and not hole:
+            self._engine_works(pos, d, r, depth, r * 0.76, s, t, n)
+        if plume:
+            self.plume(o, pos - d * depth * 0.35, d, o.reach * r * 1.9 * plume)
+
+    def loft(self, A, B, normal, tiles="METAL", tint=None, ao=True):
+        """Closed wall between two matching rings. normal is per point, or one direction."""
+        n = len(A)
+        name = tiles if isinstance(tiles, str) else tiles[self.rng.integers(len(tiles))]
+        _, _, rw, rh = REGIONS[name]
+        flat = np.ndim(normal) == 1
+        nr = None if flat else np.asarray(normal)
+        steps = np.linalg.norm(np.roll(A, -1, 0) - A, axis=1)
+        around = np.concatenate([[0], np.cumsum(steps)]) / max(steps.sum(), 1e-9)
+        L = max(np.linalg.norm(B - A, axis=1).mean(), 1e-6)
+        wide = rw == SIZE
+        fu = min(steps.sum() / PX / rw, 1.0) if not wide else min(steps.sum() / L * rh / rw, 0.6)
+        fv = 1.0 if wide else min(L / PX / rh, 1.0)
+        o = self.rng.random(2) * (1 - V(fu, fv))
+        for i in range(n):
+            j = (i + 1) % n
+            q = np.array([A[i], A[j], B[j], B[i]])
+            st = V([(around[i], 0), (around[i + 1], 0), (around[i + 1], 1), (around[i], 1)]).reshape(-1, 2) * V(fu, fv) + o
+            uv = self.region_uv(name, st)
+            keep = [z for z in range(4) if np.linalg.norm(q[z] - q[z - 1]) > 1e-9]
+            if len(keep) < 3:
+                continue
+            nn = None if flat else np.array([nr[i], nr[j], nr[j], nr[i]])[keep]
+            q, uv = q[keep], uv[keep]
+            want = normal if flat else nr[i] + nr[j]
+            if newell(q).dot(want) < 0:
+                q, uv, nn = q[::-1], uv[::-1], None if nn is None else nn[::-1]
+            self.add(q, uv, nrm=nn, tint=tint, ao=ao)
+
+    def _centre_body(self, o, c1, lip, d, hole, depth):
+        """Ring drive: a dark plug and one hoop, so the light reads as nested rings."""
+        face = lip - d * depth * 0.22
+        self.loft(o.at(c1, 0.76 * hole), o.at(face, 0.80 * hole), o.normals, "RIBS", 0.22)
+        self.loft(o.at(face, 0.80 * hole), o.at(face, 0.42 * hole), d, "RIBS", 0.10)
+        self.loft(o.at(face, 0.42 * hole), o.at(face + d * depth * 0.10, 0.30 * hole), o.normals, "METAL", 0.14)
+        self.loft(o.at(face + d * depth * 0.10, 0.30 * hole), o.at(face + d * depth * 0.10, 0.0), d, "METAL", 0.10)
+        m = (0.80 * hole + 0.93) / 2
+        y0, y1 = c1 + d * depth * 0.18, lip - d * depth * 0.16
+        self.loft(o.at(y0, m * 0.96), o.at(y1, m * 0.98), -o.normals, "METAL", 0.7)
+        self.loft(o.at(y0, m * 1.04), o.at(y1, m * 1.06), o.normals, "METAL", 0.7)
+        self.loft(o.at(y1, m * 1.06), o.at(y1, m * 0.98), d, "METAL", 0.9)
+
+    def _louvres(self, o, c1, s, t, d, r, depth):
+        """Upright blades across a wide outlet, standing in front of the throat."""
+        rim = o.flat(0.80)
+        x0, x1 = rim[:, 0].min(), rim[:, 0].max()
+        count = max(3, int((x1 - x0) / (0.62 if not self.light else 1.1)))
+        for i in range(1, count):
+            x = x0 + (x1 - x0) * i / count
+            ys = []
+            for p, q in zip(rim, np.roll(rim, -1, 0)):
+                if (p[0] - x) * (q[0] - x) < 0:
+                    ys.append(p[1] + (q[1] - p[1]) * (x - p[0]) / (q[0] - p[0]))
+            if len(ys) < 2 or max(ys) - min(ys) < 0.15:
+                continue
+            h = max(ys) - min(ys)
+            with self.at(c1 + d * depth * 0.22 + (s * x + t * (max(ys) + min(ys)) / 2) * r, x=s, y=-d, z=t):
+                self.box((0, 0, -h * r / 2), (0.07 * r, depth * 0.30, h * r), "METAL", taper=0.0, tint=0.6)
+
+    def _engine_works(self, pos, d, r, depth, r1, s, t, n):
+        """What is inside and around a thruster: vanes, rings, spike and gimbals."""
+        c1 = pos - d * depth * 0.74
+
+        def ring(y0, y1, ro, ri, tint):
+            # square section hoop standing in from the bell wall
+            for i in range(n):
+                a0, a1 = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
+                e0, e1 = math.cos(a0) * s + math.sin(a0) * t, math.cos(a1) * s + math.sin(a1) * t
+                for q in ([y1 + e0 * ro, y1 + e1 * ro, y1 + e1 * ri, y1 + e0 * ri], [y1 + e0 * ri, y1 + e1 * ri, y0 + e1 * ri, y0 + e0 * ri]):
+                    q = np.array(q)
+                    want = d if abs(newell(q).dot(d)) > 0.7 else -(e0 + e1)
+                    q = q if newell(q).dot(want) > 0 else q[::-1]
+                    self.add(q, self.patch_uv("METAL", r * 0.3, r * 0.08, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=tint)
+
+        for f, th in ((0.62, 0.05), (0.40, 0.045), (0.18, 0.04)):
+            w = r1 + (r * 0.93 - r1) * (1 - f / 0.75)
+            y = pos - d * depth * f
+            ring(y, y + d * r * 0.07, w * 1.01, w * (1 - th), 0.85)
+        # flow vanes in front of the throat
+        k = 9 if r < 0.014 else 14
+        for i in range(k):
+            a = 2 * math.pi * i / k
+            e, g = math.cos(a) * s + math.sin(a) * t, -math.sin(a) * s + math.cos(a) * t
+            with self.at(c1 + e * r1 * 0.62, x=unit(g * 0.8 + d * 0.6), z=unit(d * 0.8 - g * 0.6)):
+                self.box((0, 0, -r * 0.04), (r * 0.05, r1 * 0.66, r * 0.16), "METAL", taper=0.1, tint=0.7)
+        ring(c1, c1 + d * r * 0.10, r1 * 0.40, r1 * 0.32, 0.9)
+        self.tube(c1, c1 + d * r * 0.20, r1 * 0.26, r1 * 0.20, n=12, cap1=False, tint=0.8)
+        self.tube(c1 + d * r * 0.20, c1 + d * r * 0.46, r1 * 0.20, r1 * 0.03, n=12, tint=0.8)
+        # petals, actuators and feed lines on the outside
+        k = 10 if r < 0.014 else 18
+        for i in range(k):
+            a = 2 * math.pi * (i + 0.5) / k
+            e, g = math.cos(a) * s + math.sin(a) * t, -math.sin(a) * s + math.cos(a) * t
+            with self.at(pos - d * depth * 0.17 + e * r * 1.10, x=g, z=e):
+                self.box((0, 0, 0), (2 * math.pi * r * 1.1 / k * 0.72, depth * 0.24, r * 0.055), "METAL", taper=0.12, tint=0.95)
+            if i % 3 == 0:
+                self.tube(pos - d * depth * 0.95 + e * r * 1.02, pos - d * depth * 0.34 + e * r * 1.13, r * 0.035, n=7, tint=1.0)
+                self.tube(pos - d * depth * 0.60 + e * r * 1.05, pos - d * depth * 0.34 + e * r * 1.13, r * 0.055, n=7, cap0=True, tint=0.6)
+
+    def plume(self, o, pos, d, L):
+        """Still exhaust, shown only while live effects are switched off."""
+        for rr, LL, al in ((0.86, 1.0, 0.36), (0.58, 0.8, 0.62)):
             for k in range(3):
                 f0, f1 = k / 3, (k + 1) / 3
-                w0, w1 = r * rr * (1 - 0.55 * f0), r * rr * (1 - 0.55 * f1)
+                A, B = (o.at(pos + d * LL * L * f, rr * (1 - 0.55 * f)) for f in (f0, f1))
                 b0, b1 = al * (1 - f0) ** 1.6, al * (1 - f1) ** 1.6
-                for i in range(n):
-                    a0, a1 = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
-                    e0, e1 = math.cos(a0) * s + math.sin(a0) * t, math.cos(a1) * s + math.sin(a1) * t
-                    q = [pos + d * LL * L * f0 + e0 * w0, pos + d * LL * L * f0 + e1 * w0, pos + d * LL * L * f1 + e1 * w1, pos + d * LL * L * f1 + e0 * w1]
-                    self.add(q, np.zeros((4, 2)), nrm=np.array([e0, e1, e1, e0]), mat=PLUME, tint=np.array([b0, b0, b1, b1]), ao=False)
+                for i in range(o.n):
+                    j = (i + 1) % o.n
+                    q = [A[i], A[j], B[j], B[i]]
+                    m = o.normals
+                    self.add(q, np.zeros((4, 2)), nrm=np.array([m[i], m[j], m[j], m[i]]), mat=PLUME, tint=np.array([b0, b0, b1, b1]), ao=False)
 
     def mast(self, p, h, r=0.0009, up=(0, 0, 1)):
         p, up = V(p), unit(up)
+        if h > 0.021:
+            self.lamp(p + up * h * 1.01, up=up, kind="strobe" if h > 0.040 else "beacon", size=0.0014)
         self.tube(p, p + up * h * 0.45, r * 1.5, r * 1.2, n=5, cap1=False, tint=0.6)
         self.tube(p + up * h * 0.45, p + up * h, r * 0.7, r * 0.25, n=4, tint=0.6)
 
@@ -795,17 +1378,23 @@ class Ship:
     # -- finishing ---------------------------------------------------------
 
     def finish(self, path, ao_rays=28, ao_dist=0.13, hull_length=1.0):
-        """Scale, centre, bake occlusion into vertex colour and write a GLB."""
+        """Scale, centre, bake shading and emitter light, and write a GLB."""
         solid = [f for f in self.faces if f[3] != PLUME]
         allp = np.concatenate([f[0] for f in solid])
         lo, hi = allp.min(0), allp.max(0)
         c, k = (lo + hi) / 2, hull_length / (hi - lo).max()
+        self._navigation_lamps(allp)
+        points = []
+        for a in self.anchors:
+            points.append({**a, "pos": (a["pos"] - c) * k, **{x: a[x] * k for x in ("radius", "depth", "width", "height", "size") if x in a}})
+        self.points = points
+        engines = [a for a in points if a["kind"] == "engine"]
+        bays = [a for a in points if a["kind"] == "bay"]
 
         P, N, U, C, G = [], [], [], [], []
         idx = {HULL: [], GLOW: [], PLUME: []}
         base = 0
-        for p, uv, n, mat, tint, ao in self.faces:
-            p = (p - c) * k
+        for p, uv, n, mat, tint, ao in self._refined(c, k, engines, bays):
             fn = newell(p)
             nn = np.repeat(fn[None], len(p), 0) if n is None else n
             if len(p) == 3:
@@ -819,30 +1408,133 @@ class Ship:
                 tr = tessellate_polygon([[Vector(q) for q in p]])
             for a, b, d in tr:
                 w = np.cross(p[b] - p[a], p[d] - p[a])
-                if np.linalg.norm(w) < 1e-12:
+                if np.linalg.norm(w) < 1e-13:
                     continue
                 idx[mat].append((base + a, base + b, base + d) if w.dot(fn) >= 0 else (base + a, base + d, base + b))
             P.append(p)
             N.append(nn)
             U.append(uv)
-            t = np.broadcast_to(np.asarray(tint, float), (len(p),))
-            C.append(t)
+            C.append(np.broadcast_to(np.asarray(tint, float), (len(p),)))
             cen = p.mean(0)
             G.append(np.concatenate([p + (cen - p) * 0.06, np.full((len(p), 1), 1.0 if ao else 0.0)], 1))
             base += len(p)
         P, N, U, C, G = map(np.concatenate, (P, N, U, C, G))
 
-        occ = self._occlusion(P, N, G, idx[HULL] + idx[GLOW], ao_rays, ao_dist)
+        bvh = BVHTree.FromPolygons([Vector(p) for p in P], [tuple(int(i) for i in t) for t in idx[HULL] + idx[GLOW]])
+        occ = self._occlusion(bvh, P, N, G, ao_rays, ao_dist)
+        glow = np.stack([self._engine_light(bvh, P, N, G, engines), self._bay_light(bvh, P, N, G, bays)], 1)
         # broad, soft discolouration so big hulls do not look freshly sprayed
         q = P * 9.0
         w = np.sin(q[:, 0] * 1.7 + 1.3 * np.sin(q[:, 1])) * np.sin(q[:, 1] * 1.1 + 0.7) * np.sin(q[:, 2] * 2.3 + q[:, 1] * 0.6 + 0.4)
         col = np.clip(C * occ * (1 + 0.05 * w), 0, 1)
+        panes = [((p - c) * k, col_, lit) for p, col_, lit in self.panes]
         tris = {m: len(v) for m, v in idx.items()}
-        self._write(path, P, N, U, col, C, idx)
-        return dict(name=self.name, scheme=self.scheme, triangles=sum(tris.values()), hull=tris[HULL], size=[round(float(x), 3) for x in (hi - lo) * k])
+        self._write(path, P, N, U, col, C, glow, idx, panes, points)
+        count = {x: sum(1 for a in points if a["kind"] == x) for x in ("engine", "light", "bay")}
+        return dict(name=self.name, scheme=self.scheme, detail=self.detail, triangles=sum(tris.values()) + 2 * len(panes), hull=tris[HULL], windows=len(panes), points=count, size=[round(float(x), 3) for x in (hi - lo) * k])
 
-    def _occlusion(self, P, N, G, tris, rays, dist):
-        bvh = BVHTree.FromPolygons([Vector(p) for p in P], [tuple(int(i) for i in t) for t in tris])
+    def _navigation_lamps(self, allp):
+        """Port, starboard, stern and masthead lamps at the hull's own extremes."""
+        half = allp[:, 0].max()
+        tip = allp[allp[:, 0] > half - 0.004]
+        t = tip[np.argsort(tip[:, 1])[len(tip) // 2]]
+        for sx in (-1, 1):
+            self.anchors.append(dict(kind="light", pos=t * V(sx, 1, 1) + V(sx * 0.001, 0, 0), dir=V(sx, 0, 0), type="nav", size=0.0022))
+        for ax, sg, up, kind in ((1, 1, (0, 0.6, 0.8), "beacon"), (2, -1, (0, 0, -1), "beacon")):
+            mid = allp[np.abs(allp[:, 0]) < 0.03]
+            q = mid[np.argmax(mid[:, ax] * sg)]
+            self.anchors.append(dict(kind="light", pos=V(0, q[1], q[2]) + V(up) * 0.0015, dir=unit(up), type=kind, size=0.0018))
+
+    def _refined(self, c, k, engines, bays):
+        """Faces in final space, split finer where an engine or bay lights them."""
+        near = [(p + a["dir"] * a["radius"] * 0.8, a["radius"] * 4.2, a["radius"] * (1.0 if not self.light else 2.0)) for a in engines for p, _ in emitters(a)]
+        near += [(a["pos"] + a["dir"] * 0.01, 0.075, 0.014 if not self.light else 0.03) for a in bays]
+        # find the few faces near an emitter in one pass
+        sizes = np.array([len(f[0]) for f in self.faces])
+        first = np.concatenate([[0], np.cumsum(sizes)[:-1]])
+        allp = (np.concatenate([f[0] for f in self.faces]) - c) * k
+        mid = np.add.reduceat(allp, first) / sizes[:, None]
+        spread = np.sqrt(np.maximum.reduceat(((allp - np.repeat(mid, sizes, 0)) ** 2).sum(1), first))
+        close = np.zeros(len(sizes), bool)
+        for s, reach, size in near:
+            close |= (np.linalg.norm(mid - s, axis=1) < reach + spread * 1.2) & (spread > size * 0.55)
+        for z, (raw, uv, n, mat, tint, ao) in enumerate(self.faces):
+            p = allp[first[z] : first[z] + sizes[z]]
+            if mat != HULL or not close[z]:
+                yield p, uv, n, mat, tint, ao
+                continue
+            edge = max(np.linalg.norm(p - np.roll(p, 1, 0), axis=1))
+            cen, fn = p.mean(0), newell(p)
+            want = 9.0
+            for s, reach, size in near:
+                v = s - cen
+                if np.linalg.norm(v) < reach + edge * 0.6 and (fn.dot(v) > 0 or n is not None):
+                    want = min(want, size)
+            if edge <= want * 1.5:
+                yield p, uv, n, mat, tint, ao
+                continue
+            tt = np.broadcast_to(np.asarray(tint, float), (len(p),))
+            nn = np.repeat(fn[None], len(p), 0) if n is None else n
+            quads = [(0, 1, 2, 3)] if len(p) == 4 else [(a, b, d, d) for a, b, d in (tessellate_polygon([[Vector(q) for q in p]]) if len(p) > 3 else [(0, 1, 2)])]
+            for q in quads:
+                q = list(q)
+                m = min(6, max(1, int(math.ceil(max(np.linalg.norm(p[q[0]] - p[q[1]]), np.linalg.norm(p[q[2]] - p[q[3]])) / want))))
+                h = min(6, max(1, int(math.ceil(max(np.linalg.norm(p[q[1]] - p[q[2]]), np.linalg.norm(p[q[3]] - p[q[0]])) / want))))
+
+                def lerp(a, x, y):
+                    a = a[q]
+                    return (a[0] * (1 - x) + a[1] * x) * (1 - y) + (a[3] * (1 - x) + a[2] * x) * y
+
+                for j in range(h):
+                    for i in range(m):
+                        cs = [(i / m, j / h), ((i + 1) / m, j / h), ((i + 1) / m, (j + 1) / h), (i / m, (j + 1) / h)]
+                        pp = np.array([lerp(p, *x) for x in cs])
+                        keep = [z for z in range(4) if np.linalg.norm(pp[z] - pp[z - 1]) > 1e-8]
+                        if len(keep) < 3:
+                            continue
+                        f = pp[keep]
+                        uu, vv, ww = (np.array([lerp(a, *cs[z]) for z in keep]) for a in (uv, nn, tt))
+                        if newell(f).dot(fn) < 0:
+                            f, uu, vv, ww = f[::-1], uu[::-1], vv[::-1], ww[::-1]
+                        yield f, uu, None if n is None else vv / np.maximum(np.linalg.norm(vv, axis=1, keepdims=True), 1e-9), mat, ww, ao
+
+    def _engine_light(self, bvh, P, N, G, engines):
+        """How strongly each vertex is lit by the thrusters, 0..1."""
+        out = np.zeros(len(P))
+        o = P + (G[:, :3] - P) + N * 0.0006
+        for a, (at, share) in ((a, e) for a in engines for e in emitters(a)):
+            r = a["radius"]
+            for f, w in ((-0.35, 0.8), (0.5, 0.9), (1.5, 0.7), (2.8, 0.4)):
+                w *= share * a["power"]
+                s = at + a["dir"] * r * f
+                v = s - o
+                d = np.linalg.norm(v, axis=1)
+                cos = np.einsum("ij,ij->i", v, N) / np.maximum(d, 1e-9)
+                e = w * np.clip(cos * 0.85 + 0.15, 0, 1) * (cos > 0) / (0.35 + (d / r) ** 2)
+                e *= np.clip(1 - d / (r * 9), 0, 1)
+                for i in np.nonzero(e > 0.012)[0]:
+                    if bvh.ray_cast(Vector(o[i]), Vector(v[i]), max(d[i] - r * 0.02, 1e-6))[0] is None:
+                        out[i] += e[i]
+        return 1 - np.exp(-out * 0.9)
+
+    def _bay_light(self, bvh, P, N, G, bays):
+        out = np.zeros(len(P))
+        o = P + (G[:, :3] - P) + N * 0.0006
+        for a in bays:
+            across, h = V(a["across"]), a["height"]
+            for f in (-0.3, 0.0, 0.3):
+                s = a["pos"] + across * a["width"] * f + a["dir"] * h * 0.25
+                v = s - o
+                d = np.linalg.norm(v, axis=1)
+                u = v / np.maximum(d, 1e-9)[:, None]
+                e = np.clip(np.einsum("ij,ij->i", u, N), 0, 1) * np.clip(-u @ a["dir"] * 0.8 + 0.3, 0, 1) / (0.4 + (d / max(h, 0.006)) ** 2) * 0.55
+                e *= np.clip(1 - d / 0.10, 0, 1)
+                for i in np.nonzero(e > 0.012)[0]:
+                    if bvh.ray_cast(Vector(o[i]), Vector(v[i]), max(d[i] - 0.0015, 1e-6))[0] is None:
+                        out[i] += e[i]
+        return 1 - np.exp(-out)
+
+    def _occlusion(self, bvh, P, N, G, rays, dist):
         rng = np.random.default_rng(5)
         u1 = (np.arange(rays) + 0.5) / rays
         ph = np.arange(rays) * 2.399963 + rng.random()
@@ -873,7 +1565,7 @@ class Ship:
             cache[kk] = out[i] = v
         return out
 
-    def _write(self, path, P, N, U, col, raw, idx):
+    def _write(self, path, P, N, U, col, raw, glow, idx, panes, points):
         # model (+Y forward, +Z up) to glTF (+Z forward, +Y up)
         def conv(a):
             return np.stack([-a[:, 0], a[:, 2], a[:, 1]], 1).astype(np.float32)
@@ -906,6 +1598,7 @@ class Ship:
             if m == HULL:
                 v = col[used][:, None]
                 attr["COLOR_0"] = push(np.repeat(v, 3, 1).astype(np.float32), 34962, 5126, "VEC3")
+                attr["TEXCOORD_1"] = push(glow[used].astype(np.float32), 34962, 5126, "VEC2")
             if m == PLUME:
                 a = np.ones((len(used), 4), np.float32)
                 a[:, 3] = raw[used]
@@ -913,11 +1606,51 @@ class Ship:
             i = push(inv.reshape(-1).astype(np.uint32), 34963, 5125, "SCALAR")
             prims.append(dict(attributes=attr, indices=i, material=len(mats)))
             mats.append(name)
+        scheme = SCHEMES[self.scheme]
+        if panes:
+            # every pane keeps its own identity: colour, lit level and a random seed
+            rng = np.random.default_rng(11)
+            pos = np.concatenate([p for p, _, _ in panes])
+            nrm = np.repeat(np.array([-newell(p) for p, _, _ in panes]), 4, 0)
+            uv = np.tile(np.array([(0, 0), (1, 0), (1, 1), (0, 1)], np.float32), (len(panes), 1))
+            cols = {k: np.array(scheme[n]) ** 2.2 for k, n in ((0, "window"), (1, "window2"), (2, "hangar"))}
+            rgba = np.repeat(np.array([[*(cols[ci] * lit), lit] for _, ci, lit in panes], np.float32), 4, 0)
+            seed = np.repeat(np.stack([rng.random(len(panes)), [min(1.0, np.linalg.norm(p[1] - p[0]) / max(np.linalg.norm(p[3] - p[0]), 1e-6) / 4) for p, _, _ in panes]], 1), 4, 0)
+            i = np.arange(len(panes), dtype=np.uint32)[:, None] * 4 + np.array([0, 2, 1, 0, 3, 2], np.uint32)
+            attr = dict(
+                POSITION=push(conv(pos), 34962, 5126, "VEC3", True),
+                NORMAL=push(conv(nrm), 34962, 5126, "VEC3"),
+                TEXCOORD_0=push(uv, 34962, 5126, "VEC2"),
+                TEXCOORD_1=push(seed.astype(np.float32), 34962, 5126, "VEC2"),
+                COLOR_0=push(np.clip(rgba, 0, 1), 34962, 5126, "VEC4"),
+            )
+            prims.append(dict(attributes=attr, indices=push(i.reshape(-1), 34963, 5125, "SCALAR"), material=len(mats)))
+            mats.append("windows")
+        nodes = [dict(mesh=0, name=self.name, extras=dict(scheme=self.scheme, engine=[round(x**2.2, 4) for x in self.engine_colour], bay=[round(x**2.2, 4) for x in scheme["hangar"]], detail=self.detail))]
+        tally = {}
+        for a in points:
+            key = a["kind"] if a["kind"] != "light" else "light_" + a["type"]
+            tally[key] = tally.get(key, 0) + 1
+            # each point's +Z looks along the exhaust, or away from the hull
+            z = a["dir"]
+            y = a.get("up", V(0, 0, 1) if abs(z[2]) < 0.9 else V(0, 1, 0))
+            y = unit(y - z * z.dot(y))
+            q = Matrix(conv(np.array([np.cross(y, z), y, z])).T.tolist()).to_quaternion()
+            q = [q.x, q.y, q.z, q.w]
+            data = {b: round(float(a[b]), 5) for b in ("radius", "depth", "width", "height", "size") if b in a}
+            if "across" in a:
+                data["across"] = [round(float(b), 4) for b in conv(np.array([a["across"]]))[0]]
+            if "core" in a:
+                data["core"] = [round(float(b), 4) for b in a["core"]]
+                data.update({b: round(float(a[b]), 3) for b in ("rounding", "hole", "power")})
+            if "type" in a:
+                data["type"] = a["type"]
+            nodes.append(dict(name=f"{key}_{tally[key]:02d}", translation=[round(float(b), 5) for b in conv(np.array([a["pos"]]))[0]], rotation=[round(float(b), 5) for b in q], extras=dict(kind=a["kind"], **data)))
         doc = dict(
             asset=dict(version="2.0", generator="scripts/ships"),
             scene=0,
-            scenes=[dict(nodes=[0])],
-            nodes=[dict(mesh=0, name=self.name)],
+            scenes=[dict(nodes=list(range(len(nodes))))],
+            nodes=nodes,
             meshes=[dict(primitives=prims, name=self.name)],
             materials=[dict(name=n) for n in mats],
             accessors=acc,

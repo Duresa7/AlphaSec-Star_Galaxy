@@ -67,7 +67,7 @@ SCHEMES = {
         grime=(0.30, 0.255, 0.21),
         window=(1.0, 0.86, 0.62),
         window2=(0.55, 0.85, 1.0),
-        engine=(1.0, 0.56, 0.20),
+        engine=(0.50, 0.76, 1.0),
         hangar=(0.62, 0.86, 1.0),
         seed=11,
     ),
@@ -81,7 +81,7 @@ SCHEMES = {
         grime=(0.19, 0.185, 0.195),
         window=(0.82, 0.93, 1.0),
         window2=(1.0, 0.20, 0.14),
-        engine=(0.42, 0.78, 1.0),
+        engine=(1.0, 0.36, 0.13),
         hangar=(0.70, 0.88, 1.0),
         seed=23,
     ),
@@ -97,7 +97,7 @@ SCHEMES = {
         grime=(0.19, 0.165, 0.11),
         window=(1.0, 0.72, 0.30),
         window2=(0.75, 1.0, 0.40),
-        engine=(0.74, 1.0, 0.30),
+        engine=(1.0, 0.66, 0.20),
         hangar=(1.0, 0.74, 0.36),
         seed=37,
     ),
@@ -445,7 +445,7 @@ def draw_strip(t, kind, scheme):
         y = np.linspace(0, 1, H)[:, None]
         g = (np.clip((y - 0.10) / 0.62, 0, 1) ** 1.7) * (y < 0.75) * np.ones((1, W))
         g *= np.where(t.z > 6, 0.5, np.where(t.z > 3, 0.8, 1.0))
-        t.emit[:] = g[..., None] * np.array(scheme["engine"], np.float32) * 0.95
+        t.val += g * 0.8  # lit by the live engine glow, so nothing is painted in here
     elif kind == "RIBS":
         t.mech[:] = 0.8
         for x in range(0, W, 48):
@@ -513,17 +513,16 @@ def draw_small(t, kind, scheme, name):
     elif kind == "HOT":
         pass
     elif kind == "ENGINE":
-        # glowing throat: white core, coloured rim, faint injector pattern
+        # glowing throat in plain white, faint injector pattern; each ship tints its own
         c = W / 2 - 0.5
         y, x = np.mgrid[0:H, 0:W]
         r = np.hypot(x - c, y - c) / (W / 2)
         a = np.arctan2(y - c, x - c)
         core = np.exp(-((r / 0.55) ** 2.4))
-        col = np.array(scheme["engine"], np.float32)
         rim = np.clip(1.08 - 0.55 * r, 0, 1)
         spokes = 1 - 0.16 * smoothstep(0.25, 0.8, r) * (0.5 + 0.5 * np.cos(a * 16))
         rings = 1 - 0.13 * (np.cos(r * 38) > 0.55)
-        t.emit[:] = (col[None, None] * (rim * spokes * rings)[..., None]) * (1 - core[..., None]) + core[..., None]
+        t.emit[:] = ((rim * spokes * rings * 0.6) * (1 - core) + core)[..., None]
         t.emit[r > 1.0] = 0
         t.mech[:] = 1.0
     elif kind == "INSIGNIA":
@@ -640,12 +639,30 @@ def normal_from(z, strength):
     return n / np.linalg.norm(n, axis=-1, keepdims=True)
 
 
-def draw_region(name, index):
+# Hull tiles for the full version. There the big seams are real gaps between
+# plates, so these carry only hairline joints, rivets, scratches and grime.
+FINE_TILES = {
+    "P0": (120, 512, 14),
+    "P1": (84, 320, 26),
+    "P2": (66, 250, 36),
+    "P3": (170, 512, 8),
+    "A0": (150, 512, 8),
+    "A1": (90, 380, 18),
+    "S0": (84, 340, 30),
+    "S1": (120, 420, 18),
+}
+
+
+def draw_region(name, index, fine=False):
     """Draw and shade one atlas region at full size."""
     s = SCHEMES[name]
     key, (x, y, w, h) = list(REGIONS.items())[index]
     t = Tile(w, h, np.random.default_rng(s["seed"] * 100 + index))
-    if key == "P0":
+    if fine:
+        draw_plates(t, *FINE_TILES[key], "accent" if key[0] == "A" else None)
+        if key[0] == "S":
+            t.second[:] = np.where(t.second > 0, 0.6, 1.0)
+    elif key == "P0":
         draw_plates(t, 56, 300, 90)
     elif key == "P1":
         draw_plates(t, 40, 190, 150)
@@ -715,9 +732,14 @@ def main(out, names):
     os.makedirs(out, exist_ok=True)
     with ProcessPoolExecutor(min(14, max(2, (os.cpu_count() or 4) // 2))) as pool, ThreadPoolExecutor(12) as writers:
         jobs = {n: [pool.submit(draw_region, n, i) for i in range(len(REGIONS))] for n in names}
+        keys = list(REGIONS)
+        fine = {n: {i: pool.submit(draw_region, n, i, True) for i, k in enumerate(keys) if k in FINE_TILES} for n in names}
         for n, fs in jobs.items():
-            for k, img in assemble([f.result() for f in fs]).items():
-                writers.submit(write_png, os.path.join(out, f"{n}_{k}.png"), img)
+            parts = [f.result() for f in fs]
+            sharp = [fine[n][i].result() if i in fine[n] else q for i, q in enumerate(parts)]
+            for label, group in ((n, parts), (f"{n}_full", sharp)):
+                for k, img in assemble(group).items():
+                    writers.submit(write_png, os.path.join(out, f"{label}_{k}.png"), img)
             print("atlas", n, flush=True)
 
 
