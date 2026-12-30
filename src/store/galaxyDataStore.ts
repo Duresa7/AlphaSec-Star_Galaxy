@@ -432,7 +432,7 @@ let showsUnsaved = true;
 export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
   // Project the same journal into the visible map, pending list and legacy
   // dirty flags in one notification. Keep selector references on unrelated events.
-  function publish(target?: Target, extra: Partial<GalaxyDataStore> = {}) {
+  function publish(changed?: Target | Target[], extra: Partial<GalaxyDataStore> = {}) {
     const state = get();
     const drafts = history.drafts();
     const changes = drafts.map(summarize).filter((c): c is PendingChange => !!c);
@@ -450,11 +450,11 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     const dirtySystemIds = new Set(changes.filter((c) => c.kind === 'system').map((c) => c.id));
     const dirtyFleetIds = new Set(changes.filter((c) => c.kind === 'fleet').map((c) => c.id));
     const dirtyTimeline = changes.some((c) => c.kind === 'timeline');
-    let systems = target ? state.systems : _systemsSnapshot.map(cloneSystem);
-    let fleets = target ? state.fleets : _fleetsSnapshot.map(cloneFleet);
-    let currentYear = target ? state.currentYear : _yearSnapshot;
+    let systems = changed ? state.systems : _systemsSnapshot.map(cloneSystem);
+    let fleets = changed ? state.fleets : _fleetsSnapshot.map(cloneFleet);
+    let currentYear = changed ? state.currentYear : _yearSnapshot;
     const mine = showsUnsaved ? drafts : [];
-    for (const item of target ? [target] : mine) {
+    for (const item of changed ? [changed].flat() : mine) {
       const draft = mine.find((d) => matches(d, item));
       const value = draft ? draft.after : shared(item);
       if (item.kind === 'system')
@@ -463,7 +463,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       if (item.kind === 'timeline') currentYear = value as number;
       if (!value && item.kind !== 'timeline') clearSelection(item);
     }
-    if (!target) {
+    if (!changed) {
       for (const s of state.systems)
         if (!systems.some((item) => item.id === s.id)) clearSelection({ kind: 'system', id: s.id });
       for (const f of state.fleets)
@@ -498,6 +498,20 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     if (told) deletedVersions.delete(keyOf(target));
   }
 
+  /** What others changed and is still to be shown, while several changes are being applied. */
+  let together: { targets: Target[]; conflicts: MapConflict[] } | undefined;
+
+  function applyTogether(apply: () => void) {
+    if (together) return apply();
+    const batch = (together = { targets: [], conflicts: get().conflicts });
+    try {
+      apply();
+    } finally {
+      together = undefined;
+      if (batch.targets.length) publish(batch.targets, { conflicts: batch.conflicts });
+    }
+  }
+
   function remote(target: Target, value: Value) {
     const previous = shared(target);
     if (value && typeof value !== 'number') {
@@ -511,11 +525,13 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     const missedInsert =
       value === undefined &&
       (attempts.has(keyOf(target)) || (writing && matches(writing.target, target)));
-    const conflicts =
-      draft && (missedInsert || !sameVersion(previous, shared(target)))
-        ? reconcile(draft, get().conflicts)
-        : get().conflicts;
-    publish(target, { conflicts });
+    applyTogether(() => {
+      if (!together) return;
+      together.targets.push(target);
+      if (draft && (missedInsert || !sameVersion(previous, shared(target)))) {
+        together.conflicts = reconcile(draft, together.conflicts);
+      }
+    });
   }
 
   // What an item is without the drag previews, which exist only in the rendered arrays.
@@ -732,6 +748,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       }
     },
 
+    applyTogether,
     applyRemoteSystemUpsert: (system) => remote({ kind: 'system', id: system.id }, system),
     applyRemoteSystemDelete: (id, told = false) => remoteDelete({ kind: 'system', id }, told),
     applyRemoteFleetUpsert: (fleet) => remote({ kind: 'fleet', id: fleet.id }, fleet),

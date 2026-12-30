@@ -426,6 +426,8 @@ export interface GalaxyDataStore {
    */
   setCurrentYear: (year: number, contested?: boolean) => void;
   initializeData: () => Promise<void>;
+  /** Shows everything that others changed in one go, once it has all been applied. */
+  applyTogether: (apply: () => void) => void;
   applyRemoteSystemUpsert: (system: StarSystem) => void;
   /** `told` means that a live message said so, and not that a read came back without it. */
   applyRemoteSystemDelete: (id: string, told?: boolean) => void;

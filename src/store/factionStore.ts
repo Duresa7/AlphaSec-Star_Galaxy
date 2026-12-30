@@ -253,16 +253,18 @@ export const useFactionStore = create<FactionStore>((set, get) => ({
       const { systems, fleets } = await answered(deleteFactionFromDb(id));
       ++factionLoad;
       // Realtime may already have delivered this transaction or a later edit.
-      for (const system of systems) {
-        const before = map.systems.find((s) => s.id === system.id);
-        const current = useGalaxyDataStore.getState().systems.find((s) => s.id === system.id);
-        if (current?.stored === before?.stored) map.applyRemoteSystemUpsert(system);
-      }
-      for (const fleet of fleets) {
-        const before = map.fleets.find((f) => f.id === fleet.id);
-        const current = useGalaxyDataStore.getState().fleets.find((f) => f.id === fleet.id);
-        if (current?.stored === before?.stored) map.applyRemoteFleetUpsert(fleet);
-      }
+      map.applyTogether(() => {
+        for (const system of systems) {
+          const before = map.systems.find((s) => s.id === system.id);
+          const current = useGalaxyDataStore.getState().systems.find((s) => s.id === system.id);
+          if (current?.stored === before?.stored) map.applyRemoteSystemUpsert(system);
+        }
+        for (const fleet of fleets) {
+          const before = map.fleets.find((f) => f.id === fleet.id);
+          const current = useGalaxyDataStore.getState().fleets.find((f) => f.id === fleet.id);
+          if (current?.stored === before?.stored) map.applyRemoteFleetUpsert(fleet);
+        }
+      });
       const next = get().factions.filter((f) => f.id !== id);
       set({ factions: next, _map: buildMap(next) });
       logAction('faction_deleted', 'faction', id, faction.label).catch(() => {});

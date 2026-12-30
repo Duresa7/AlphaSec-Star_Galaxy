@@ -31,16 +31,18 @@ export async function catchUpWith(
       )
     : [];
   if (signal.aborted) return;
-  for (const item of rows) {
-    if (deleted(item.id)) continue;
-    if ('planets' in item) store.applyRemoteSystemUpsert(item);
-    else store.applyRemoteFleetUpsert(item);
-  }
-  const known = store.versions(kind);
-  for (const [id, version] of before) {
-    // With another version by now, it was made again after the list was read.
-    if (!now.has(id) && known.get(id) === version) onDelete(id);
-  }
+  store.applyTogether(() => {
+    for (const item of rows) {
+      if (deleted(item.id)) continue;
+      if ('planets' in item) store.applyRemoteSystemUpsert(item);
+      else store.applyRemoteFleetUpsert(item);
+    }
+    const known = store.versions(kind);
+    for (const [id, version] of before) {
+      // With another version by now, it was made again after the list was read.
+      if (!now.has(id) && known.get(id) === version) onDelete(id);
+    }
+  });
   // A row can be left out because it was deleted since, but also because this account may not see
   // it for a moment. Either way the next try can tell.
   if ([...now].some(([id, version]) => !deleted(id) && !store.holdsVersion(kind, id, version))) {

@@ -130,6 +130,9 @@ const tell = (table: string, row: Row, eventType = 'UPDATE') =>
       new: eventType === 'DELETE' ? {} : structuredClone(row),
       old: { id: row.id },
     });
+    // Messages that come faster than this are handled together.
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(110);
+    else await new Promise((resolve) => setTimeout(resolve, 110));
   });
 /** Someone else saves some columns. The large one is only sent when it is one of them. */
 const theirs = (table: string, n: number, patch: Row, without = ['planets', 'composition']) => {

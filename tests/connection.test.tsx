@@ -165,6 +165,9 @@ beforeEach(() => {
   void supabase.auth.startAutoRefresh();
   Object.assign(server, {
     renewal: 'works',
+    renewals: 0,
+    mostRenewals: Infinity,
+    ahead: 0,
     live: true,
     listensAfter: 10,
     maxRows: 1000,
@@ -606,6 +609,170 @@ describe('more than one page of planets and fleets', () => {
     await wait(40_000);
     expect(data().fleets.filter((f) => f.id.startsWith('late-'))).toHaveLength(41);
     expect(data().outOfDate).toBe(false);
+  });
+});
+
+describe('a clock that is wrong', () => {
+  const HOURS = 3600;
+  /** Sets the clock of this computer, while the one of the server runs on. */
+  const setClock = (seconds: number) => {
+    vi.setSystemTime(Date.now() + seconds * 1000);
+    server.ahead -= seconds;
+  };
+  const joins = () => {
+    let count = 0;
+    const listen = server.WebSocket.prototype.send;
+    vi.spyOn(server.WebSocket.prototype, 'send').mockImplementation(function (
+      this: WebSocket,
+      data,
+    ) {
+      if (String(data).includes('phx_join')) count++;
+      return listen.call(this, data);
+    });
+    return () => count;
+  };
+  const hears = async () => {
+    server.edit('custom_fleets', 'dusk', { commander: `At ${Date.now()}` });
+    const { commander } = server.tables.custom_fleets.find((f) => f.id === 'dusk')!;
+    await wait(1000);
+    return fleet('dusk')?.commander === commander;
+  };
+
+  it.each([2, 1, -2])('stays in touch when it is %i hours fast', async (hours) => {
+    setClock(hours * HOURS);
+    const opened = joins();
+    await openMap();
+    await wait(60_000);
+    expect(server.renewals).toBeLessThanOrEqual(1);
+    expect(opened()).toBeLessThanOrEqual(2);
+    expect(note()).toBe(false);
+    expect(await hears()).toBe(true);
+    // Every hour the session is renewed, before it runs out.
+    for (let n = 0; n < 4; n++) {
+      await wait(1800_000);
+      expect(await hears()).toBe(true);
+    }
+    expect(server.renewals).toBeLessThanOrEqual(4);
+    expect(data().loadError).toBeNull();
+    expect(mayEdit()).toBe(true);
+  });
+
+  it.each([5 * HOURS, -5 * HOURS])(
+    'takes a jump of %i seconds while the map is open',
+    async (by) => {
+      await openMap();
+      await wait(15_000);
+      setClock(by);
+      for (let n = 0; n < 12; n++) await wait(600_000);
+      expect(await hears()).toBe(true);
+      expect(note()).toBe(false);
+      expect(mayEdit()).toBe(true);
+      expect(server.renewals).toBeLessThanOrEqual(5);
+      act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+      await act(() => data().saveAllChanges());
+      expect(server.tables.custom_fleets[0].commander).toBe('Mine');
+    },
+  );
+
+  it('comes back after a night asleep', async () => {
+    await openMap();
+    await wait(15_000);
+    // Asleep, nothing runs and the connection is gone. The clock goes on.
+    vi.setSystemTime(Date.now() + 9 * HOURS * 1000);
+    server.drop();
+    server.edit('custom_fleets', 'dusk', { commander: 'Overnight' });
+    await wait(60_000);
+    expect(fleet('dusk')?.commander).toBe('Overnight');
+    expect(note()).toBe(false);
+    expect(server.renewals).toBeLessThanOrEqual(2);
+  });
+
+  it('never renews without end, whatever it is that makes every session seem to have run out', async () => {
+    const opened = joins();
+    await openMap();
+    await wait(15_000);
+    // The server says so about every token, right after giving it out.
+    server.intercept = () => ({ status: 401, body: { code: 'PGRST303', message: 'JWT expired' } });
+    server.renewals = 0;
+    for (let n = 0; n < 10; n++) {
+      await wait(60_000);
+      server.closeChannels();
+    }
+    expect(server.renewals).toBeGreaterThan(0);
+    expect(server.renewals).toBeLessThanOrEqual(10);
+    expect(opened()).toBeLessThanOrEqual(20);
+    server.intercept = null;
+    await wait(300_000);
+    expect(await hears()).toBe(true);
+    expect(mayEdit()).toBe(true);
+  });
+
+  it('does not sign anyone out because there were too many renewals', async () => {
+    await openMap('modern', 120);
+    server.mostRenewals = 0;
+    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+    await wait(600_000);
+    expect(path).toBe('/map');
+    expect(page()).not.toContain('Access Restricted');
+    expect(server.renewals).toBeLessThanOrEqual(12);
+    server.mostRenewals = Infinity;
+    await wait(300_000);
+    expect(note()).toBe(false);
+    expect(await hears()).toBe(true);
+    expect(fleet()?.commander).toBe('Mine');
+  });
+});
+
+describe('many changes at once', () => {
+  it('shows them together, in order, and the first one at once', async () => {
+    server.tables.custom_systems = Array.from({ length: 150 }, (_, n) =>
+      SYSTEM(`s-${n}`, `S ${n}`),
+    );
+    await openMap();
+    await wait(15_000);
+    let redrawn = 0;
+    const stop = useGalaxyDataStore.subscribe((now, before) => {
+      if (now.systems !== before.systems) redrawn++;
+    });
+    act(() => data().updateCustomSystemMarkerSize('s-7', 5));
+    redrawn = 0;
+    for (let n = 0; n < 150; n++) server.edit('custom_systems', `s-${n}`, { name: `New ${n}` });
+    server.edit('custom_systems', 's-3', { name: 'Newest' });
+    server.remove('custom_systems', 's-4');
+    server.remove('custom_systems', 's-5');
+    server.add('custom_systems', SYSTEM('s-5', 'Again'));
+    await wait(0);
+    expect(system('s-0')?.name).toBe('New 0');
+    await wait(1000);
+    stop();
+    expect(redrawn).toBeLessThanOrEqual(5);
+    expect(system('s-149')?.name).toBe('New 149');
+    expect(system('s-3')?.name).toBe('Newest');
+    expect(system('s-4')).toBeUndefined();
+    expect(system('s-5')?.name).toBe('Again');
+    expect(data().conflicts).toMatchObject([{ id: 's-7', deleted: false }]);
+    expect(system('s-7')?.markerSize).toBe(5);
+  });
+
+  it('is one change to look at when many are caught up on', async () => {
+    server.tables.custom_systems = Array.from({ length: 150 }, (_, n) =>
+      SYSTEM(`s-${n}`, `S ${n}`),
+    );
+    await openMap();
+    await wait(15_000);
+    server.live = false;
+    server.drop();
+    await wait(500);
+    for (let n = 0; n < 150; n++) server.edit('custom_systems', `s-${n}`, { name: `New ${n}` });
+    let redrawn = 0;
+    const stop = useGalaxyDataStore.subscribe((now, before) => {
+      if (now.systems !== before.systems) redrawn++;
+    });
+    server.live = true;
+    await wait(40_000);
+    stop();
+    expect(system('s-149')?.name).toBe('New 149');
+    expect(redrawn).toBeLessThanOrEqual(3);
   });
 });
 

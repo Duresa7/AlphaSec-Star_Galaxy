@@ -20,6 +20,8 @@ import { stayInTouch } from './connection';
 import { refetch, stopFetching, type MarkerKind } from './refetch';
 
 const FACTION_REFRESH_MS = 300;
+/** Live messages that come faster than this are shown together. */
+const TOGETHER_MS = 100;
 
 // The changed row is applied straight from the realtime payload rather than refetched. A full
 // reload costs ~247kB per save per connected client, the pattern most likely to burn through the
@@ -44,6 +46,40 @@ function onFleetChange(payload: RealtimePostgresChangesPayload<DbFleet>) {
 }
 
 const isComplete = ({ errors }: { errors?: string[] | null }) => !errors?.length;
+
+/**
+ * Handles live messages in the order they came. The first is shown at once. Many can follow, as when
+ * a faction is deleted that held a lot of planets, and drawing the map for each takes too long.
+ */
+function inOrder() {
+  let waiting: Array<() => void> = [];
+  let timer = 0;
+  const handle = () => {
+    const messages = waiting;
+    waiting = [];
+    timer = messages.length ? window.setTimeout(handle, TOGETHER_MS) : 0;
+    if (!messages.length) return;
+    useGalaxyDataStore.getState().applyTogether(() => messages.forEach((message) => message()));
+  };
+  return {
+    take:
+      <T>(onMessage: (payload: T) => void) =>
+      (payload: T) => {
+        waiting.push(() => {
+          try {
+            onMessage(payload);
+          } catch (error) {
+            lostTouch(error);
+          }
+        });
+        if (!timer) handle();
+      },
+    stop: () => {
+      window.clearTimeout(timer);
+      waiting = [];
+    },
+  };
+}
 
 /** What live messages said was deleted since catching up began. */
 const deletions = new Set<string>();
@@ -155,12 +191,13 @@ export function useSharedMap() {
     if (!supabaseConfigured) return;
 
     let refresh: number | undefined;
+    const messages = inOrder();
     const table = (name: string) => ({ event: '*', schema: 'public', table: name }) as const;
     const stop = stayInTouch(
       (channel) =>
         channel
-          .on('postgres_changes', table('custom_systems'), onSystemChange)
-          .on('postgres_changes', table('custom_fleets'), onFleetChange)
+          .on('postgres_changes', table('custom_systems'), messages.take(onSystemChange))
+          .on('postgres_changes', table('custom_fleets'), messages.take(onFleetChange))
           .on('postgres_changes', table('app_settings'), onSettingChange)
           .on('postgres_changes', table('custom_factions'), () => {
             window.clearTimeout(refresh);
@@ -173,6 +210,7 @@ export function useSharedMap() {
       stopFetching();
       yearMessages++;
       stop();
+      messages.stop();
     };
   }, []);
 }

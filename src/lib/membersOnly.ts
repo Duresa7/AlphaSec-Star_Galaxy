@@ -25,6 +25,9 @@ function userOf(token: string | null): string | null {
   }
 }
 
+const noSession = (message: string) =>
+  Response.json({ code: NO_SESSION, message }, { status: 401 });
+
 /**
  * When a session cannot be renewed, the client goes on for a while as a visitor who is not signed
  * in. The map would then seem empty, everything on it deleted and every account without rights. So
@@ -32,8 +35,16 @@ function userOf(token: string | null): string | null {
  *
  * All tabs share one session. When someone else signs in in another tab, their token is used here
  * before this tab hears of it, so a change to the map has to carry the token of whoever made it.
+ *
+ * The server can also find that a session has run out while the clock of this computer, set back,
+ * says otherwise. Then it is renewed, and until that is done the request counts as failed too.
  */
-export function membersOnly(publicKey: string): typeof fetch {
+export function membersOnly(
+  publicKey: string,
+  ask: typeof fetch,
+  renew: () => Promise<unknown>,
+): typeof fetch {
+  let renewing: Promise<unknown> | undefined;
   return async (input, init) => {
     const { pathname } = new URL(input instanceof Request ? input.url : input);
     const token = new Headers(init?.headers).get('Authorization');
@@ -47,9 +58,13 @@ export function membersOnly(publicKey: string): typeof fetch {
       (signedOut && method !== 'HEAD' && MEMBERS_ONLY.test(pathname)) ||
       (notTheirs && method !== 'HEAD' && method !== 'GET' && MAP_CHANGES.test(pathname))
     ) {
-      const message = 'There is no valid session, so this was not asked.';
-      return Response.json({ code: NO_SESSION, message }, { status: 401 });
+      return noSession('There is no valid session, so this was not asked.');
     }
-    return fetch(input, init);
+    const response = await ask(input, init);
+    if (response.status !== 401 || signedOut || !pathname.includes('/rest/v1/')) return response;
+    renewing ??= renew()
+      .catch(() => {})
+      .finally(() => (renewing = undefined));
+    return noSession('The session ran out, so this was refused.');
   };
 }
