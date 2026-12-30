@@ -12,6 +12,7 @@ import { OrbitControls, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import type { PlanetAppearance, ShipModelType } from '@/types';
 import { Formation, ModelBoundary } from '@/components/three/models';
+import { LetGo } from '@/components/three/LetGo';
 import { useSharpness } from '@/components/three/sharpness';
 import { SpeedWatch } from '@/components/three/SpeedWatch';
 import { PlanetEffects } from '@/components/three/PlanetEffects';
@@ -43,6 +44,7 @@ function Stage({
         gl={{ alpha: true, preserveDrawingBuffer: true, toneMapping: THREE.ACESFilmicToneMapping }}
       >
         {children}
+        <LetGo />
         <OrbitControls enablePan={false} minDistance={near} maxDistance={far} />
       </Canvas>
     </div>

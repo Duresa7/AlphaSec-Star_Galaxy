@@ -12,6 +12,7 @@ import { Canvas, useFrame } from '@react-three/fiber';
 import { useReducedMotion } from 'framer-motion';
 import * as THREE from 'three';
 import { LiveShip } from '@/components/three/liveShip/LiveShip';
+import { LetGo } from '@/components/three/LetGo';
 import { ModelBoundary } from '@/components/three/models';
 import { fetchAfresh } from '@/utils/fetchAfresh';
 import { useShipFile } from '@/components/three/shipFiles';
@@ -97,6 +98,7 @@ export function PreviewCanvas({
       onCreated={({ camera }) => camera.lookAt(0, 0, 0)}
     >
       <Lights />
+      <LetGo />
       <ModelBoundary key={ship.id} files={[ship.model.light]}>
         <Suspense fallback={null}>
           <Turntable ship={ship} turning={turning} onDrawn={onDrawn} />
