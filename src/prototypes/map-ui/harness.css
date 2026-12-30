@@ -1,0 +1,108 @@
+/* Prototype controls that are not part of any design: who you are, and which situation to show. */
+.proto-tools {
+  position: fixed;
+  z-index: 2147483646;
+  top: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 4px;
+  border-radius: 999px;
+  color: #fff;
+  background: rgba(10, 10, 10, 0.82);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08) inset;
+  font:
+    13px/1 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+}
+
+.proto-tools button {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+}
+
+.proto-tools button[aria-pressed='true'],
+.proto-tools button[aria-expanded='true'] {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.proto-tools button:focus-visible,
+.proto-tools-menu button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
+.proto-tools-short {
+  display: none;
+}
+
+.proto-tools-menu {
+  z-index: 2147483647;
+  display: grid;
+  width: 250px;
+  max-height: 80vh;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 14px;
+  color: #fff;
+  background: #1b1b1b;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  font:
+    14px/1.3 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+}
+
+.proto-tools-menu p {
+  padding: 8px 10px 4px;
+  color: #b5b5b5;
+}
+
+.proto-tools-menu button {
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.proto-tools-menu button:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.proto-tools-menu button[aria-pressed='true'] {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+@media (max-width: 1000px) {
+  .proto-tools {
+    top: 20px;
+    left: auto;
+    transform: none;
+    right: 10px;
+    height: 44px;
+  }
+  .proto-tools > button {
+    display: none;
+  }
+  .proto-tools > .proto-tools-more {
+    display: block;
+    height: 36px;
+  }
+  .proto-tools-long {
+    display: none;
+  }
+  .proto-tools-short {
+    display: inline;
+  }
+}
