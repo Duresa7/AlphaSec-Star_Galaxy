@@ -4,7 +4,8 @@ import harrowerStill from './models/stills/sith_dreadnought.webp';
 import huttFull from './models/full/hutt_cartel_cruiser.glb?url';
 import huttLight from './models/light/hutt_cartel_cruiser.glb?url';
 import huttStill from './models/stills/hutt_cartel_cruiser.webp';
-import interdictor from './models/shape/interdictor_cruiser.glb?url';
+import interdictorFull from './models/full/interdictor_cruiser.glb?url';
+import interdictorLight from './models/light/interdictor_cruiser.glb?url';
 import interdictorStill from './models/stills/interdictor_cruiser.webp';
 import hammerheadFull from './models/full/republic_frigate.glb?url';
 import hammerheadLight from './models/light/republic_frigate.glb?url';
@@ -129,8 +130,11 @@ export const REVIEW_SHIPS: ReviewShip[] = [
     shipClass: 'Cruiser',
     side: 'Sith Empire',
     note: 'New ship. Long curved upper hull over a thin lower jaw, with a raked tower.',
-    stage: 'shape',
-    files: single(interdictor, 'shape/interdictor_cruiser'),
+    stage: 'finished',
+    files: {
+      full: file(interdictorFull, 'full/interdictor_cruiser'),
+      light: file(interdictorLight, 'light/interdictor_cruiser'),
+    },
     still: interdictorStill,
   },
   {

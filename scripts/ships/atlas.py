@@ -152,6 +152,22 @@ SCHEMES["thranta"] = {
     "coat": dict(blocks=(10, 260, 1300, 0.94, 1.05), dashes=(230, 120, 700, 2, 5, 0.84, 1.10), seams=6, covers=5, rivets=6, scratches=8, soot=0.5, wear=0.7, worn=-0.12, fade=0.02),
 }
 
+SCHEMES["interdictor"] = {
+    **SCHEMES["sith"],
+    # dark brushed steel with long fore and aft grain, and pale bare metal along the rims
+    "base": (0.64, 0.66, 0.695),
+    "second": (0.43, 0.445, 0.47),
+    "accent": (0.86, 0.885, 0.91),
+    "accent2": (0.50, 0.52, 0.55),
+    "metal": (0.74, 0.76, 0.80),
+    "sheen": 0.34,
+    "window": (0.86, 0.95, 1.0),
+    "window2": (0.42, 0.80, 0.95),
+    "seed": 67,
+    "style": dict(blocks=(7, 500, 1800, 0.95, 1.04), dashes=(340, 300, 1600, 2, 4, 0.86, 1.12), seams=1, covers=3, rivets=1, scratches=4, soot=0.5, wear=0.5),
+    "coat": dict(blocks=(14, 120, 600, 0.90, 1.05), dashes=(120, 60, 300, 2, 5, 0.80, 1.08), across=(40, 40, 160, 3, 6, 0.80, 1.05), seams=3, covers=5, rivets=3, scratches=8, soot=0.6, wear=0.9, worn=0.0, fade=0.03),
+}
+
 
 # --------------------------------------------------------------------------
 # helpers

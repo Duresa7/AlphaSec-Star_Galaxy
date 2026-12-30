@@ -3,6 +3,10 @@
     "triangles": 155979,
     "bytes": 5011160
   },
+  "full/interdictor_cruiser": {
+    "triangles": 93392,
+    "bytes": 3707524
+  },
   "full/republic_frigate": {
     "triangles": 86126,
     "bytes": 3650448
@@ -19,6 +23,10 @@
     "triangles": 24804,
     "bytes": 977900
   },
+  "light/interdictor_cruiser": {
+    "triangles": 16839,
+    "bytes": 776140
+  },
   "light/republic_frigate": {
     "triangles": 22592,
     "bytes": 924628
@@ -30,10 +38,6 @@
   "light/thranta_corvette": {
     "triangles": 24990,
     "bytes": 964292
-  },
-  "shape/interdictor_cruiser": {
-    "triangles": 7718,
-    "bytes": 88856
   },
   "shape/terminus_destroyer": {
     "triangles": 10112,
