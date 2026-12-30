@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router';
-import { GalaxyLoading } from '@/components/panels/LoadingScreen';
+import { GalaxyLoading } from '@/components/map/GalaxyLoading';
 
 const MAP_LOADING_DURATION_MS = 1600;
 

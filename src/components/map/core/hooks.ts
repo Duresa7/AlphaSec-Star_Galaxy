@@ -27,11 +27,12 @@ export const useIsPhone = () =>
  * that hiding the interface or changing its look leaves the galaxy where it was.
  */
 export function useInsets({ left, right, top, bottom }: Insets, shift: boolean) {
-  const first = useRef(true);
+  const last = useRef('');
   useLayoutEffect(() => {
     mapView.insets = { left, right, top, bottom };
-    if (!first.current && shift) reframe();
-    first.current = false;
+    const edges = [left, right, top, bottom].join();
+    if (shift && last.current && last.current !== edges) reframe();
+    last.current = edges;
   }, [left, right, top, bottom, shift]);
 }
 

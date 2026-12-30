@@ -47,7 +47,7 @@ function FleetUpClose({ fleet }: { fleet: Fleet }) {
     [fleet.composition, fleet.modelType],
   );
   return (
-    <group rotation={[0, ARRIVAL.azimuth + Math.PI + 0.75, 0]} scale={0.46}>
+    <group rotation={[0, ARRIVAL.azimuth + Math.PI + 0.75, 0]} scale={0.38}>
       <ModelBoundary key={fleet.modelType}>
         <Suspense fallback={null}>
           <Formation lead={fleet.modelType} escorts={escorts} />

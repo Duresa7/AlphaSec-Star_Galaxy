@@ -3,9 +3,9 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { PlanetModel, ShipModel } from '@/components/three/ModelLoader';
 import { ProceduralPlanet } from '@/components/three/ProceduralPlanet';
-import { presetForPlanetType } from '@/config/planetPresets';
+import { planetSurface } from '@/config/planetPresets';
 import { hasPlanetModel } from '@/utils/planetModels';
-import type { Planet, PlanetAppearance, ShipModelType } from '@/types';
+import type { Planet, ShipModelType } from '@/types';
 
 const ORIGIN = new THREE.Vector3();
 
@@ -23,7 +23,7 @@ export class ModelBoundary extends Component<
   }
 }
 
-/** Model files come in any scale, so measure one and fit its longest side to a known size. */
+/** Model files come in any scale and off centre, so measure one, then fit and centre it. */
 function Fitted({ size, children }: { size: number; children: ReactNode }) {
   const outer = useRef<THREE.Group>(null);
   const inner = useRef<THREE.Group>(null);
@@ -38,6 +38,8 @@ function Fitted({ size, children }: { size: number; children: ReactNode }) {
     const parentScale = outer.current.getWorldScale(new THREE.Vector3()).x || 1;
     const longest = Math.max(extent.x, extent.y, extent.z) / parentScale;
     if (longest <= 0) return;
+    const middle = outer.current.worldToLocal(box.getCenter(new THREE.Vector3()));
+    inner.current.position.sub(middle);
     outer.current.scale.setScalar(size / longest);
     fitted.current = size;
   });
@@ -54,14 +56,6 @@ function Turning({ children }: { children: ReactNode }) {
     if (ref.current) ref.current.rotation.y += Math.min(dt, 0.05) * 0.05;
   });
   return <group ref={ref}>{children}</group>;
-}
-
-/** The surface a planet is drawn with. One nobody has designed gets the template for its type. */
-export function planetSurface(planet: Planet): PlanetAppearance {
-  if (planet.appearance) return planet.appearance;
-  let seed = 0;
-  for (const c of planet.id) seed = (seed * 31 + c.charCodeAt(0)) % 99999;
-  return { ...presetForPlanetType(planet.type).appearance, seed };
 }
 
 export function PlanetUpClose({ planet, radius }: { planet: Planet; radius: number }) {
@@ -82,11 +76,11 @@ export function PlanetUpClose({ planet, radius }: { planet: Planet; radius: numb
 }
 
 const WING: Array<[number, number, number]> = [
-  [-3.1, 0.5, -2.2],
-  [3.1, -0.4, -2.2],
-  [-5.6, -0.3, -4.6],
-  [5.6, 0.7, -4.6],
-  [0, 1.3, -5.4],
+  [-2.5, 0.4, -1.7],
+  [2.5, -0.4, -1.7],
+  [-4, -0.4, -3.6],
+  [4, 0.6, -3.6],
+  [0, 1.4, -4.4],
 ];
 
 /** The lead ship, five units long, with up to five of the fleet's other ships behind it. */

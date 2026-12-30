@@ -5,7 +5,12 @@ import type { Marker } from './markers';
 export interface MapHandlers {
   onPick: (marker: Marker, double: boolean) => void;
   onEmptyClick: () => void;
-  onMenu?: (at: { x: number; y: number; point: { x: number; z: number }; marker: Marker | null }) => void;
+  onMenu?: (at: {
+    x: number;
+    y: number;
+    point: { x: number; z: number };
+    marker: Marker | null;
+  }) => void;
   /** Admins may drag any marker straight on the map. */
   dragMarkers: boolean;
   /**

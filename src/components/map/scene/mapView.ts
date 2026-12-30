@@ -33,6 +33,8 @@ export const mapView = {
   insets: NONE,
   /** What it covered when the view was last framed. */
   framed: NONE,
+  /** Asks for the opening view at once, without a move. Cleared when it has been taken. */
+  startOver: true,
   /** Where the middle of the view is drawn, in pixels from the middle of the screen. */
   offset: { x: 0, y: 0 },
 };
@@ -49,6 +51,12 @@ export const landing: { point: { x: number; z: number } | null } = { point: null
  */
 export function reframe() {
   mapView.framed = mapView.insets;
+}
+
+/** Shows the opening view, framed for everything that has loaded and the look around it. */
+export function startOver() {
+  reframe();
+  mapView.startOver = true;
 }
 
 const freeArea = ({ left, right, top, bottom }: Insets) => ({
@@ -68,6 +76,7 @@ export function radiusFilling(share: number, distance: number) {
 }
 
 const EDGE = 14;
+const FARTHEST = 420;
 
 /** Straight above everything that has been charted, close enough to fill the uncovered area. */
 export function homePose(): CameraPose {
@@ -79,11 +88,14 @@ export function homePose(): CameraPose {
   const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
   const free = freeArea(mapView.insets);
   const perPixel = Math.max((x1 - x0 + EDGE * 2) / free.width, (z1 - z0 + EDGE * 2) / free.height);
-  const { min, max } = DISTANCE_LIMITS.topdown;
   return {
     ...DEFAULT_MAP_POSE,
     target: { x: (x0 + x1) / 2, y: 0, z: (z0 + z1) / 2 },
-    distance: clamp((perPixel * mapView.height) / (2 * HALF_VIEW), min, max),
+    distance: clamp(
+      (perPixel * mapView.height) / (2 * HALF_VIEW),
+      DISTANCE_LIMITS.topdown.min,
+      FARTHEST,
+    ),
   };
 }
 

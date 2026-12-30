@@ -39,9 +39,7 @@ export const useGalaxyUIStore = create<GalaxyUIStore>((set, get) => ({
     })),
   showAllFactions: () =>
     set((state) => ({
-      factionFilters: Object.fromEntries(
-        Object.keys(state.factionFilters).map((id) => [id, true]),
-      ),
+      factionFilters: Object.fromEntries(Object.keys(state.factionFilters).map((id) => [id, true])),
     })),
   syncFactionFilters: (factionIds) =>
     set((state) => {

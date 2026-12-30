@@ -22,7 +22,7 @@ const THEMES: Record<MapLook, SceneTheme> = {
       inner: '#a9cbe6',
       mid: '#3f6fae',
       outer: '#22204e',
-      brightness: 0.95,
+      brightness: 0.8,
     },
     grid: null,
   },
@@ -66,7 +66,10 @@ function Grid({ color }: { color: string }) {
   );
 }
 
-export function Backdrop({ look }: { look: MapLook }) {
+/** Up close the galaxy steps back, so that it never outshines the planet in front of it. */
+const CLOSE_UP_LIGHT = 0.2;
+
+export function Backdrop({ look, closeUp }: { look: MapLook; closeUp: boolean }) {
   const theme = THEMES[look];
   const { core, inner, mid, outer, brightness } = theme.galaxy;
   const spin = useRef<THREE.Group>(null);
@@ -86,7 +89,7 @@ export function Backdrop({ look }: { look: MapLook }) {
           arms={4}
           twist={1.9}
           dust={0.9}
-          brightness={brightness}
+          brightness={brightness * (closeUp ? CLOSE_UP_LIGHT : 1)}
           coreColor={core}
           innerColor={inner}
           midColor={mid}
@@ -103,7 +106,7 @@ export function Backdrop({ look }: { look: MapLook }) {
           glow={0.5}
         />
       </group>
-      {theme.grid && <Grid color={theme.grid} />}
+      {theme.grid && !closeUp && <Grid color={theme.grid} />}
     </>
   );
 }
@@ -123,4 +126,3 @@ export function Lights() {
     </>
   );
 }
-

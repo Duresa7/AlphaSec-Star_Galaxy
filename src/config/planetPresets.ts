@@ -1,4 +1,4 @@
-import type { PlanetAppearance, PlanetSurfaceStyle, PlanetType } from '@/types';
+import type { Planet, PlanetAppearance, PlanetSurfaceStyle, PlanetType } from '@/types';
 
 export interface PlanetPreset {
   id: string;
@@ -249,3 +249,11 @@ export const SURFACE_STYLE_OPTIONS: { value: PlanetSurfaceStyle; label: string }
 export const PLANET_SURFACE_STYLES: PlanetSurfaceStyle[] = SURFACE_STYLE_OPTIONS.map(
   (option) => option.value,
 );
+
+/** The surface a planet is drawn with. One nobody has designed gets the template for its type. */
+export function planetSurface(planet: Planet): PlanetAppearance {
+  if (planet.appearance) return planet.appearance;
+  let seed = 0;
+  for (const c of planet.id) seed = (seed * 31 + c.charCodeAt(0)) % 99999;
+  return { ...presetForPlanetType(planet.type).appearance, seed };
+}

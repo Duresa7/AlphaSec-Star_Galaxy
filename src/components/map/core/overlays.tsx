@@ -1,0 +1,158 @@
+import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence } from 'framer-motion';
+import { X } from 'lucide-react';
+import { useGalaxyDataStore } from '@/store/galaxyDataStore';
+import { useGalaxyUIStore } from '@/store/galaxyUIStore';
+import { frameListeners, mapView } from '../scene/mapView';
+import { undo } from './actions';
+import { Dialog } from './Dialog';
+import { Dot, IconButton } from './fields';
+import { useFaction } from './hooks';
+import { LOOKS } from './look';
+import { factionOf, isCloseUp, markerIdOf, nameOf, type Resolved } from './selection';
+
+const TOAST_MS = 4200;
+const TOAST_UNDO_MS = 7000;
+
+export function ToastHost() {
+  const toast = useGalaxyUIStore((s) => s.toast);
+  const dismiss = useGalaxyUIStore((s) => s.dismissToast);
+  const canUndo = useGalaxyDataStore((s) => s.canUndo && !s.isWriting);
+  const [paused, setPaused] = useState(false);
+  const [last, setLast] = useState(toast);
+  if (toast && toast !== last) setLast(toast);
+  useEffect(() => {
+    if (!toast || paused) return;
+    const timer = window.setTimeout(dismiss, toast.undo ? TOAST_UNDO_MS : TOAST_MS);
+    return () => window.clearTimeout(timer);
+  }, [toast, paused, dismiss]);
+  return (
+    <div
+      className="p-toast"
+      role="status"
+      data-open={toast ? '' : undefined}
+      inert={!toast}
+      onPointerEnter={() => setPaused(true)}
+      onPointerLeave={() => setPaused(false)}
+    >
+      <span>{last?.message}</span>
+      {last?.undo && canUndo && (
+        <button type="button" className="p-link" onClick={undo}>
+          Undo
+        </button>
+      )}
+      <IconButton label="Dismiss" onClick={dismiss}>
+        <X aria-hidden="true" />
+      </IconButton>
+    </div>
+  );
+}
+
+/** Asks before something that cannot be taken back. */
+export function QuestionHost() {
+  const question = useGalaxyUIStore((s) => s.question);
+  const setQuestion = useGalaxyUIStore((s) => s.setQuestion);
+  return (
+    <AnimatePresence>
+      {question && (
+        <Dialog
+          label={question.title}
+          className="p-question"
+          closeBeside
+          onClose={() => setQuestion(null)}
+        >
+          <h2 className="p-heading">{question.title}</h2>
+          <p>{question.body}</p>
+          <footer>
+            <button
+              type="button"
+              className="p-button"
+              data-autofocus
+              onClick={() => setQuestion(null)}
+            >
+              Go back
+            </button>
+            <button
+              type="button"
+              className="p-button p-danger"
+              onClick={() => {
+                setQuestion(null);
+                question.onConfirm();
+              }}
+            >
+              {question.confirm}
+            </button>
+          </footer>
+        </Dialog>
+      )}
+    </AnimatePresence>
+  );
+}
+
+/** Share of the view the camera may still have to cross when a title appears. */
+const NEARLY_THERE = 0.14;
+
+/** The camera names a planet by its system and itself, and a fleet by itself. */
+const isAt = (id: string) => mapView.placeId === id || mapView.placeId?.startsWith(`${id}/`);
+
+/**
+ * The name of a planet, system or fleet, shown as the camera reaches it. It follows the camera
+ * and not a clock: leave early and it never appears, and it always names the place you are at.
+ */
+export function ArrivalTitle({ resolved }: { resolved: Resolved | null }) {
+  const [arrived, setArrived] = useState<string | null>(null);
+  const [shown, setShown] = useState<{ name: string; faction: string } | null>(null);
+  const id = resolved ? markerIdOf(resolved) : null;
+  const live = useRef(arrived);
+  useEffect(() => {
+    const follow = () => {
+      // Named by the camera, so a place that was left counts as left in the same frame.
+      const here =
+        id && isCloseUp() && isAt(id) && mapView.remaining < NEARLY_THERE ? mapView.placeId : null;
+      if (here === live.current) return;
+      live.current = here;
+      setArrived(here);
+    };
+    frameListeners.add(follow);
+    return () => void frameListeners.delete(follow);
+  }, [id]);
+
+  const name = resolved ? nameOf(resolved) : '';
+  const faction = resolved ? factionOf(resolved) : '';
+  // While it leaves, it keeps the words it had.
+  if (arrived && (shown?.name !== name || shown.faction !== faction)) setShown({ name, faction });
+  const { label, barColor } = useFaction(shown?.faction ?? '');
+  return (
+    <div className="map-arrival" data-open={arrived ? '' : undefined} aria-hidden="true">
+      <strong>{shown?.name}</strong>
+      <span>
+        <Dot color={barColor} />
+        {label}
+      </span>
+    </div>
+  );
+}
+
+/** Switches the interface over the map. Everything else stays as it is. */
+export function LookPicker() {
+  const look = useGalaxyUIStore((s) => s.look);
+  const setLook = useGalaxyUIStore((s) => s.setLook);
+  return (
+    <div className="p-looks" role="group" aria-label="Map style">
+      {LOOKS.map(({ id, name, detail }) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={look === id}
+          onClick={() => id !== look && setLook(id)}
+        >
+          <i data-look={id} aria-hidden="true" />
+          <span>
+            {name}
+            <small>{detail}</small>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}

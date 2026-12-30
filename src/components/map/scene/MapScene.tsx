@@ -143,7 +143,6 @@ function Landing() {
 function Framing() {
   const size = useThree((s) => s.size);
   const speed = useRef({ x: 0, y: 0 });
-  const placed = useRef(false);
   useLayoutEffect(() => {
     mapView.width = size.width;
     mapView.height = size.height;
@@ -152,7 +151,7 @@ function Framing() {
     const camera = state.camera as THREE.PerspectiveCamera;
     const goal = framedOffset();
     const still =
-      !placed.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      mapView.startOver || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     for (const axis of ['x', 'y'] as const) {
       const [value, rate] = stepSpring(
         mapView.offset[axis],
@@ -164,7 +163,7 @@ function Framing() {
       mapView.offset[axis] = still ? goal[axis] : value;
       speed.current[axis] = still ? 0 : rate;
     }
-    placed.current = true;
+    mapView.startOver = false;
     const { width, height, offset } = mapView;
     camera.setViewOffset(width, height, -offset.x, -offset.y, width, height);
     mapView.camera = camera;
@@ -185,6 +184,8 @@ function labelCorner(spot: ScreenSpot, w: number, h: number, side: Side): [numbe
 }
 
 const LABEL_SORT_SECONDS = 0.14;
+/** Marker weight from which a name is shown even if it hides part of another marker. */
+const NAMED_ANYWAY = 2;
 
 /** Moves labels, the ring around the selection and anything else pinned to the map. */
 function Projector({
@@ -241,8 +242,8 @@ function Projector({
         const [lw, lh] = [el.offsetWidth, el.offsetHeight];
         const was = shown.current.get(m.id);
         // The side a name is already on is tried first and made a little easier to keep, so names
-        // do not hop about. A side that would cover another marker is the last resort.
-        let choice: { box: Box; side: Side } | null = null;
+        // do not hop about. Next best is the side that hides the least of other markers.
+        let choice: { box: Box; side: Side; hides: number } | null = null;
         for (const side of was ? [was, ...SIDES.filter((x) => x !== was)] : SIDES) {
           const [x, y] = labelCorner(spot, lw, lh, side);
           const pad = was === side ? -2 : 3;
@@ -252,20 +253,21 @@ function Projector({
           );
           if (clash && !(force && side === 'below')) continue;
           const slack = was === side ? 5 : 0;
-          const covers = [...screenSpots].some(
-            ([id, o]) =>
+          let hides = 0;
+          for (const [id, o] of screenSpots) {
+            const covered =
               id !== m.id &&
               o.x + o.r - slack > x &&
               o.x - o.r + slack < x + lw &&
               o.y + o.r - slack > y &&
-              o.y - o.r + slack < y + lh,
-          );
-          if (!covers) {
-            choice = { box: [x, y, lw, lh], side };
-            break;
+              o.y - o.r + slack < y + lh;
+            if (covered) hides += o.r;
           }
-          choice ??= { box: [x, y, lw, lh], side };
+          if (!choice || hides < choice.hides) choice = { box: [x, y, lw, lh], side, hides };
+          if (!hides) break;
         }
+        // Lesser places wait for their name until there is room for it further in.
+        if (choice?.hides && !force && m.weight < NAMED_ANYWAY) return;
         if (!choice) return;
         taken.push(choice.box);
         next.set(m.id, choice.side);
@@ -318,7 +320,7 @@ function LookedBackdrop() {
     if (drawn.current !== look) crossfadeFrom(canvas);
     drawn.current = look;
   }, [look, canvas]);
-  return <Backdrop look={look} />;
+  return <Backdrop look={look} closeUp={useCloseUp()} />;
 }
 
 /* ── The map itself ──────────────────────────────────────── */
@@ -594,7 +596,11 @@ export function MapScene() {
             >
               {m.name}
               {m.detail && (
-                <small style={{ fontSize: Math.max(SMALLEST_LABEL_PX, fontSize * MAP_LABEL_SUBTITLE_RATIO) }}>
+                <small
+                  style={{
+                    fontSize: Math.max(SMALLEST_LABEL_PX, fontSize * MAP_LABEL_SUBTITLE_RATIO),
+                  }}
+                >
                   {m.detail}
                 </small>
               )}

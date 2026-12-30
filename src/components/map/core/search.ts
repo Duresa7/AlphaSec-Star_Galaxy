@@ -65,7 +65,7 @@ export function markerMatches({ system, name }: Marker, rawQuery: string): boole
   if (fold(name).includes(query)) return true;
   return Boolean(
     system &&
-    (system.region.replaceAll('_', ' ').includes(query) ||
+    (system.region.replace(/_/g, ' ').includes(query) ||
       system.planets.some((p) => fold(p.name).includes(query))),
   );
 }

@@ -71,7 +71,9 @@ export const kindLabel = (r: Resolved) =>
 export function summary(r: Resolved): string {
   if (r.kind === 'fleet') {
     const { shipCount, commander } = r.fleet;
-    return [count(shipCount, 'ship'), commander && `led by ${commander}`].filter(Boolean).join(', ');
+    return [count(shipCount, 'ship'), commander && `led by ${commander}`]
+      .filter(Boolean)
+      .join(', ');
   }
   return writtenRecord((r.kind === 'planet' && r.planet.description) || r.system.description);
 }

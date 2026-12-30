@@ -1,0 +1,254 @@
+/* Both looks use one builder. What it is made of comes from the look: glass over space in
+   Modern, a metal workbench in Console. */
+
+.map-builder {
+  inset: 24px;
+  width: auto;
+  height: auto;
+  overflow: hidden;
+}
+
+.map-builder[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 440px;
+}
+
+.b-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  background: radial-gradient(90% 90% at 50% 45%, #16223a, #06080f 75%);
+}
+
+.b-canvas {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+.b-canvas:active {
+  cursor: grabbing;
+}
+
+.b-caption {
+  position: absolute;
+  inset: auto 20px 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 18px;
+  color: var(--p-muted);
+  pointer-events: none;
+}
+
+.b-caption > * {
+  pointer-events: auto;
+}
+
+.b-caption b {
+  font-weight: 600;
+  color: var(--p-ink);
+}
+
+.b-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.b-side > header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 20px 16px 14px 24px;
+}
+
+.b-side > header h2 {
+  flex: 1;
+  min-width: 0;
+}
+
+.b-choices {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  align-content: start;
+  gap: 28px;
+  padding: 6px 24px 28px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.b-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.b-section h3 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.b-side > footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 24px;
+  box-shadow: 0 -1px 0 var(--p-line-strong);
+}
+
+.b-side > footer p {
+  flex: 1;
+}
+
+.b-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--p-radius);
+  background: var(--p-field);
+}
+
+.b-pair button {
+  min-height: 36px;
+  border-radius: calc(var(--p-radius) - 3px);
+  font-weight: 550;
+}
+
+.b-pair button[aria-pressed='true'] {
+  color: var(--p-on-accent);
+  background: var(--p-accent);
+}
+
+.b-colors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  gap: 12px;
+}
+
+.b-colors .p-color {
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.b-colors input[type='color'] {
+  width: 100%;
+}
+
+.b-ships {
+  display: grid;
+  gap: 8px;
+}
+
+.b-ships li {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 14px;
+  padding: 10px 12px 10px 8px;
+  border-radius: var(--p-radius);
+  background: var(--p-field);
+}
+
+.b-ships li[data-in] {
+  box-shadow: inset 0 0 0 2px var(--p-accent);
+}
+
+.b-ships h4 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.b-ships small {
+  color: var(--p-muted);
+}
+
+.b-ships p {
+  grid-column: 2 / -1;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--p-muted);
+}
+
+.p-ship-preview {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 18 / 11;
+}
+
+.p-ship-preview img {
+  width: 100%;
+  height: auto;
+}
+
+/* Console: a workbench. The stage is its screen and the choices are set into metal. */
+.con .map-builder {
+  border-radius: 10px;
+  background: linear-gradient(var(--metal) 40%, var(--metal-lo));
+  box-shadow:
+    inset 0 0 0 2px var(--metal-hi),
+    0 24px 80px rgba(0, 0, 0, 0.7);
+}
+
+.con .b-stage {
+  margin: 16px 0 16px 16px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: radial-gradient(100% 100% at 50% 50%, #0e3a52, #04121c 70%);
+  box-shadow:
+    0 0 0 3px #0c0e11,
+    0 1px 0 4px var(--metal-hi);
+}
+
+.con .b-section h3 {
+  color: var(--p-accent-text);
+}
+
+.con .b-pair button[aria-pressed='true'],
+.con .map-builder .p-primary {
+  color: #2a1700;
+  background: linear-gradient(#ffcb73, #f3a02c);
+}
+
+/* Phone: the thing you are making stays on top while the choices scroll under it. */
+@media (max-width: 760px) {
+  .map-builder {
+    inset: 0;
+    border-radius: 0 !important;
+  }
+  .map-builder[open] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 34dvh minmax(0, 1fr);
+  }
+  .con .b-stage {
+    margin: 8px 8px 0;
+  }
+  .b-caption {
+    inset: auto 12px 8px;
+    font-size: 13px;
+  }
+  .b-caption > span:first-child {
+    display: none;
+  }
+  .b-side > header {
+    padding: 14px 10px 8px 16px;
+  }
+  .b-choices {
+    padding: 4px 16px 20px;
+  }
+  .b-side > footer {
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  }
+  .b-ships li {
+    grid-template-columns: 88px minmax(0, 1fr) auto;
+    gap: 6px 10px;
+  }
+}

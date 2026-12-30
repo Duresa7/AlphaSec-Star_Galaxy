@@ -1,5 +1,3 @@
-import { useGalaxyDataStore } from '@/store/galaxyDataStore';
-
 export function GalaxyLoading({ caption }: { caption: string }) {
   return (
     <section
@@ -28,12 +26,4 @@ export function GalaxyLoading({ caption }: { caption: string }) {
       </div>
     </section>
   );
-}
-
-export function LoadingScreen() {
-  const isLoading = useGalaxyDataStore((s) => s.isLoading);
-
-  if (!isLoading) return null;
-
-  return <GalaxyLoading caption="Initializing navicomputer" />;
 }

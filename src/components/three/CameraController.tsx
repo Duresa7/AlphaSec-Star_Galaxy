@@ -205,10 +205,13 @@ export function CameraController() {
       rig.zoomBy(store.zoomDelta);
     }
 
+    const startOver = mapView.startOver && viewMode === 'topdown';
+    if (startOver) rig.startOver();
+
     const wasMoving = rig.isMoving();
     rig.step(delta);
     applyLimits(controls, rig);
-    if (wasMoving || store.zoomDelta !== 0 || reset) {
+    if (wasMoving || store.zoomDelta !== 0 || reset || startOver) {
       writePose(camera, controls, rig.pose());
     }
     mapView.remaining = rig.remaining();

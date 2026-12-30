@@ -491,3 +491,69 @@ describe('edits to map data', () => {
     expect(rig.isMoving()).toBe(true);
   });
 });
+
+describe('the opening view', () => {
+  const HOME: CameraPose = {
+    target: { x: -5, y: 0, z: 12 },
+    distance: DISTANCE_LIMITS.topdown.max + 90,
+    polar: 0.001,
+    azimuth: 0,
+  };
+
+  function opened(): CameraRig {
+    const rig = createCameraRig(
+      () => false,
+      () => HOME,
+    );
+    rig.show(MAP);
+    return rig;
+  }
+
+  it('is there from the first frame, and again without a move', () => {
+    const rig = opened();
+    expect(gap(rig.pose(), HOME)).toBeLessThan(1e-6);
+    browseTo(rig, 40, 40, 60);
+    rig.startOver();
+    expect(rig.isMoving()).toBe(false);
+    expect(gap(rig.pose(), HOME)).toBeLessThan(1e-6);
+  });
+
+  it('is returned to even when it lies beyond the normal zoom limit', () => {
+    const rig = opened();
+    rig.show(CORELLIA);
+    run(rig, 3);
+    rig.show(MAP);
+    run(rig, 3);
+    expect(gap(rig.pose(), HOME)).toBeLessThan(1e-6);
+  });
+
+  it('never pulls closer when someone zooms out on the way back to it', () => {
+    const rig = opened();
+    rig.show(CORELLIA);
+    run(rig, 3);
+    rig.show(MAP);
+    run(rig, 0.1);
+    let last = rig.pose().distance;
+    rig.zoomBy(1);
+    for (let i = 0; i < 180; i++) {
+      rig.step(1 / 60);
+      expect(rig.pose().distance).toBeGreaterThanOrEqual(last - 1e-6);
+      last = rig.pose().distance;
+    }
+    expect(last).toBeCloseTo(HOME.distance, 3);
+  });
+
+  it('says how far a move still has to go, down to nothing', () => {
+    const rig = opened();
+    expect(rig.remaining()).toBe(0);
+    rig.show(CORELLIA);
+    let last = Infinity;
+    while (rig.isMoving()) {
+      expect(rig.remaining()).toBeLessThanOrEqual(last + 0.05);
+      last = rig.remaining();
+      rig.step(1 / 60);
+    }
+    expect(last).toBeLessThan(0.01);
+    expect(rig.remaining()).toBe(0);
+  });
+});

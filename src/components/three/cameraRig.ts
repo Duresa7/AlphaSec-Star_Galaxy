@@ -133,6 +133,8 @@ export interface CameraRig {
   /** Opens a view. Does nothing unless the view, the place or the place's position changed. */
   show: (view: CameraView) => void;
   reset: () => void;
+  /** The opening view, at once. For before anything has been on screen. */
+  startOver: () => void;
   /** One press of a zoom button: -1 zooms in, 1 zooms out. */
   zoomBy: (delta: number) => void;
   /** A drag takes over every axis, including the point being approached. */
@@ -160,10 +162,16 @@ export function createCameraRig(
 
   const mode = () => view?.mode ?? 'topdown';
 
+  /** The opening view is always within reach, however far out the screen needs it to be. */
+  const limitsOf = (of: ViewMode) => {
+    const { min, max } = DISTANCE_LIMITS[of];
+    return { min, max: of === 'topdown' ? Math.max(max, homePose().distance) : max };
+  };
+
   // Taking over mid-move can leave the camera outside the new view's range.
   // Widen the range to fit, then close it as the user moves back inside.
   const fitDistanceLimits = (previous: { min: number; max: number }) => {
-    const { min, max } = DISTANCE_LIMITS[mode()];
+    const { min, max } = limitsOf(mode());
     const distance = Math.exp(current.zoom);
     distanceLimits = {
       min: Math.min(min, Math.max(previous.min, distance)),
@@ -191,7 +199,7 @@ export function createCameraRig(
   /** Where the galaxy map is, or is heading if it is still moving there. */
   const mapPlace = (): CameraPose => {
     const { target, distance } = toPose(move?.goal ?? current);
-    const { min, max } = DISTANCE_LIMITS.topdown;
+    const { min, max } = limitsOf('topdown');
     return {
       target,
       distance: Math.min(max, Math.max(min, distance)),
@@ -246,10 +254,10 @@ export function createCameraRig(
   const zoomTo = (distance: number) => {
     // An opening fleet can still be farther away than its normal maximum,
     // or a returning map closer than its minimum. Never snap to that boundary.
-    const { min, max } = move ? DISTANCE_LIMITS[mode()] : distanceLimits;
+    const { min, max } = move ? limitsOf(mode()) : distanceLimits;
     const before = current.zoom;
     const near = move && before < Math.log(min) ? DISTANCE_LIMITS.fleet.min : min;
-    const far = move && before > Math.log(max) ? DISTANCE_LIMITS.topdown.max : max;
+    const far = move && before > Math.log(max) ? limitsOf('topdown').max : max;
     const zoom = Math.log(Math.min(far, Math.max(near, distance)));
     const change = zoom - before;
     if (change === 0 && !move) return;
@@ -317,6 +325,10 @@ export function createCameraRig(
   return {
     show,
     reset: () => moveTo(homePose(), SPEED.back),
+    startOver: () => {
+      current = toAxes(homePose());
+      stop();
+    },
     zoomBy: (delta) => zoomTo(Math.exp(current.zoom) * (1 + BUTTON_ZOOM_STEP * delta)),
     takeOver: stop,
     sync: (pose) => {

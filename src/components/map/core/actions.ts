@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Fleet, FleetDraft, Planet, PlanetDraft, StarSystem } from '@/types';
-import { DEFAULT_PLANET_APPEARANCE, PLANET_PRESETS } from '@/config/planetPresets';
+import { DEFAULT_PLANET_APPEARANCE, PLANET_PRESETS, planetSurface } from '@/config/planetPresets';
 import { shipCatalog } from '@/data/shipCatalog';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
@@ -8,14 +8,7 @@ import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { normalizeFactionControl } from '@/utils/factionControl';
 import { addCatalogShip, shipTotal } from '@/utils/fleetComposition';
 import { landing, middleSpot } from '../scene/mapView';
-import { planetSurface } from '@/components/three/models';
-import {
-  choose,
-  clearSelection,
-  isCustom,
-  markerIdOf,
-  type Resolved,
-} from './selection';
+import { choose, clearSelection, isCustom, markerIdOf, type Resolved } from './selection';
 import { count } from './text';
 
 /*
@@ -139,13 +132,12 @@ async function addFleet(draft: FleetDraft, spot: Spot): Promise<boolean> {
 
 /** Sets down whatever is being placed, where it stands now, and selects it. */
 export async function setDown() {
-  const { placement, notify } = ui();
+  const { placement } = ui();
   if (!placement) return;
   const spot = landing.point ?? middleSpot();
   ui().setPlacement(null);
   if (placement.kind === 'move') {
     commitMarkerMove(placement.target, placement.id, spot);
-    notify(`${placement.name} moved`, true);
     return;
   }
   const added =
@@ -153,8 +145,7 @@ export async function setDown() {
       ? await addPlanet(placement.draft, spot)
       : await addFleet(placement.draft, spot);
   // When it is refused, the store says why and the draft goes back to being placed.
-  if (added) notify(`${placement.draft.name.trim()} is on the map`, true);
-  else ui().setPlacement(placement);
+  if (!added) ui().setPlacement(placement);
 }
 
 /* ── The full builders ───────────────────────────────────── */
@@ -187,6 +178,25 @@ export function outfitFleet(fleet: Fleet) {
   });
 }
 
+/** Opens the full builder on whatever is being placed. Cancelling comes back to placing it. */
+export function buildPlaced() {
+  const { placement, setBuilder } = ui();
+  if (placement && placement.kind !== 'move') setBuilder(placement);
+}
+
+/** Leaves the builder. A design that was worked on is not thrown away without asking. */
+export function closeBuilder(changed: boolean) {
+  const { setBuilder, setQuestion } = ui();
+  const close = () => setBuilder(null);
+  if (!changed) return close();
+  setQuestion({
+    title: 'Throw this design away?',
+    body: 'What you changed in the builder is not kept.',
+    confirm: 'Throw away',
+    onConfirm: close,
+  });
+}
+
 /** Closes the builder with its result: onto the map if it is new, into the map if it exists. */
 export function finishBuilder() {
   const { builder, setBuilder } = ui();
@@ -196,15 +206,23 @@ export function finishBuilder() {
     const { systemId, planetId } = builder.editing;
     data().updatePlanetStats(systemId, planetId, { appearance: builder.draft.appearance });
   } else if (builder.kind === 'fleet' && builder.editing) {
-    const { name, faction, commander, modelType, composition } = builder.draft;
-    data().updateFleetStats(builder.editing.fleetId, {
+    const { fleetId } = builder.editing;
+    const fleet = data().fleets.find((f) => f.id === fleetId);
+    if (!fleet) return;
+    const { name, commander, faction, modelType, composition } = builder.draft;
+    const next = {
       name: name.trim(),
-      faction,
       commander: commander.trim() || undefined,
+      faction,
       modelType,
       // An older fleet can have a total without a ship list. Leave that total alone.
-      ...(composition.length ? { composition } : {}),
-    });
+      composition: composition.length ? composition : fleet.composition && [],
+    };
+    // Only what changed, so the list of unsaved changes stays true.
+    const patch = Object.fromEntries(
+      Object.entries(next).filter(([key, value]) => fleet[key as keyof typeof next] !== value),
+    );
+    if (Object.keys(patch).length) data().updateFleetStats(fleetId, patch);
   } else if (builder.kind === 'planet') {
     startPlacing({ kind: 'planet', draft: builder.draft }, landing.point);
   } else {
@@ -278,4 +296,3 @@ export function askToSignOut(signOut: () => Promise<unknown>) {
     onConfirm: () => void data().discardAllChanges().then(signOut),
   });
 }
-

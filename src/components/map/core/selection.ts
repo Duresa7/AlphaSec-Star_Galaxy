@@ -6,8 +6,7 @@ import { getOpenPlanet } from '@/utils/places';
 
 /** What someone has chosen on the map. */
 export type Selection =
-  | { kind: 'system'; id: string; planetId?: string }
-  | { kind: 'fleet'; id: string };
+  { kind: 'system'; id: string; planetId?: string } | { kind: 'fleet'; id: string };
 
 /** The same choice with its data. A system that is really one planet resolves to that planet. */
 export type Resolved =

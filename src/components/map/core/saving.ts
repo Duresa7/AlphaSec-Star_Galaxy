@@ -17,12 +17,11 @@ const FIELD_WORDS: Record<string, string> = {
   composition: 'ships',
   modelType: 'lead ship',
   description: 'record',
-  currentYear: 'year',
-  current_year: 'year',
 };
 
 /** "climate, marker size", or what happened to the whole thing. */
-export function changeSummary({ change, fields }: PendingChange) {
+export function changeSummary({ kind, change, fields }: PendingChange) {
+  if (kind === 'timeline') return 'changed';
   if (change === 'created') return 'new';
   if (change === 'deleted') return 'deleted';
   return [...new Set(fields.map((f) => FIELD_WORDS[f] ?? f))].join(', ') || 'edited';
