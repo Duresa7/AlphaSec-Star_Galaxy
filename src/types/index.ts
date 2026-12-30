@@ -118,10 +118,6 @@ export interface FleetShipEntry {
   quantity: number;
   isCustomEntry?: boolean;
 }
-export type InfoPanelData =
-  | { type: 'system'; data: StarSystem }
-  | { type: 'planet'; data: Planet }
-  | { type: 'fleet'; data: Fleet };
 export interface SearchResult {
   type: 'system' | 'planet' | 'fleet';
   id: string;
@@ -225,8 +221,6 @@ export interface GalaxySelectionStore {
   setTopDownFleetSelection: (fleetId: string | null) => void;
   setSelectedPlanet: (id: string | null) => void;
   setSelectedFleet: (id: string | null) => void;
-  infoPanelData: InfoPanelData | null;
-  setInfoPanelData: (data: InfoPanelData | null) => void;
   resetCameraFlag: boolean;
   requestCameraReset: () => void;
   clearResetCameraFlag: () => void;
@@ -243,6 +237,40 @@ export interface PendingCustomPlanet {
   appearance: PlanetAppearance;
 }
 
+export interface FleetDraft {
+  name: string;
+  faction: Faction;
+  commander: string;
+  modelType: ShipModelType;
+  composition: FleetShipEntry[];
+}
+
+export type PlanetDraft = Omit<PendingCustomPlanet, 'color'> & {
+  /** Null follows the colour of the planet's faction. */
+  color: string | null;
+};
+
+/** Something waiting for a spot on the map. */
+export type Placement =
+  | { kind: 'planet'; draft: PlanetDraft }
+  | { kind: 'fleet'; draft: FleetDraft }
+  | { kind: 'move'; target: 'system' | 'fleet'; id: string; name: string };
+
+/** What a full builder is open for: something new, or the design of something that exists. */
+export type OpenBuilder =
+  | { kind: 'planet'; draft: PlanetDraft; editing?: { systemId: string; planetId: string } }
+  | { kind: 'fleet'; draft: FleetDraft; editing?: { fleetId: string } };
+
+/** A question that has to be answered before something hard to take back happens. */
+export interface MapQuestion {
+  title: string;
+  body: string;
+  confirm: string;
+  onConfirm: () => void;
+}
+
+export type MapLook = 'modern' | 'console';
+
 export interface GalaxyUIStore {
   showFleets: boolean;
   showLabels: boolean;
@@ -254,34 +282,28 @@ export interface GalaxyUIStore {
   setSearchQuery: (query: string) => void;
   factionFilters: FactionFilters;
   toggleFactionFilter: (faction: string) => void;
+  showOnlyFaction: (faction: string) => void;
+  showAllFactions: () => void;
   syncFactionFilters: (factionIds: string[]) => void;
-  placementMode: boolean;
-  pendingCustomPlanet: PendingCustomPlanet | null;
-  setPlacementMode: (mode: boolean, pending?: PendingCustomPlanet | null) => void;
-  draggingCustomPlanet: boolean;
-  setDraggingCustomPlanet: (dragging: boolean) => void;
-  fleetPlacementMode: boolean;
-  pendingCustomFleet: {
-    name: string;
-    faction: Faction;
-    shipCount: number;
-    modelType: ShipModelType;
-    commander?: string;
-    composition?: FleetShipEntry[];
-  } | null;
-  setFleetPlacementMode: (
-    mode: boolean,
-    pending?: {
-      name: string;
-      faction: Faction;
-      shipCount: number;
-      modelType: ShipModelType;
-      commander?: string;
-      composition?: FleetShipEntry[];
-    } | null,
-  ) => void;
-  draggingCustomFleet: boolean;
-  setDraggingCustomFleet: (dragging: boolean) => void;
+  /** Which interface is drawn over the map. Remembered on this device. */
+  look: MapLook;
+  setLook: (look: MapLook) => void;
+  uiHidden: boolean;
+  setUiHidden: (hidden: boolean) => void;
+  hoveredId: string | null;
+  setHovered: (id: string | null) => void;
+  /** An admin is holding a marker, so the map must stay put under it. */
+  carrying: boolean;
+  setCarrying: (carrying: boolean) => void;
+  placement: Placement | null;
+  setPlacement: (placement: Placement | null) => void;
+  builder: OpenBuilder | null;
+  setBuilder: (builder: OpenBuilder | null) => void;
+  question: MapQuestion | null;
+  setQuestion: (question: MapQuestion | null) => void;
+  toast: { id: number; message: string; undo: boolean } | null;
+  notify: (message: string, undo?: boolean) => void;
+  dismissToast: () => void;
 }
 
 export interface MapConflict {

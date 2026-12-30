@@ -1,0 +1,96 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useIsPresent } from 'framer-motion';
+import { useRole } from '@/hooks/useRole';
+import { useFactionStore } from '@/store/factionStore';
+import { useGalaxyDataStore } from '@/store/galaxyDataStore';
+import { useGalaxyUIStore } from '@/store/galaxyUIStore';
+import { mapView, reframe, type Insets } from '../scene/mapView';
+import { undo } from './actions';
+
+export type LoadState = 'loading' | 'failed' | 'ready';
+
+const PHONE = '(max-width: 760px)';
+
+export const useIsPhone = () =>
+  useSyncExternalStore(
+    (notify) => {
+      const media = window.matchMedia(PHONE);
+      media.addEventListener('change', notify);
+      return () => media.removeEventListener('change', notify);
+    },
+    () => window.matchMedia(PHONE).matches,
+  );
+
+/**
+ * Tells the camera which edges of the screen are covered. The picture only shifts when `shift`
+ * is set and those edges change. Otherwise it waits until the camera next sets off somewhere, so
+ * that hiding the interface or changing its look leaves the galaxy where it was.
+ */
+export function useInsets({ left, right, top, bottom }: Insets, shift: boolean) {
+  const first = useRef(true);
+  useLayoutEffect(() => {
+    mapView.insets = { left, right, top, bottom };
+    if (!first.current && shift) reframe();
+    first.current = false;
+  }, [left, right, top, bottom, shift]);
+}
+
+const typing = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+
+/** Shortcuts both looks share. Escape goes one step back, whatever that is right now. */
+export function useMapKeys(handlers: { onSearch: () => void; onEscape: () => void }) {
+  const { isAdmin } = useRole();
+  // A look that is fading out no longer answers.
+  const present = useIsPresent();
+  const latest = useRef(handlers);
+  useEffect(() => {
+    latest.current = handlers;
+  });
+  useEffect(() => {
+    if (!present) return;
+    const onKey = (e: KeyboardEvent) => {
+      const ui = useGalaxyUIStore.getState();
+      if (e.defaultPrevented || ui.builder || ui.question) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (mod && key === 'k') latest.current.onSearch();
+      else if (key === 'escape') latest.current.onEscape();
+      else if (typing(e.target)) return;
+      else if (mod && key === 'z' && !e.shiftKey) {
+        if (isAdmin) undo();
+      } else if (mod || e.altKey) return;
+      else if (key === '/') latest.current.onSearch();
+      else if (key === 'h') ui.setUiHidden(!ui.uiHidden);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [present, isAdmin]);
+}
+
+const UNKNOWN_FACTION = { label: 'Unknown', markerColor: '#808080', barColor: '#808080' };
+
+export function useFaction(id: string) {
+  return useFactionStore((s) => s.factions.find((f) => f.id === id)) ?? UNKNOWN_FACTION;
+}
+
+export function useFactionStats() {
+  const systems = useGalaxyDataStore((s) => s.systems);
+  const fleets = useGalaxyDataStore((s) => s.fleets);
+  const factions = useFactionStore((s) => s.factions);
+  return useMemo(() => {
+    const stats = useGalaxyDataStore.getState().getFactionStats();
+    return factions.map((f) => {
+      const { planets, fleets, shipUnits } = stats[f.id] ?? { planets: 0, fleets: 0, shipUnits: 0 };
+      return { ...f, planets, fleets, ships: shipUnits };
+    });
+    // The totals are read from the store, which these two are part of.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [systems, fleets, factions]);
+}
+
+export const useHiddenFactions = () =>
+  useGalaxyUIStore((s) => Object.values(s.factionFilters).some((shown) => !shown));

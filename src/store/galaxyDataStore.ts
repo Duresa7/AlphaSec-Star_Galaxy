@@ -3,7 +3,6 @@ import { create } from 'zustand';
 import type {
   GalaxyDataStore,
   MapConflict,
-  InfoPanelData,
   Planet,
   PlanetStatsUpdate,
   FleetStatsUpdate,
@@ -77,17 +76,6 @@ let _pendingPlanetAudits: Map<
   string,
   { systemId: string; planetName: string; fields: Set<string> }
 > = new Map();
-
-const shouldClearPanelForSystem = (panel: InfoPanelData | null, systemId: string): boolean => {
-  if (!panel) return false;
-  if (panel.type === 'system') return panel.data.id === systemId;
-  if (panel.type === 'planet') return panel.data.systemId === systemId;
-  return false;
-};
-
-const shouldClearPanelForFleet = (panel: InfoPanelData | null, fleetId: string): boolean => {
-  return panel?.type === 'fleet' && panel.data.id === fleetId;
-};
 
 const hasOwn = (obj: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(obj, key);
@@ -376,7 +364,6 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
     if (base) return;
     const selStore = useGalaxySelectionStore.getState();
     if (selStore.selectedSystemId === id) selStore.setSelectedSystem(null);
-    if (shouldClearPanelForSystem(selStore.infoPanelData, id)) selStore.setInfoPanelData(null);
   },
 
   applyRemoteFleetUpsert: (fleet) => {
@@ -402,7 +389,6 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
     if (base) return;
     const selStore = useGalaxySelectionStore.getState();
     if (selStore.selectedFleetId === id) selStore.setSelectedFleet(null);
-    if (shouldClearPanelForFleet(selStore.infoPanelData, id)) selStore.setInfoPanelData(null);
   },
 
   applyRemoteYear: (year) => {
@@ -454,12 +440,9 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
 
   addCustomSystem: (system) =>
     runWrite('create system', async (uid) => {
-      const placement = useGalaxyUIStore.getState();
       const saved = await insertCustomSystem(system, uid);
       if (!_systemsSnapshot.some((entry) => entry.id === saved.id))
         get().applyRemoteSystemUpsert(saved);
-      if (placement.pendingCustomPlanet === useGalaxyUIStore.getState().pendingCustomPlanet)
-        placement.setPlacementMode(false);
       auditLog('system_created', 'system', system.id, system.name);
     }),
 
@@ -519,12 +502,9 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
 
   addCustomFleet: (fleet) =>
     runWrite('create fleet', async (uid) => {
-      const placement = useGalaxyUIStore.getState();
       const saved = await insertCustomFleet(fleet, uid);
       if (!_fleetsSnapshot.some((entry) => entry.id === saved.id))
         get().applyRemoteFleetUpsert(saved);
-      if (placement.pendingCustomFleet === useGalaxyUIStore.getState().pendingCustomFleet)
-        placement.setFleetPlacementMode(false);
       auditLog('fleet_created', 'fleet', fleet.id, fleet.name);
     }),
 

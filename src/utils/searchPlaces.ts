@@ -1,4 +1,5 @@
 import type { Fleet, SearchResult, StarSystem } from '@/types';
+import { fold } from '@/utils/fold';
 import { getSolePlanet } from '@/utils/places';
 
 const MIN_QUERY_LENGTH = 2;
@@ -10,10 +11,10 @@ export function searchPlaces(
   systems: StarSystem[],
   fleets: Fleet[],
 ): SearchResult[] {
-  const query = searchQuery.toLowerCase().trim();
+  const query = fold(searchQuery);
   if (query.length < MIN_QUERY_LENGTH) return [];
 
-  const matches = (name: string) => name.toLowerCase().includes(query);
+  const matches = (name: string) => fold(name).includes(query);
   const results: SearchResult[] = [];
 
   for (const system of systems) {
@@ -38,5 +39,10 @@ export function searchPlaces(
     if (matches(fleet.name)) results.push({ type: 'fleet', id: fleet.id, name: fleet.name });
   }
 
-  return results.slice(0, MAX_RESULTS);
+  // Names that start with what was typed come first, so a short name is never cut from the list.
+  const rank = ({ name }: SearchResult) => {
+    const text = fold(name);
+    return text.startsWith(query) ? 0 : text.includes(` ${query}`) ? 1 : 2;
+  };
+  return results.sort((a, b) => rank(a) - rank(b)).slice(0, MAX_RESULTS);
 }

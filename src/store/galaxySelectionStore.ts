@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { GalaxySelectionStore, InfoPanelData } from '@/types';
+import type { GalaxySelectionStore } from '@/types';
 
 export const useGalaxySelectionStore = create<GalaxySelectionStore>((set) => ({
   viewMode: 'topdown',
@@ -38,9 +38,6 @@ export const useGalaxySelectionStore = create<GalaxySelectionStore>((set) => ({
       selectedSystemId: null,
       selectedPlanetId: null,
     }),
-
-  infoPanelData: null,
-  setInfoPanelData: (data: InfoPanelData | null) => set({ infoPanelData: data }),
 
   resetCameraFlag: false,
   requestCameraReset: () => set({ resetCameraFlag: true }),

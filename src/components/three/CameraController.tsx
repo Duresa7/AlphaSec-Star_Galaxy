@@ -10,6 +10,7 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { createCameraRig, type CameraPose, type CameraRig } from '@/components/three/cameraRig';
 import { selectCameraPlace } from '@/components/three/cameraPlace';
 import { crossfadeFrom } from '@/components/three/viewCrossfade';
+import { homePose, mapView, reframe } from '@/components/map/scene/mapView';
 
 /** How far a held pointer must travel before it counts as a drag and not a click. */
 const DRAG_START_PX = 3;
@@ -19,6 +20,10 @@ const CONTROL_SPEEDS = {
   system: { pan: 0.5, rotate: 0.5 },
   fleet: { pan: 0.5, rotate: 0.5 },
 };
+
+/** How far one press of an arrow key slides the map, or turns the planet or fleet. */
+const KEY_PAN_PX = 70;
+const KEY_TURN = 0.16;
 
 const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -61,7 +66,7 @@ export function CameraController() {
   const camera = useThree((s) => s.camera);
   const canvas = useThree((s) => s.gl.domElement);
   const eventSource = useThree((s) => s.events.connected as HTMLElement | undefined);
-  const [rig] = useState(() => createCameraRig(prefersReducedMotion));
+  const [rig] = useState(() => createCameraRig(prefersReducedMotion, homePose));
   const shownPlaceRef = useRef<string | null | undefined>(undefined);
 
   const viewMode = useGalaxySelectionStore((s) => s.viewMode);
@@ -74,16 +79,17 @@ export function CameraController() {
       selectCameraPlace(s, { viewMode, selectedSystemId, selectedPlanetId, selectedFleetId }),
     ),
   );
-  const draggingCustomPlanet = useGalaxyUIStore((s) => s.draggingCustomPlanet);
-  const draggingCustomFleet = useGalaxyUIStore((s) => s.draggingCustomFleet);
+  const carrying = useGalaxyUIStore((s) => s.carrying);
 
   // Before paint, so OrbitControls never runs a frame with the old view's limits.
   useLayoutEffect(() => {
     const controls = controlsRef.current;
     if (!controls) return;
+    const placeChanged = shownPlaceRef.current !== placeId;
+    if (placeChanged) reframe();
     if (shownPlaceRef.current !== undefined) {
       rig.sync(readPose(camera, controls));
-      if (shownPlaceRef.current !== placeId) {
+      if (placeChanged) {
         crossfadeFrom(canvas);
         // Consume leftover pan/rotation from the old view before writing the
         // new pose. Otherwise it can leak through when a drag interrupts early.
@@ -96,6 +102,8 @@ export function CameraController() {
     rig.show({ mode: viewMode, placeId, position: placeId === null ? null : { x, y, z } });
     writePose(camera, controls, rig.pose());
     applyLimits(controls, rig);
+    mapView.placeId = placeId;
+    mapView.remaining = rig.remaining();
   }, [rig, camera, canvas, viewMode, placeId, x, y, z]);
 
   // A drag takes over travel. A wheel, middle-button dolly or pinch changes
@@ -152,6 +160,33 @@ export function CameraController() {
     };
   }, [rig, camera, canvas, eventSource]);
 
+  // Arrow keys slide the map, or turn whatever is open, and take over a move like a drag does.
+  useEffect(() => {
+    const source = eventSource ?? canvas;
+    const controls = controlsRef.current;
+    if (!controls) return;
+    const isMapView = viewMode === 'topdown';
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!/^Arrow/.test(event.key) || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (rig.isMoving()) {
+        rig.takeOver();
+        applyLimits(controls, rig);
+      }
+      event.preventDefault();
+      if (isMapView) return;
+      const turn = { ArrowLeft: -KEY_TURN, ArrowRight: KEY_TURN }[event.key] ?? 0;
+      const tilt = { ArrowUp: -KEY_TURN, ArrowDown: KEY_TURN }[event.key] ?? 0;
+      if (turn) controls.setAzimuthalAngle(controls.getAzimuthalAngle() + turn);
+      if (tilt) controls.setPolarAngle(controls.getPolarAngle() + tilt);
+    };
+    source.addEventListener('keydown', onKeyDown, true);
+    if (isMapView) controls.listenToKeyEvents(source);
+    return () => {
+      source.removeEventListener('keydown', onKeyDown, true);
+      if (isMapView) controls.stopListenToKeyEvents();
+    };
+  }, [rig, canvas, eventSource, viewMode]);
+
   useFrame((_, delta) => {
     const controls = controlsRef.current;
     if (!controls) return;
@@ -162,6 +197,7 @@ export function CameraController() {
     if (reset) {
       store.clearResetCameraFlag();
       if (prefersReducedMotion()) crossfadeFrom(canvas);
+      reframe();
       rig.reset();
     }
     if (store.zoomDelta !== 0) {
@@ -175,6 +211,7 @@ export function CameraController() {
     if (wasMoving || store.zoomDelta !== 0 || reset) {
       writePose(camera, controls, rig.pose());
     }
+    mapView.remaining = rig.remaining();
   });
 
   const speeds = CONTROL_SPEEDS[viewMode];
@@ -186,7 +223,8 @@ export function CameraController() {
     <OrbitControls
       ref={controlsRef}
       dampingFactor={0.08}
-      enablePan={!draggingCustomPlanet && !draggingCustomFleet}
+      enablePan={!carrying}
+      keyPanSpeed={KEY_PAN_PX}
       panSpeed={speeds.pan}
       screenSpacePanning={!isMap}
       enableZoom

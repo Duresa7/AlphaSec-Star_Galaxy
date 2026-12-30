@@ -1,4 +1,5 @@
-import type { FleetShipEntry } from '@/types';
+import type { ShipCatalogEntry } from '@/data/shipCatalog';
+import type { FleetShipEntry, ShipModelType } from '@/types';
 
 export const CUSTOM_SHIP_QUANTITY_MIN = 1;
 export const CUSTOM_SHIP_QUANTITY_MAX = 999;
@@ -52,4 +53,39 @@ export function addOrIncrementCustomShipEntry(
       isCustomEntry: true,
     },
   ];
+}
+
+export function addCatalogShip(
+  entries: FleetShipEntry[],
+  ship: ShipCatalogEntry,
+  quantity = 1,
+): FleetShipEntry[] {
+  if (entries.some((entry) => entry.catalogId === ship.id)) {
+    return entries.map((entry) =>
+      entry.catalogId === ship.id ? { ...entry, quantity: entry.quantity + quantity } : entry,
+    );
+  }
+  const { id, name, shipClass, modelType } = ship;
+  return [...entries, { catalogId: id, name, shipClass, modelType, quantity }];
+}
+
+export const totalShips = (entries: FleetShipEntry[]): number =>
+  entries.reduce((sum, entry) => sum + entry.quantity, 0);
+
+/** Which model leads the fleet: the ship there are most of, as long as it has a model. */
+export function leadModel(entries: FleetShipEntry[], faction: string): ShipModelType {
+  let lead: FleetShipEntry | null = null;
+  for (const entry of entries) {
+    if (!entry.isCustomEntry && (!lead || entry.quantity > lead.quantity)) lead = entry;
+  }
+  return lead?.modelType ?? (faction === 'sith_empire' ? 'sith' : 'republic');
+}
+
+/** The models to show around the lead ship, a few of each kind. */
+export function escortModels(entries: FleetShipEntry[], lead: ShipModelType): ShipModelType[] {
+  const models = entries.flatMap((entry) =>
+    Array<ShipModelType>(Math.min(entry.quantity, 3)).fill(entry.modelType ?? lead),
+  );
+  const own = models.indexOf(lead);
+  return own < 0 ? models : models.filter((_, i) => i !== own);
 }

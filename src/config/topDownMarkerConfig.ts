@@ -1,7 +1,7 @@
 import type { StarSystem } from '@/types';
 
-export const DRAG_THRESHOLD_PX = 2;
-export const SINGLE_CLICK_DELAY_MS = 220;
+export const DRAG_THRESHOLD_PX = 5;
+export const DOUBLE_CLICK_MS = 380;
 export const TOPDOWN_MARKER_MIN_SIZE = 0.5;
 export const TOPDOWN_MARKER_MAX_SIZE = 6;
 

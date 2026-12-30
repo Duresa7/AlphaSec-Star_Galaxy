@@ -61,7 +61,7 @@ const SPEED = {
   back: { travel: 9, orbit: 9 },
 };
 
-const DEFAULT_MAP_POSE: CameraPose = {
+export const DEFAULT_MAP_POSE: CameraPose = {
   target: { x: 0, y: 0, z: 0 },
   distance: 70,
   polar: UPRIGHT,
@@ -141,16 +141,21 @@ export interface CameraRig {
   sync: (pose: CameraPose) => void;
   step: (seconds: number) => void;
   isMoving: () => boolean;
+  /** How far the current move still has to go, as it looks on screen. Zero when still. */
+  remaining: () => number;
   pose: () => CameraPose;
   limits: () => CameraLimits;
 }
 
-export function createCameraRig(prefersReducedMotion: () => boolean = () => false): CameraRig {
+export function createCameraRig(
+  prefersReducedMotion: () => boolean = () => false,
+  homePose: () => CameraPose = () => DEFAULT_MAP_POSE,
+): CameraRig {
   let view: CameraView | null = null;
-  let current = toAxes(DEFAULT_MAP_POSE);
+  let current = toAxes(homePose());
   let velocity = STILL;
   let move: { goal: AxisValues; speed: { travel: number; orbit: number } } | null = null;
-  let mapPose = DEFAULT_MAP_POSE;
+  let mapPose = homePose();
   let distanceLimits = DISTANCE_LIMITS.topdown;
 
   const mode = () => view?.mode ?? 'topdown';
@@ -277,6 +282,18 @@ export function createCameraRig(prefersReducedMotion: () => boolean = () => fals
     });
   };
 
+  const remaining = () => {
+    if (!move) return 0;
+    const { goal } = move;
+    const distance = Math.exp(current.zoom);
+    return Math.max(
+      ...AXES.map((axis) => {
+        const scale = axis === 'x' || axis === 'y' || axis === 'z' ? distance : 1;
+        return Math.abs(current[axis] - goal[axis]) / scale;
+      }),
+    );
+  };
+
   const spring = (axis: Axis, goal: number, speed: number, dt: number) => {
     const [value, rate] = stepSpring(current[axis], velocity[axis], goal, speed, dt);
     current = { ...current, [axis]: value };
@@ -299,7 +316,7 @@ export function createCameraRig(prefersReducedMotion: () => boolean = () => fals
 
   return {
     show,
-    reset: () => moveTo(DEFAULT_MAP_POSE, SPEED.back),
+    reset: () => moveTo(homePose(), SPEED.back),
     zoomBy: (delta) => zoomTo(Math.exp(current.zoom) * (1 + BUTTON_ZOOM_STEP * delta)),
     takeOver: stop,
     sync: (pose) => {
@@ -316,6 +333,7 @@ export function createCameraRig(prefersReducedMotion: () => boolean = () => fals
     },
     step,
     isMoving: () => move !== null,
+    remaining,
     pose: () => toPose(current),
     limits: () => {
       if (move) {

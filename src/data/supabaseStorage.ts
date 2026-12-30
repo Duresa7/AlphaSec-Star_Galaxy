@@ -191,7 +191,7 @@ export function dbToSystem(row: DbSystem): StarSystem {
     description: planets[0]?.description || `Custom planet: ${row.name}`,
     region: base?.region ?? 'unknown_regions',
     isCustom: !base,
-    customColor: row.custom_color || '#FFFFFF',
+    customColor: row.custom_color ?? undefined,
     markerSize: row.marker_size ?? undefined,
     planets,
   };

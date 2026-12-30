@@ -65,11 +65,12 @@ interface FactionStore {
   getFactionBarColor: (id: string) => string;
   getFactionIds: () => string[];
   getFactionById: (id: string) => FactionConfig | undefined;
-  createFaction: (config: Omit<FactionConfig, 'sortOrder' | 'isBuiltin'>) => Promise<void>;
+  /** Resolves to false, with nothing changed, when the faction could not be shared. */
+  createFaction: (config: Omit<FactionConfig, 'sortOrder' | 'isBuiltin'>) => Promise<boolean>;
   updateFaction: (
     id: string,
     updates: Partial<Pick<FactionConfig, 'label' | 'markerColor' | 'barColor'>>,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   removalError: string | null;
   removingFaction: boolean;
   removeFaction: (id: string) => Promise<boolean>;
@@ -77,6 +78,19 @@ interface FactionStore {
 
 function buildMap(factions: FactionConfig[]): Map<string, FactionConfig> {
   return new Map(factions.map((f) => [f.id, f]));
+}
+
+/** Factions are shared straight away, not with the rest of the map's unsaved changes. */
+async function share(faction: FactionConfig): Promise<boolean> {
+  try {
+    const uid = await getAuthenticatedUserId();
+    if (!uid) return false;
+    await upsertFaction(faction, uid);
+    return true;
+  } catch (error) {
+    logger.error('[factionStore] Failed to share faction:', error);
+    return false;
+  }
 }
 
 let factionLoad = 0;
@@ -109,43 +123,41 @@ export const useFactionStore = create<FactionStore>((set, get) => ({
   getFactionById: (id: string) => get()._map.get(id),
 
   createFaction: async (config) => {
-    const newFaction: FactionConfig = {
+    const faction: FactionConfig = {
       ...config,
       sortOrder: get().factions.length,
       isBuiltin: false,
     };
-    const prev = get().factions;
-    const next = [...prev, newFaction];
+    const drop = () => get().factions.filter((f) => f.id !== faction.id);
+    const next = [...drop(), faction];
     set({ factions: next, _map: buildMap(next) });
-    const uid = await getAuthenticatedUserId();
-    if (uid) {
-      try {
-        await upsertFaction(newFaction, uid);
-        logAction('faction_created', 'faction', newFaction.id, newFaction.label).catch(() => {});
-      } catch (err) {
-        logger.error('[factionStore] Failed to save faction, rolling back:', err);
-        set({ factions: prev, _map: buildMap(prev) });
-      }
+    if (await share(faction)) {
+      logAction('faction_created', 'faction', faction.id, faction.label).catch(() => {});
+      return true;
     }
+    set({ factions: drop(), _map: buildMap(drop()) });
+    return false;
   },
 
   updateFaction: async (id, updates) => {
-    const next = get().factions.map((f) => (f.id === id ? { ...f, ...updates } : f));
-    set({ factions: next, _map: buildMap(next) });
-    // Use upsert so builtins that were never persisted get created
-    const updated = get()._map.get(id);
-    if (updated) {
-      const uid = await getAuthenticatedUserId();
-      if (uid) {
-        upsertFaction(updated, uid).catch((err: unknown) =>
-          logger.error('[factionStore] Failed to persist faction update:', err),
-        );
-      }
+    const before = get()._map.get(id);
+    if (!before) return false;
+    const faction = { ...before, ...updates };
+    const swap = (value: FactionConfig) => {
+      const next = get().factions.map((f) => (f.id === id ? value : f));
+      set({ factions: next, _map: buildMap(next) });
+    };
+    swap(faction);
+    // An upsert, so that builtins which were never stored get created.
+    if (await share(faction)) {
+      logAction('faction_updated', 'faction', id, faction.label, {
+        fields: Object.keys(updates),
+      }).catch(() => {});
+      return true;
     }
-    const label = get()._map.get(id)?.label ?? id;
-    logAction('faction_updated', 'faction', id, label, { fields: Object.keys(updates) }).catch(
-      () => {},
-    );
+    // Someone else's change may have arrived in the meantime. Keep that one.
+    if (get()._map.get(id) === faction) swap(before);
+    return false;
   },
 
   removalError: null,

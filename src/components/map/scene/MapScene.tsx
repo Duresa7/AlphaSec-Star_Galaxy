@@ -1,0 +1,607 @@
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import * as THREE from 'three';
+import { CameraController } from '@/components/three/CameraController';
+import { stepSpring } from '@/components/three/cameraRig';
+import { crossfadeFrom } from '@/components/three/viewCrossfade';
+import { ModelBoundary } from '@/components/three/models';
+import { ProceduralPlanet } from '@/components/three/ProceduralPlanet';
+import { CivilianTrafficLayer } from '@/components/galaxy/CivilianTrafficLayer';
+import {
+  DOUBLE_CLICK_MS,
+  DRAG_THRESHOLD_PX,
+  MAP_LABEL_SUBTITLE_RATIO,
+  mapLabelFontPx,
+} from '@/config/topDownMarkerConfig';
+import { useRole } from '@/hooks/useRole';
+import { useFactionStore } from '@/store/factionStore';
+import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
+import { useGalaxyUIStore } from '@/store/galaxyUIStore';
+import { commitMarkerMove, previewMarkerMove } from '../core/actions';
+import { isCloseUp, useCloseUp, useResolved } from '../core/selection';
+import { markerMatches } from '../core/search';
+import { Backdrop, Lights } from './Backdrop';
+import { CloseUp } from './CloseUp';
+import { mapHandlers } from './handlers';
+import {
+  frameListeners,
+  framedOffset,
+  ground,
+  landing,
+  MAP_FOV,
+  mapView,
+  middlePixel,
+  middleSpot,
+} from './mapView';
+import {
+  labelBoxes,
+  LANDING_SPOT,
+  screenSpots,
+  useMarkers,
+  type Marker,
+  type ScreenSpot,
+} from './markers';
+
+/** A marker covers a handful of pixels, so it does not need the close-up's geometry. */
+const MARKER_DETAIL = 24;
+const FRAMING_SPEED = 7;
+const SMALLEST_LABEL_PX = 12;
+
+/* ── Inside the canvas ───────────────────────────────────── */
+
+const chevron = (() => {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 1.05);
+  shape.lineTo(0.92, -0.85);
+  shape.lineTo(0, -0.38);
+  shape.lineTo(-0.92, -0.85);
+  shape.closePath();
+  return new THREE.ShapeGeometry(shape);
+})();
+const disc = new THREE.CircleGeometry(1, 40);
+const ring = new THREE.RingGeometry(1.28, 1.42, 48);
+const BACKING = new THREE.Color('#04060a');
+
+function MapMarker({ marker }: { marker: Marker }) {
+  const group = useRef<THREE.Group>(null);
+  const face = useRef<THREE.MeshBasicMaterial>(null);
+  const back = useRef<THREE.MeshBasicMaterial>(null);
+  const halo = useRef<THREE.MeshBasicMaterial>(null);
+  const grown = useRef(1);
+  const appearance = marker.system?.planets[0]?.appearance;
+  const fleet = marker.kind === 'fleet';
+
+  useFrame(({ camera }, dt) => {
+    if (!group.current) return;
+    const { searchQuery, hoveredId } = useGalaxyUIStore.getState();
+    const matched = markerMatches(marker, searchQuery);
+    const target = hoveredId === marker.id ? 1.18 : 1;
+    grown.current += (target - grown.current) * Math.min(1, dt * 16);
+    group.current.scale.setScalar(marker.size * grown.current * (matched || !appearance ? 1 : 0.4));
+    group.current.quaternion.copy(camera.quaternion);
+    const alpha = matched ? 1 : 0.14;
+    if (face.current) face.current.opacity = alpha;
+    if (back.current) back.current.opacity = alpha * 0.7;
+    if (halo.current) halo.current.opacity = alpha * 0.55;
+  });
+
+  return (
+    <group ref={group} position={[marker.x, 0, marker.z]}>
+      {appearance ? (
+        <ProceduralPlanet appearance={appearance} detail={MARKER_DETAIL} />
+      ) : (
+        <>
+          <mesh geometry={fleet ? chevron : disc} scale={1.22} position={[0, 0, -0.02]}>
+            <meshBasicMaterial ref={back} color={BACKING} transparent depthWrite={false} />
+          </mesh>
+          <mesh geometry={fleet ? chevron : disc}>
+            <meshBasicMaterial ref={face} color={marker.color} transparent depthWrite={false} />
+          </mesh>
+        </>
+      )}
+      {(marker.custom || appearance) && !fleet && (
+        <mesh geometry={ring}>
+          <meshBasicMaterial ref={halo} color={marker.color} transparent depthWrite={false} />
+        </mesh>
+      )}
+    </group>
+  );
+}
+
+/** Stands in for the planet or fleet being placed until it is set down. */
+function Landing() {
+  const placement = useGalaxyUIStore((s) => s.placement);
+  const factionColor = useFactionStore((s) => s.getFactionMarkerColor);
+  const ref = useRef<THREE.Group>(null);
+  useFrame(({ camera }) => {
+    if (!ref.current) return;
+    const at = landing.point ?? middleSpot();
+    ref.current.position.set(at.x, 0.4, at.z);
+    ref.current.quaternion.copy(camera.quaternion);
+  });
+  if (!placement) return null;
+  const color =
+    placement.kind === 'move'
+      ? '#ffffff'
+      : (placement.kind === 'planet' && placement.draft.color) ||
+        factionColor(placement.draft.faction);
+  const fleet =
+    placement.kind === 'fleet' || (placement.kind === 'move' && placement.target === 'fleet');
+  return (
+    <group ref={ref} scale={2.2}>
+      <mesh geometry={fleet ? chevron : disc}>
+        <meshBasicMaterial color={color} transparent opacity={0.85} depthTest={false} />
+      </mesh>
+      <mesh geometry={ring}>
+        <meshBasicMaterial color="#ffffff" transparent opacity={0.8} depthTest={false} />
+      </mesh>
+    </group>
+  );
+}
+
+/** Slides the picture so that the view is centred in the part of the screen nothing covers. */
+function Framing() {
+  const size = useThree((s) => s.size);
+  const speed = useRef({ x: 0, y: 0 });
+  const placed = useRef(false);
+  useLayoutEffect(() => {
+    mapView.width = size.width;
+    mapView.height = size.height;
+  }, [size]);
+  useFrame((state, delta) => {
+    const camera = state.camera as THREE.PerspectiveCamera;
+    const goal = framedOffset();
+    const still =
+      !placed.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    for (const axis of ['x', 'y'] as const) {
+      const [value, rate] = stepSpring(
+        mapView.offset[axis],
+        speed.current[axis],
+        goal[axis],
+        FRAMING_SPEED,
+        Math.min(delta, 0.05),
+      );
+      mapView.offset[axis] = still ? goal[axis] : value;
+      speed.current[axis] = still ? 0 : rate;
+    }
+    placed.current = true;
+    const { width, height, offset } = mapView;
+    camera.setViewOffset(width, height, -offset.x, -offset.y, width, height);
+    mapView.camera = camera;
+  });
+  return null;
+}
+
+type Side = 'below' | 'above' | 'right' | 'left';
+const SIDES: Side[] = ['below', 'above', 'right', 'left'];
+type Box = [x: number, y: number, w: number, h: number];
+
+/** Top-left corner of a label on one side of its marker. */
+function labelCorner(spot: ScreenSpot, w: number, h: number, side: Side): [number, number] {
+  if (side === 'below') return [spot.x - w / 2, spot.y + spot.r * 1.35 + 3];
+  if (side === 'above') return [spot.x - w / 2, spot.y - spot.r * 1.4 - 4 - h];
+  const gap = spot.r * 1.4 + 7;
+  return [side === 'right' ? spot.x + gap : spot.x - gap - w, spot.y - h / 2];
+}
+
+const LABEL_SORT_SECONDS = 0.14;
+
+/** Moves labels, the ring around the selection and anything else pinned to the map. */
+function Projector({
+  markers,
+  labels,
+  reticle,
+}: {
+  markers: Marker[];
+  labels: RefObject<Map<string, HTMLElement>>;
+  reticle: RefObject<HTMLDivElement | null>;
+}) {
+  const point = useRef(new THREE.Vector3());
+  const lastSort = useRef(0);
+  const shown = useRef(new Map<string, Side>());
+  const ordered = useMemo(() => [...markers].sort((a, b) => b.weight - a.weight), [markers]);
+
+  useFrame(({ camera, clock }) => {
+    const { width: w, height: h } = mapView;
+    const ui = useGalaxyUIStore.getState();
+    const { selectedFleetId, selectedSystemId, viewMode } = useGalaxySelectionStore.getState();
+    const selectedId = selectedFleetId ?? selectedSystemId;
+    const onMap = viewMode === 'topdown';
+    camera.updateMatrixWorld();
+
+    const spotOf = (x: number, z: number, radius: number): ScreenSpot | null => {
+      const depth = camera.position.distanceTo(point.current.set(x, 0, z));
+      const r = (radius * h) / (2 * depth * Math.tan((MAP_FOV * Math.PI) / 360));
+      point.current.project(camera);
+      if (point.current.z > 1) return null;
+      return { x: ((point.current.x + 1) / 2) * w, y: ((1 - point.current.y) / 2) * h, r };
+    };
+    screenSpots.clear();
+    for (const m of markers) {
+      const spot = spotOf(m.x, m.z, m.size);
+      if (spot) screenSpots.set(m.id, spot);
+    }
+    if (ui.placement) {
+      const at = landing.point ?? middleSpot();
+      const spot = spotOf(at.x, at.z, 2.2);
+      if (spot) screenSpots.set(LANDING_SPOT, spot);
+    }
+
+    // Deciding which labels fit is not needed every frame, and doing it slowly avoids flicker.
+    const elapsed = clock.elapsedTime - lastSort.current;
+    if (elapsed > LABEL_SORT_SECONDS || elapsed < 0 || (!onMap && shown.current.size)) {
+      lastSort.current = clock.elapsedTime;
+      const taken: Box[] = [];
+      const next = new Map<string, Side>();
+      const consider = (m: Marker, force: boolean) => {
+        const spot = screenSpots.get(m.id);
+        const el = labels.current.get(m.id);
+        if (!spot || !el || spot.x < -80 || spot.x > w + 80 || spot.y < -40 || spot.y > h + 40)
+          return;
+        const [lw, lh] = [el.offsetWidth, el.offsetHeight];
+        const was = shown.current.get(m.id);
+        // The side a name is already on is tried first and made a little easier to keep, so names
+        // do not hop about. A side that would cover another marker is the last resort.
+        let choice: { box: Box; side: Side } | null = null;
+        for (const side of was ? [was, ...SIDES.filter((x) => x !== was)] : SIDES) {
+          const [x, y] = labelCorner(spot, lw, lh, side);
+          const pad = was === side ? -2 : 3;
+          const clash = taken.some(
+            ([tx, ty, tw, th]) =>
+              x < tx + tw + pad && x + lw + pad > tx && y < ty + th + pad && y + lh + pad > ty,
+          );
+          if (clash && !(force && side === 'below')) continue;
+          const slack = was === side ? 5 : 0;
+          const covers = [...screenSpots].some(
+            ([id, o]) =>
+              id !== m.id &&
+              o.x + o.r - slack > x &&
+              o.x - o.r + slack < x + lw &&
+              o.y + o.r - slack > y &&
+              o.y - o.r + slack < y + lh,
+          );
+          if (!covers) {
+            choice = { box: [x, y, lw, lh], side };
+            break;
+          }
+          choice ??= { box: [x, y, lw, lh], side };
+        }
+        if (!choice) return;
+        taken.push(choice.box);
+        next.set(m.id, choice.side);
+      };
+      if (onMap) {
+        for (const m of ordered) {
+          if (m.id === selectedId || m.id === ui.hoveredId) consider(m, true);
+        }
+        if (ui.showLabels) {
+          for (const m of ordered) {
+            if (!next.has(m.id) && markerMatches(m, ui.searchQuery)) consider(m, false);
+          }
+        }
+      }
+      for (const [id, el] of labels.current) el.toggleAttribute('data-shown', next.has(id));
+      shown.current = next;
+    }
+
+    labelBoxes.clear();
+    for (const [id, side] of shown.current) {
+      const el = labels.current.get(id);
+      const spot = screenSpots.get(id);
+      if (!el || !spot) continue;
+      const [lw, lh] = [el.offsetWidth, el.offsetHeight];
+      const [left, top] = labelCorner(spot, lw, lh, side);
+      el.style.transform = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`;
+      labelBoxes.set(id, { x: left + lw / 2, y: top, w: lw, h: lh });
+    }
+
+    if (reticle.current) {
+      const spot = selectedId ? screenSpots.get(selectedId) : undefined;
+      reticle.current.toggleAttribute('data-shown', Boolean(spot) && onMap);
+      if (spot && onMap) {
+        const size = Math.max(30, spot.r * 2.9);
+        reticle.current.style.transform = `translate(${spot.x}px, ${spot.y}px) translate(-50%, -50%)`;
+        reticle.current.style.width = reticle.current.style.height = `${size}px`;
+      }
+    }
+    for (const listener of frameListeners) listener();
+  });
+  return null;
+}
+
+/** Changes the colours of the galaxy with the look, as a dissolve in place. */
+function LookedBackdrop() {
+  const look = useGalaxyUIStore((s) => s.look);
+  const canvas = useThree((s) => s.gl.domElement);
+  const drawn = useRef(look);
+  useLayoutEffect(() => {
+    if (drawn.current !== look) crossfadeFrom(canvas);
+    drawn.current = look;
+  }, [look, canvas]);
+  return <Backdrop look={look} />;
+}
+
+/* ── The map itself ──────────────────────────────────────── */
+
+interface Press {
+  x: number;
+  y: number;
+  button: number;
+  moved: boolean;
+  marker: Marker | null;
+  /** Where a held marker came from, so letting go of the attempt can put it back. */
+  origin: { x: number; z: number } | null;
+}
+
+function markerAt(markers: Marker[], x: number, y: number): Marker | null {
+  if (isCloseUp()) return null;
+  let best: Marker | null = null;
+  let bestScore = Infinity;
+  for (const m of markers) {
+    const spot = screenSpots.get(m.id);
+    if (!spot) continue;
+    const d = Math.hypot(spot.x - x, spot.y - y);
+    const box = labelBoxes.get(m.id);
+    const onLabel = box && Math.abs(x - box.x) <= box.w / 2 && y >= box.y && y <= box.y + box.h;
+    // The marker itself comes first, then a name, then the margin that makes small ones easy to hit.
+    const reach = Math.max(spot.r * 1.15, 13);
+    const score = d <= spot.r ? d / spot.r : onLabel ? 1.5 : d <= reach ? 2 + d / reach : Infinity;
+    if (score < bestScore) [best, bestScore] = [m, score];
+  }
+  return best;
+}
+
+function nearestToMiddle(markers: Marker[]): Marker | null {
+  const middle = middlePixel();
+  let best: Marker | null = null;
+  let distance = Infinity;
+  for (const m of markers) {
+    const spot = screenSpots.get(m.id);
+    const d = spot ? Math.hypot(spot.x - middle.x, spot.y - middle.y) : Infinity;
+    if (d < distance) [best, distance] = [m, d];
+  }
+  return best;
+}
+
+/** The galaxy and everything on it. It stays mounted, and stays still, when the look changes. */
+export function MapScene() {
+  const { isAdmin } = useRole();
+  const markers = useMarkers();
+  const resolved = useResolved();
+  const closeUp = useCloseUp();
+  const placement = useGalaxyUIStore((s) => s.placement);
+  const covered = useGalaxyUIStore((s) => s.builder !== null);
+  const uiHidden = useGalaxyUIStore((s) => s.uiHidden);
+  const setHovered = useGalaxyUIStore((s) => s.setHovered);
+  const setCarrying = useGalaxyUIStore((s) => s.setCarrying);
+  const surface = useRef<HTMLDivElement>(null);
+  const reticle = useRef<HTMLDivElement>(null);
+  const labels = useRef(new Map<string, HTMLElement>());
+
+  const placing = placement !== null;
+  useEffect(() => {
+    if (!placing) landing.point = null;
+  }, [placing]);
+
+  const press = useRef<Press | null>(null);
+  const lastClick = useRef({ id: '', at: 0 });
+
+  const local = (e: { clientX: number; clientY: number }) => {
+    const box = surface.current!.getBoundingClientRect();
+    return { x: e.clientX - box.left, y: e.clientY - box.top };
+  };
+
+  const canCarry = isAdmin && !uiHidden && !placing;
+  const pick = (marker: Marker) => {
+    const now = performance.now();
+    const double =
+      lastClick.current.id === marker.id && now - lastClick.current.at < DOUBLE_CLICK_MS;
+    lastClick.current = { id: marker.id, at: now };
+    mapHandlers.current.onPick(marker, double);
+  };
+
+  // In the capture phase, so the map knows a marker is held before it starts to pan.
+  const onPointerDown = (e: React.PointerEvent) => {
+    const at = local(e);
+    if (!e.isPrimary) {
+      if (press.current) press.current.moved = true;
+      return;
+    }
+    const marker = placing ? null : markerAt(markers, at.x, at.y);
+    // A finger pans. Holding a marker with it would move planets by accident.
+    const holds =
+      marker &&
+      canCarry &&
+      mapHandlers.current.dragMarkers &&
+      e.button === 0 &&
+      e.pointerType !== 'touch';
+    press.current = {
+      ...at,
+      button: e.button,
+      moved: false,
+      marker,
+      origin: holds ? { x: marker.x, z: marker.z } : null,
+    };
+    if (holds) setCarrying(true);
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const at = local(e);
+    const p = press.current;
+    if (!p) {
+      if (e.pointerType === 'touch') return;
+      const over = placing ? null : markerAt(markers, at.x, at.y);
+      setHovered(over?.id ?? null);
+      surface.current!.dataset.over = !over
+        ? ''
+        : canCarry && mapHandlers.current.dragMarkers
+          ? 'carry'
+          : 'marker';
+      return;
+    }
+    if (!e.isPrimary) return;
+    if (!p.moved) {
+      if (Math.hypot(at.x - p.x, at.y - p.y) < DRAG_THRESHOLD_PX) return;
+      p.moved = true;
+      surface.current!.dataset.dragging = p.origin ? 'carry' : 'pan';
+    }
+    if (p.origin && p.marker) {
+      const point = ground(at.x, at.y);
+      if (point) previewMarkerMove(p.marker.kind, p.marker.id, point);
+    }
+  };
+
+  const letGo = () => {
+    delete surface.current!.dataset.dragging;
+    setCarrying(false);
+  };
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    const p = press.current;
+    if (!p || !e.isPrimary) return;
+    letGo();
+    // A right click asks for the menu after this, which needs to know whether the map was dragged.
+    if (p.button !== 2) press.current = null;
+    if (p.moved) {
+      if (!p.origin || !p.marker) return;
+      const at = local(e);
+      const point = e.type === 'pointercancel' ? null : ground(at.x, at.y);
+      if (point) commitMarkerMove(p.marker.kind, p.marker.id, point);
+      else previewMarkerMove(p.marker.kind, p.marker.id, p.origin);
+      return;
+    }
+    if (p.button !== 0 || e.type === 'pointercancel') return;
+    if (placing) {
+      if (mapHandlers.current.placing === 'pin') landing.point = ground(p.x, p.y);
+      return;
+    }
+    if (p.marker) pick(p.marker);
+    else mapHandlers.current.onEmptyClick();
+  };
+
+  // Escape puts a held marker back before it can mean anything else.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const p = press.current;
+      if (e.key !== 'Escape' || !p?.origin || !p.marker || !p.moved) return;
+      e.preventDefault();
+      e.stopPropagation();
+      previewMarkerMove(p.marker.kind, p.marker.id, p.origin);
+      p.origin = null;
+      setCarrying(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [setCarrying]);
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const store = useGalaxySelectionStore.getState();
+    if (/^Arrow/.test(e.key)) {
+      // The camera answers to these. A piece being placed goes back to the middle and follows.
+      if (placing) landing.point = null;
+      return;
+    }
+    if (e.key === '+' || e.key === '=') store.requestZoom(-1);
+    else if (e.key === '-') store.requestZoom(1);
+    else if (e.key === '0') store.requestCameraReset();
+    else if (e.key === 'Enter' && !placing) {
+      const nearest = closeUp ? null : nearestToMiddle(markers);
+      if (nearest) pick(nearest);
+    } else return;
+    e.preventDefault();
+  };
+
+  return (
+    <div
+      ref={surface}
+      className="map-surface"
+      data-tour="galaxy-canvas"
+      data-placing={placing ? '' : undefined}
+      tabIndex={0}
+      role="application"
+      aria-label="Galaxy map. Arrow keys move, plus and minus zoom, zero shows the whole galaxy, Enter opens the nearest place."
+      onPointerDownCapture={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onPointerLeave={() => setHovered(null)}
+      onKeyDown={onKeyDown}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        const dragged = press.current?.moved;
+        press.current = null;
+        if (dragged || placing || isCloseUp()) return;
+        const at = local(e);
+        const point = ground(at.x, at.y);
+        if (!point) return;
+        mapHandlers.current.onMenu?.({
+          x: e.clientX,
+          y: e.clientY,
+          point,
+          marker: markerAt(markers, at.x, at.y),
+        });
+      }}
+    >
+      <Canvas
+        className="map-canvas"
+        eventSource={surface as RefObject<HTMLElement>}
+        frameloop={covered ? 'never' : 'always'}
+        camera={{ fov: MAP_FOV, near: 0.1, far: 3200, position: [0, 170, 0.2] }}
+        dpr={[1, 2]}
+        gl={{
+          antialias: true,
+          alpha: false,
+          preserveDrawingBuffer: true,
+          toneMapping: THREE.ACESFilmicToneMapping,
+        }}
+      >
+        <LookedBackdrop />
+        <Lights />
+        {closeUp
+          ? resolved && <CloseUp resolved={resolved} />
+          : markers.map((marker) => <MapMarker key={marker.id} marker={marker} />)}
+        {!closeUp && (
+          <ModelBoundary>
+            <Suspense fallback={null}>
+              <CivilianTrafficLayer />
+            </Suspense>
+          </ModelBoundary>
+        )}
+        {!closeUp && <Landing />}
+        <CameraController />
+        <Framing />
+        <Projector markers={markers} labels={labels} reticle={reticle} />
+      </Canvas>
+      <div className="map-overlay" aria-hidden="true">
+        <div ref={reticle} className="map-reticle">
+          <span />
+        </div>
+        {markers.map((m) => {
+          const fontSize = Math.max(SMALLEST_LABEL_PX, mapLabelFontPx(m.size));
+          return (
+            <div
+              key={m.id}
+              ref={(el) => {
+                const registry = labels.current;
+                if (el) registry.set(m.id, el);
+                return () => void registry.delete(m.id);
+              }}
+              className="map-label"
+              data-map-label
+              data-kind={m.kind}
+              style={{ fontSize }}
+            >
+              {m.name}
+              {m.detail && (
+                <small style={{ fontSize: Math.max(SMALLEST_LABEL_PX, fontSize * MAP_LABEL_SUBTITLE_RATIO) }}>
+                  {m.detail}
+                </small>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

@@ -1,20 +1,17 @@
 import { create } from 'zustand';
-import type { GalaxyUIStore } from '@/types';
+import type { GalaxyUIStore, MapLook } from '@/types';
 
-export type ActiveModule = 'search' | 'timeline' | 'overview' | 'mapControls' | null;
+const LOOK_STORAGE_KEY = 'map_look';
 
-export const useGalaxyUIStore = create<
-  GalaxyUIStore & {
-    activeModule: ActiveModule;
-    setActiveModule: (module: ActiveModule) => void;
+function rememberedLook(): MapLook {
+  try {
+    return window.localStorage.getItem(LOOK_STORAGE_KEY) === 'console' ? 'console' : 'modern';
+  } catch {
+    return 'modern';
   }
->((set) => ({
-  activeModule: null,
-  setActiveModule: (module) =>
-    set((state) => ({
-      activeModule: state.activeModule === module ? null : module,
-    })),
+}
 
+export const useGalaxyUIStore = create<GalaxyUIStore>((set, get) => ({
   showFleets: true,
   showLabels: true,
   showCivilianTraffic: true,
@@ -24,17 +21,29 @@ export const useGalaxyUIStore = create<
     set((state) => ({ showCivilianTraffic: !state.showCivilianTraffic })),
 
   searchQuery: '',
-  setSearchQuery: (query: string) => set({ searchQuery: query }),
+  setSearchQuery: (query) => set({ searchQuery: query }),
 
   factionFilters: {},
-  toggleFactionFilter: (faction: string) =>
+  toggleFactionFilter: (faction) =>
     set((state) => ({
       factionFilters: {
         ...state.factionFilters,
         [faction]: !(state.factionFilters[faction] ?? true),
       },
     })),
-  syncFactionFilters: (factionIds: string[]) =>
+  showOnlyFaction: (faction) =>
+    set((state) => ({
+      factionFilters: Object.fromEntries(
+        Object.keys(state.factionFilters).map((id) => [id, id === faction]),
+      ),
+    })),
+  showAllFactions: () =>
+    set((state) => ({
+      factionFilters: Object.fromEntries(
+        Object.keys(state.factionFilters).map((id) => [id, true]),
+      ),
+    })),
+  syncFactionFilters: (factionIds) =>
     set((state) => {
       const next: Record<string, boolean> = {};
       for (const id of factionIds) {
@@ -43,29 +52,37 @@ export const useGalaxyUIStore = create<
       return { factionFilters: next };
     }),
 
-  placementMode: false,
-  pendingCustomPlanet: null,
-  draggingCustomPlanet: false,
+  look: rememberedLook(),
+  setLook: (look) => {
+    try {
+      window.localStorage.setItem(LOOK_STORAGE_KEY, look);
+    } catch {
+      // Private windows can refuse storage. The look still changes for this visit.
+    }
+    set({ look });
+  },
 
-  setPlacementMode: (mode, pending = null) =>
-    set(() => ({
-      placementMode: mode,
-      pendingCustomPlanet: pending ?? null,
-      ...(mode ? { fleetPlacementMode: false, pendingCustomFleet: null } : {}),
-    })),
+  uiHidden: false,
+  setUiHidden: (uiHidden) => set({ uiHidden }),
 
-  setDraggingCustomPlanet: (dragging) => set({ draggingCustomPlanet: dragging }),
+  hoveredId: null,
+  setHovered: (hoveredId) => {
+    if (get().hoveredId !== hoveredId) set({ hoveredId });
+  },
+  carrying: false,
+  setCarrying: (carrying) => {
+    if (get().carrying !== carrying) set({ carrying });
+  },
 
-  fleetPlacementMode: false,
-  pendingCustomFleet: null,
-  draggingCustomFleet: false,
+  placement: null,
+  setPlacement: (placement) => set({ placement }),
+  builder: null,
+  setBuilder: (builder) => set({ builder }),
+  question: null,
+  setQuestion: (question) => set({ question }),
 
-  setFleetPlacementMode: (mode, pending = null) =>
-    set(() => ({
-      fleetPlacementMode: mode,
-      pendingCustomFleet: pending ?? null,
-      ...(mode ? { placementMode: false, pendingCustomPlanet: null } : {}),
-    })),
-
-  setDraggingCustomFleet: (dragging) => set({ draggingCustomFleet: dragging }),
+  toast: null,
+  notify: (message, undo = false) =>
+    set((state) => ({ toast: { id: (state.toast?.id ?? 0) + 1, message, undo } })),
+  dismissToast: () => set({ toast: null }),
 }));
