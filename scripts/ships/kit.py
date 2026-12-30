@@ -235,6 +235,7 @@ class Ship:
         self.coat = PLATE  # what large plates are painted with: PLATE, COAT, or an atlas tile
         self.cool = 0.16  # share of window groups lit in the second colour
         self.bend_scale = 2.2  # how much coarser curved plates are in the light version
+        self.trim = 1.0  # share of large plates that get a raised frame
         self.plate_scale = 1.0  # makes every plate larger, to save triangles in a light version
 
     # -- placement ---------------------------------------------------------

@@ -440,7 +440,7 @@ def dress(s, f, c, z=0.0, tint=1.0, busy=1.0):
     slab(s, f, c, top, tint=tint)
     if armed or (s.light and w < 0.045):
         return
-    if w > 0.03 and k < 0.42:
+    if w > 0.03 and k < 0.42 * s.trim:
         rails(s, f, c, d=0.0045, z=top)
         inner = shrink(c, 0.0105)
         if rng.random() < 0.55:

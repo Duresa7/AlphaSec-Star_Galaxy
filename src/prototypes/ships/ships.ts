@@ -1,7 +1,8 @@
 import harrowerFull from './models/full/sith_dreadnought.glb?url';
 import harrowerLight from './models/light/sith_dreadnought.glb?url';
 import harrowerStill from './models/stills/sith_dreadnought.webp';
-import hutt from './models/earlier/hutt_cartel_cruiser.glb?url';
+import huttFull from './models/full/hutt_cartel_cruiser.glb?url';
+import huttLight from './models/light/hutt_cartel_cruiser.glb?url';
 import huttStill from './models/stills/hutt_cartel_cruiser.webp';
 import interdictor from './models/shape/interdictor_cruiser.glb?url';
 import interdictorStill from './models/stills/interdictor_cruiser.webp';
@@ -137,9 +138,12 @@ export const REVIEW_SHIPS: ReviewShip[] = [
     name: 'Hutt Cartel Cruiser',
     shipClass: 'Cruiser, original design',
     side: 'Hutt Cartel',
-    note: 'New ship. Armoured grub hull, tusks round a lit cargo bay, palace towers on top.',
-    stage: 'earlier',
-    files: single(hutt, 'earlier/hutt_cartel_cruiser'),
+    note: 'New ship. Copper scales in bronze hoops, a pillared gallery, tusks and a palace on top.',
+    stage: 'finished',
+    files: {
+      full: file(huttFull, 'full/hutt_cartel_cruiser'),
+      light: file(huttLight, 'light/hutt_cartel_cruiser'),
+    },
     still: huttStill,
   },
 ];

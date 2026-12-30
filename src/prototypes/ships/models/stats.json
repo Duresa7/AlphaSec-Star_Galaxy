@@ -1,4 +1,8 @@
 {
+  "full/hutt_cartel_cruiser": {
+    "triangles": 155979,
+    "bytes": 5011160
+  },
   "full/republic_frigate": {
     "triangles": 86126,
     "bytes": 3650448
@@ -10,6 +14,10 @@
   "full/thranta_corvette": {
     "triangles": 124432,
     "bytes": 4421864
+  },
+  "light/hutt_cartel_cruiser": {
+    "triangles": 24804,
+    "bytes": 977900
   },
   "light/republic_frigate": {
     "triangles": 22592,
@@ -34,9 +42,5 @@
   "shape/valor_cruiser": {
     "triangles": 22610,
     "bytes": 281768
-  },
-  "earlier/hutt_cartel_cruiser": {
-    "triangles": 37324,
-    "bytes": 1945868
   }
 }
