@@ -119,6 +119,22 @@ SCHEMES["hammerhead"] = {
     "style": dict(blocks=(26, 120, 900, 0.90, 1.07), dashes=(150, 24, 260, 3, 9, 0.74, 1.13), across=(20, 30, 160, 4, 9, 0.80, 1.08), seams=5, covers=5, rivets=2, scratches=9, patches=5, soot=0.85, wear=0.8),
     "coat": dict(blocks=(16, 200, 1100, 0.90, 1.06), dashes=(90, 30, 300, 3, 8, 0.72, 1.10), across=(10, 30, 120, 4, 8, 0.78, 1.0), seams=3, covers=2, rivets=1, scratches=12, soot=0.8, wear=1.0, worn=-0.05, fade=0.02),
 }
+SCHEMES["thranta"] = {
+    **SCHEMES["republic"],
+    # brushed silver and grey under fresh copper-orange, kept clean by a proud crew
+    "base": (0.86, 0.87, 0.87),
+    "second": (0.56, 0.575, 0.585),
+    "accent": (0.90, 0.54, 0.35),
+    "accent2": (0.93, 0.93, 0.92),
+    "metal": (0.80, 0.81, 0.83),
+    "grime": (0.33, 0.30, 0.28),
+    "sheen": 0.12,
+    "window": (1.0, 0.47, 0.11),
+    "window2": (0.62, 0.88, 1.0),
+    "seed": 53,
+    "style": dict(blocks=(12, 260, 1300, 0.94, 1.05), dashes=(210, 160, 900, 2, 4, 0.88, 1.10), seams=7, covers=9, rivets=8, scratches=5, soot=0.55, wear=0.45),
+    "coat": dict(blocks=(10, 260, 1300, 0.94, 1.05), dashes=(230, 120, 700, 2, 5, 0.84, 1.10), seams=6, covers=5, rivets=6, scratches=8, soot=0.5, wear=0.7, worn=-0.12, fade=0.02),
+}
 
 
 # --------------------------------------------------------------------------

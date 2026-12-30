@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 M=../../src/prototypes/ships/models
 mkdir -p "$M"/{full,light,shape}
-finished=(sith_dreadnought republic_frigate)
+finished=(sith_dreadnought republic_frigate thranta_corvette)
 [ $# -eq 0 ] || finished=("$@")
 for s in "${finished[@]}"; do
   cp ".cache/out/full/$s.glb" "$M/full/"

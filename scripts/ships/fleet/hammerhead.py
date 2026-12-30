@@ -10,7 +10,7 @@ import math
 import numpy as np
 
 from kit import COAT, MECH, SECOND, Ship, V, newell, poly_area, unit
-from plating import Face, Patch, Skin, edge, face, inside, ledge, loft, panel, plated, rails, shrink, slab, trench
+from plating import Face, Patch, drum, edge, face, inside, ledge, loft, panel, plated, rails, shrink, slab, trench, wheel
 
 CREAM = "A1"
 HUB = V(0, 0.342, 0)
@@ -225,34 +225,6 @@ def slot(s):
 
 
 # -- hub, cheeks and guns ------------------------------------------------------
-
-
-def wheel(s, c, axis, r0, r1, n, z=0.0, first=0.0, arc=2 * math.pi, step=3, tint=1.0, light_n=None):
-    """Ring of separate wedge plates on a flat disc."""
-    axis = unit(axis)
-    a = unit(np.cross(axis, (0, 0, 1)))
-    b = np.cross(axis, a)
-    at = lambda t, r: V(c) + (a * math.cos(t) + b * math.sin(t)) * r
-    n = (light_n or max(3, n // 2)) if s.light else n
-    step = 2 if s.light else step
-    f = Face(s, [at(t, r1) for t in np.linspace(0, 2 * math.pi, 25)[:-1]], along=a)
-    for k in range(n):
-        ts = np.linspace(first + arc * k / n, first + arc * (k + 1) / n, step + 1)
-        q = f.flat([at(t, r1) for t in ts] + [at(t, r0) for t in ts[::-1]])
-        slab(s, f, q, z, low=z - 0.004, tint=tint * (1 + s.rng.normal(0, 0.04)))
-
-
-def drum(s, a, b, r, n=36, bands=1, tile="RIBS", tint=1.0):
-    """Short cylinder, plated in curved lengths."""
-    a, b = V(a), V(b)
-    d = unit(b - a)
-    x = unit(np.cross(d, (0, 0, 1) if abs(d[2]) < 0.9 else (0, 1, 0)))
-    y = np.cross(d, x)
-    k = 3 if not s.light else 2
-    for i in range(k):
-        t0, t1 = 2 * math.pi * i / k, 2 * math.pi * (i + 1) / k
-        f = Skin(s, lambda u, v: a + (b - a) * v + (x * math.cos(t0 + (t1 - t0) * u) + y * math.sin(t0 + (t1 - t0) * u)) * r, (2 * math.pi * r / n, 0), (a + b) / 2, res=(36, 4))
-        plated(s, f, size=0.07, busy=0.3, tint=tint)
 
 
 def hub(s):

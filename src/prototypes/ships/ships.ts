@@ -10,7 +10,8 @@ import hammerheadLight from './models/light/republic_frigate.glb?url';
 import hammerheadStill from './models/stills/republic_frigate.webp';
 import terminus from './models/shape/terminus_destroyer.glb?url';
 import terminusStill from './models/stills/terminus_destroyer.webp';
-import thranta from './models/shape/thranta_corvette.glb?url';
+import thrantaFull from './models/full/thranta_corvette.glb?url';
+import thrantaLight from './models/light/thranta_corvette.glb?url';
 import thrantaStill from './models/stills/thranta_corvette.webp';
 import valor from './models/shape/valor_cruiser.glb?url';
 import valorStill from './models/stills/valor_cruiser.webp';
@@ -91,9 +92,12 @@ export const REVIEW_SHIPS: ReviewShip[] = [
     name: 'Thranta-class Corvette',
     shipClass: 'Corvette',
     side: 'Galactic Republic',
-    note: 'New ship. Arrow bow, slim neck, upright tower and ten engines.',
-    stage: 'shape',
-    files: single(thranta, 'shape/thranta_corvette'),
+    note: 'New ship. Rounded striped bow, slim neck, upright tower and ten engines.',
+    stage: 'finished',
+    files: {
+      full: file(thrantaFull, 'full/thranta_corvette'),
+      light: file(thrantaLight, 'light/thranta_corvette'),
+    },
     still: thrantaStill,
   },
   {

@@ -245,7 +245,7 @@ class Skin(Face):
         n = np.cross(np.gradient(g, axis=1), np.gradient(g, axis=0))
         self.grid, self.grid_n = g, n / np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-12)
         self.n = V(0, 0, 0)
-        k = 1.0 if not s.light else 2.2
+        k = 1.0 if not s.light else s.bend_scale
         # whole steps only, so the bends of neighbouring plates line up
         self.steps = tuple(L / max(1, round(L / (t * k))) if t else 0 for L, t in zip(self.size, steps))
         self.poly = clean(self.sheet(area))
@@ -256,6 +256,11 @@ class Skin(Face):
     def sheet(self, p):
         q = np.asarray(p, float).reshape(-1, 2)
         return (np.stack([1 - q[:, 0], q[:, 1]], 1) if self.turned else q) * self.size
+
+    def place(self, q):
+        """Undo sheet(): where a point of the drawing board lies, in 0..1."""
+        a, b = V(q) / self.size
+        return (1 - a if self.turned else a), b
 
     def _look(self, table, q):
         r = np.clip(np.asarray(q, float).reshape(-1, 2) / self.size, 0, 1) * V(table.shape[1] - 1, table.shape[0] - 1)
@@ -467,15 +472,19 @@ def face(s, poly, cuts=(), size=0.1, skew=(0,), along=(0, 1, 0), hidden=None, ti
     return f
 
 
-def plated(s, f, cuts=(), size=0.1, skew=(0,), tint=1.0, busy=1.0, z=0.0, grain=(), hole=None):
-    """Plate a prepared side: a Patch, a Skin, or a Face with an opening left in it."""
+def plated(s, f, cuts=(), size=0.1, skew=(0,), tint=1.0, busy=1.0, z=0.0, grain=(), hole=None, coat=None):
+    """Plate a prepared side: a Patch, a Skin, or a Face with an opening left in it.
+
+    coat(a, b) picks the paint of a plate from its place on a Skin, both in 0..1.
+    """
     f.cut(*cuts)
     if hole is not None:
         f.pieces = [c for c in f.pieces if not hole(f.lift(c.mean(0))[0])]
     f.divide(size, skew, grain=grain)
     f.base()
     for c in f.pieces:
-        dress(s, f, c, z, tint, busy)
+        with s.painted(coat(*f.place(c.mean(0))) if coat else s.coat):
+            dress(s, f, c, z, tint, busy)
     return f
 
 
@@ -505,6 +514,59 @@ def loft(s, rings, size=0.08, closed=False, look=None, along=None, **k):
                 q = q[::-1]
             with s.painted(coat):
                 plated(s, Patch(s, q, along or tuple(r0[i] - r1[i])), **opts)
+
+
+def wheel(s, c, axis, r0, r1, n, z=0.0, first=0.0, arc=2 * math.pi, step=3, tint=1.0, light_n=None):
+    """Ring of separate wedge plates on a flat disc."""
+    axis = unit(axis)
+    a = unit(np.cross(axis, (0, 0, 1)))
+    b = np.cross(axis, a)
+    at = lambda t, r: V(c) + (a * math.cos(t) + b * math.sin(t)) * r
+    n = (light_n or max(3, n // 2)) if s.light else n
+    step = 2 if s.light else step
+    f = Face(s, [at(t, r1) for t in np.linspace(0, 2 * math.pi, 25)[:-1]], along=a)
+    for k in range(n):
+        ts = np.linspace(first + arc * k / n, first + arc * (k + 1) / n, step + 1)
+        q = f.flat([at(t, r1) for t in ts] + [at(t, r0) for t in ts[::-1]])
+        slab(s, f, q, z, low=z - 0.004, tint=tint * (1 + s.rng.normal(0, 0.04)))
+
+
+def drum(s, a, b, r, n=36, tint=1.0):
+    """Short cylinder, plated in curved lengths."""
+    a, b = V(a), V(b)
+    d = unit(b - a)
+    x = unit(np.cross(d, (0, 0, 1) if abs(d[2]) < 0.9 else (0, 1, 0)))
+    y = np.cross(d, x)
+    k = 3 if not s.light else 2
+    for i in range(k):
+        t0, t1 = 2 * math.pi * i / k, 2 * math.pi * (i + 1) / k
+        f = Skin(s, lambda u, v: a + (b - a) * v + (x * math.cos(t0 + (t1 - t0) * u) + y * math.sin(t0 + (t1 - t0) * u)) * r, (2 * math.pi * r / n, 0), (a + b) / 2, res=(36, 4))
+        plated(s, f, size=0.07, busy=0.3, tint=tint)
+
+
+def revolve(s, c, axis, prof, n=32, size=0.08, parts=3, up=(0, 0, 1), span=(0.0, 1.0), bend=2, **k):
+    """Smooth turned shape in curved plates. prof lists (distance along the axis, radius).
+
+    span is the part of the turn to build, from 0 to 1, starting at `up`.
+    """
+    c, d = V(c), unit(axis)
+    x = V(up) - d * d.dot(V(up))
+    x = unit(x if np.linalg.norm(x) > 0.05 else V(0, 1, 0) - d * d[1])
+    y = np.cross(d, x)
+    P = np.array(prof, float)
+    L = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+    mid = c + d * P[:, 0].mean()
+    wide = P[:, 1].max()
+    for i in range(parts):
+        t0, t1 = (2 * math.pi * (span[0] + (span[1] - span[0]) * (i + j) / parts) for j in (0, 1))
+
+        def at(a, b):
+            h, r = (np.interp(b * L[-1], L, P[:, j]) for j in (0, 1))
+            t = t0 + (t1 - t0) * a
+            return c + d * h + (x * math.cos(t) + y * math.sin(t)) * r
+
+        f = Skin(s, at, (2 * math.pi * wide / n, L[-1] / (bend * (len(P) - 1)) if len(P) > 2 else 0), mid, res=(24, 24 if len(P) > 2 else 4))
+        plated(s, f, size=size, **k)
 
 
 # -- edges: two armour decks over a deep machinery trench ----------------------

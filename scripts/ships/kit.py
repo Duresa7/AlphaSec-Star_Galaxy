@@ -233,6 +233,8 @@ class Ship:
         self.anchors = []  # named points the live effects attach to
         self.panes = []  # single windows: (corners, colour index, lit level)
         self.coat = PLATE  # what large plates are painted with: PLATE, COAT, or an atlas tile
+        self.cool = 0.16  # share of window groups lit in the second colour
+        self.bend_scale = 2.2  # how much coarser curved plates are in the light version
         self.plate_scale = 1.0  # makes every plate larger, to save triangles in a light version
 
     # -- placement ---------------------------------------------------------
@@ -435,7 +437,7 @@ class Ship:
             while x < L - 0.004:
                 run, w = int(self.rng.integers(3, 12)), float(self.rng.choice([0.0021, 0.0021, 0.0032, 0.0050]))
                 lit = self.rng.random() < 0.74
-                alt = self.rng.random() < 0.16
+                alt = self.rng.random() < self.cool
                 for _ in range(run):
                     if x + w > L - 0.002:
                         break
