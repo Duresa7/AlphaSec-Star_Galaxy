@@ -18,13 +18,11 @@ export function crossfadeFrom(canvas: HTMLCanvasElement): void {
   copy.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
 
   canvas.after(copy);
-  const startFade = () => {
-    const fade = copy.animate([{ opacity: 1 }, { opacity: 0 }], {
-      duration: FADE_MS,
-      easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
-    });
-    fade.onfinish = () => copy.remove();
-  };
-  // Wait until the new scene has been drawn, or a slow first frame outlasts the fade.
-  requestAnimationFrame(() => requestAnimationFrame(startFade));
+  // Start at the swap. Waiting two more frames can leave the first wheel
+  // input hidden behind a fully opaque copy, especially on a slow renderer.
+  const fade = copy.animate([{ opacity: 1 }, { opacity: 0 }], {
+    duration: FADE_MS,
+    easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
+  });
+  fade.onfinish = () => copy.remove();
 }

@@ -135,44 +135,6 @@ describe('taking over mid-move', () => {
     expect(rig.limits().maxDistance).toBe(DISTANCE_LIMITS.system.max);
   });
 
-  it('keeps the user in control of the map while it finishes levelling out', () => {
-    const rig = onMap();
-    rig.show(CORELLIA);
-    run(rig, 5);
-    rig.sync({ ...rig.pose(), target: { x: 15, y: 8, z: 0 } });
-    rig.show(MAP);
-    run(rig, 0.1);
-    rig.takeOver();
-    expect(rig.pose().polar).toBeGreaterThan(0.1);
-
-    let last = rig.pose();
-    for (let i = 0; i < 120; i++) {
-      rig.sync({ ...rig.pose(), target: { ...rig.pose().target, x: 33 }, distance: 44 });
-      rig.step(1 / 60);
-      expect(Math.abs(rig.pose().polar - last.polar)).toBeLessThan(0.2);
-      last = rig.pose();
-    }
-    const { target, distance, polar, azimuth } = rig.pose();
-    expect(target).toEqual({ x: 33, y: 0, z: 0 });
-    expect(distance).toBeCloseTo(44);
-    expect(polar).toBeLessThan(0.002);
-    expect(azimuth).toBe(0);
-  });
-
-  it('lets a zoom button interrupt a move, starting from the current distance', () => {
-    const rig = onMap();
-    rig.show(CORELLIA);
-    run(rig, 5);
-    rig.show(MAP);
-    run(rig, 0.1);
-    const before = rig.pose();
-    rig.zoomBy(1);
-    expect(gap(rig.pose(), before)).toBe(0);
-    run(rig, 5);
-    expect(rig.pose().distance).toBeCloseTo(before.distance * 1.15);
-    expect(rig.pose().target.x).toBeCloseTo(before.target.x);
-  });
-
   it('adds up quick zoom presses and stops at the limit', () => {
     const rig = onMap();
     rig.zoomBy(-1);
@@ -183,6 +145,184 @@ describe('taking over mid-move', () => {
     for (let i = 0; i < 30; i++) rig.zoomBy(-1);
     run(rig, 5);
     expect(rig.pose().distance).toBeCloseTo(DISTANCE_LIMITS.topdown.min);
+  });
+});
+
+const FLEET: CameraView = { mode: 'fleet', placeId: 'fleet', position: { x: 40, y: 0, z: -10 } };
+const PLANET = planet('planet', 40, -10);
+const NOTCH = 0.95 ** -0.9;
+
+function returningFrom(place: CameraView, distance = 90) {
+  const rig = onMap();
+  browseTo(rig, 30, -20, distance);
+  rig.show(place);
+  run(rig, 4);
+  rig.show(MAP);
+  return rig;
+}
+
+// OrbitControls reports the changed radius before the next animation frame.
+function dolly(rig: CameraRig, factor: number) {
+  rig.sync({ ...rig.pose(), distance: rig.pose().distance * factor });
+}
+
+describe.each([30, 60, 144])('steering at %i fps', (fps) => {
+  for (const place of [PLANET, FLEET]) {
+    it.each([0, 0.1, 0.35, 0.9])(`adds scroll to the return from ${place.mode} at %ss`, (start) => {
+      const rig = returningFrom(place);
+      const untouched = returningFrom(place);
+      run(rig, start, fps);
+      run(untouched, start, fps);
+      let last = rig.pose();
+      let count = 0;
+      for (let frame = 0; frame < fps * 1.6; frame++) {
+        const scroll = count < 8 && frame >= Math.round(count * 0.05 * fps);
+        if (scroll) {
+          dolly(rig, NOTCH);
+          count++;
+        }
+        rig.step(1 / fps);
+        untouched.step(1 / fps);
+        const next = rig.pose();
+        const reference = untouched.pose();
+        expect(next.distance).toBeCloseTo(reference.distance * NOTCH ** count, 6);
+        expect(next.distance / last.distance).toBeGreaterThanOrEqual((scroll ? NOTCH : 1) - 1e-9);
+        expect(next.target).toEqual(reference.target);
+        expect(next.polar - last.polar).toBeCloseTo(0, 8);
+        expect(next.azimuth - last.azimuth).toBeCloseTo(0, 8);
+        last = next;
+      }
+      expect(last.target).toEqual({ x: 30, y: 0, z: -20 });
+      expect(last.distance).toBeCloseTo(90 * NOTCH ** 8);
+    });
+  }
+
+  it.each([0, 0.1, 0.35, 0.9])('stops pulling out on the first inward tick at %ss', (start) => {
+    const rig = returningFrom(FLEET);
+    run(rig, start, fps);
+    const before = rig.pose();
+    const factor = NOTCH ** -0.02;
+    for (let frame = 1; frame <= fps * 2; frame++) {
+      if (frame <= 20) dolly(rig, factor);
+      rig.step(1 / fps);
+      expect(rig.pose().distance).toBeCloseTo(before.distance * factor ** Math.min(frame, 20), 7);
+    }
+  });
+
+  for (const [from, to] of [
+    [MAP, PLANET],
+    [MAP, FLEET],
+    [PLANET, HOTH],
+    [PLANET, FLEET],
+    [FLEET, PLANET],
+    [FLEET, { ...FLEET, placeId: 'other', position: HOTH.position }],
+  ] as const) {
+    it(`holds the angle and respects both zoom directions from ${from.mode} to ${to.mode}`, () => {
+      const rig = onMap();
+      rig.show(from);
+      run(rig, 4);
+      rig.show(to);
+      run(rig, 0.35, fps);
+      const start = rig.pose();
+      let last = start;
+      for (let frame = 0; frame < fps * 2; frame++) {
+        const factor = frame < 4 ? NOTCH : frame < 8 ? 1 / NOTCH : 1;
+        if (factor !== 1) dolly(rig, factor);
+        rig.step(1 / fps);
+        const next = rig.pose();
+        expect(next.distance).toBeCloseTo(last.distance * factor, 7);
+        expect(next.polar).toBeCloseTo(start.polar, 8);
+        expect(next.azimuth).toBeCloseTo(start.azimuth, 8);
+        last = next;
+      }
+      expect(last.target).toEqual(to.position);
+    });
+  }
+});
+
+describe('steering a return', () => {
+  it('reveals a level map even after orbiting and panning in detail', () => {
+    const rig = onMap();
+    rig.show(CORELLIA);
+    run(rig, 5);
+    rig.sync({ ...rig.pose(), target: { x: 15, y: 8, z: 0 }, azimuth: 2 });
+    rig.show(MAP);
+    expect(rig.pose()).toMatchObject({ target: { y: 0 }, polar: 0.001, azimuth: 0 });
+    run(rig, 0.1);
+    rig.takeOver();
+    const dragged = browseTo(rig, 33, 2, 44);
+    run(rig, 2);
+    expect(rig.pose()).toEqual(dragged);
+  });
+
+  it('applies each button press immediately and never resumes after a reversal', () => {
+    const rig = returningFrom(PLANET);
+    run(rig, 0.1);
+    const before = rig.pose();
+    rig.zoomBy(1);
+    expect(rig.pose().distance).toBeCloseTo(before.distance * 1.15);
+    run(rig, 0.1);
+    const midway = rig.pose();
+    rig.zoomBy(-1);
+    run(rig, 2);
+    expect(rig.pose().distance).toBeCloseTo(midway.distance * 0.85);
+    expect(rig.pose().target.x).toBe(30);
+  });
+
+  it('honours a reversal even if both events arrive between frames', () => {
+    const rig = returningFrom(PLANET);
+    run(rig, 0.2);
+    const before = rig.pose();
+    dolly(rig, 1 / NOTCH);
+    dolly(rig, NOTCH);
+    run(rig, 2);
+    expect(rig.pose().distance).toBeCloseTo(before.distance);
+    expect(rig.pose().target.x).toBe(30);
+  });
+
+  it('keeps the adjusted destination through another visit and a drag can replace it', () => {
+    const rig = returningFrom(PLANET);
+    run(rig, 0.1);
+    dolly(rig, NOTCH);
+    rig.show(FLEET);
+    run(rig, 3);
+    rig.show(MAP);
+    run(rig, 2);
+    expect(rig.pose().distance).toBeCloseTo(90 * NOTCH);
+    rig.show(PLANET);
+    run(rig, 0.4);
+    dolly(rig, 1 / NOTCH);
+    rig.takeOver();
+    const dragged = browseTo(rig, 35, -4, 38);
+    run(rig, 2);
+    expect(rig.pose()).toEqual(dragged);
+  });
+
+  it('respects a notch while outside the new view’s limits, then closes them behind it', () => {
+    const rig = onMap();
+    browseTo(rig, 30, -20, 90);
+    rig.show(FLEET);
+    dolly(rig, NOTCH);
+    run(rig, 2);
+    expect(rig.pose().distance).toBeCloseTo(90 * NOTCH);
+    expect(rig.limits().maxDistance).toBeCloseTo(90 * NOTCH);
+    dolly(rig, 0.4);
+    expect(rig.limits().maxDistance).toBe(DISTANCE_LIMITS.fleet.max);
+  });
+
+  it('does not overshoot or bounce back when the saved zoom plus scrolling reaches the limit', () => {
+    const rig = returningFrom(PLANET, 240);
+    run(rig, 0.2);
+    let last = rig.pose().distance;
+    for (let i = 0; i < 120; i++) {
+      if (i < 12) dolly(rig, NOTCH);
+      rig.step(1 / 60);
+      const { distance } = rig.pose();
+      expect(distance).toBeGreaterThanOrEqual(last - 1e-8);
+      expect(distance).toBeLessThanOrEqual(250 + 1e-8);
+      last = distance;
+    }
+    expect(last).toBeCloseTo(250);
   });
 });
 

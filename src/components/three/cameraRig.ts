@@ -59,9 +59,7 @@ export const DISTANCE_LIMITS: Record<ViewMode, { min: number; max: number }> = {
 const SPEED = {
   open: { travel: 8.5, orbit: 4.6 },
   back: { travel: 9, orbit: 9 },
-  zoom: { travel: 16, orbit: 16 },
 };
-const STRAIGHTEN_SPEED = 9;
 
 const DEFAULT_MAP_POSE: CameraPose = {
   target: { x: 0, y: 0, z: 0 },
@@ -137,9 +135,9 @@ export interface CameraRig {
   reset: () => void;
   /** One press of a zoom button: -1 zooms in, 1 zooms out. */
   zoomBy: (delta: number) => void;
-  /** The user has scrolled, dragged or pinched: stop where the camera is now. */
+  /** A drag takes over every axis, including the point being approached. */
   takeOver: () => void;
-  /** Reports where the user has put the camera while the rig is not moving it. */
+  /** During a move, only changes in distance from OrbitControls steer the rig. */
   sync: (pose: CameraPose) => void;
   step: (seconds: number) => void;
   isMoving: () => boolean;
@@ -202,7 +200,13 @@ export function createCameraRig(prefersReducedMotion: () => boolean = () => fals
     if (next.mode === 'topdown') {
       if (previous?.mode === 'topdown') return;
       view = next;
-      if (previous) moveTo(mapPose, SPEED.back);
+      if (previous) {
+        // The old detail frame covers the scene swap. Reveal the map already
+        // upright, so neither scrolling nor dragging can leave a turn to finish.
+        current = { ...current, y: 0, polar: UPRIGHT, azimuth: 0 };
+        velocity = STILL;
+        moveTo(mapPose, SPEED.back);
+      }
       return;
     }
     // Still loading, or gone: there is nowhere to go yet.
@@ -234,20 +238,32 @@ export function createCameraRig(prefersReducedMotion: () => boolean = () => fals
     }
   };
 
-  const zoomBy = (delta: number) => {
-    // Presses add up while a zoom is running, but interrupt any other move.
-    if (move?.speed !== SPEED.zoom) stop();
-    const from = toPose(move?.goal ?? current);
-    const { min, max } = distanceLimits;
-    const distance = from.distance * (1 + BUTTON_ZOOM_STEP * delta);
-    moveTo(
-      {
-        ...from,
-        distance: Math.min(max, Math.max(min, distance)),
-        ...(mode() === 'topdown' ? { polar: UPRIGHT, azimuth: 0 } : {}),
-      },
-      SPEED.zoom,
-    );
+  const zoomTo = (distance: number) => {
+    // An opening fleet can still be farther away than its normal maximum,
+    // or a returning map closer than its minimum. Never snap to that boundary.
+    const { min, max } = move ? DISTANCE_LIMITS[mode()] : distanceLimits;
+    const before = current.zoom;
+    const near = move && before < Math.log(min) ? DISTANCE_LIMITS.fleet.min : min;
+    const far = move && before > Math.log(max) ? DISTANCE_LIMITS.topdown.max : max;
+    const zoom = Math.log(Math.min(far, Math.max(near, distance)));
+    const change = zoom - before;
+    if (change === 0 && !move) return;
+    current = { ...current, zoom };
+
+    if (!move) {
+      fitDistanceLimits(distanceLimits);
+      return;
+    }
+
+    // Adding the same log-distance to both ends preserves every frame of
+    // the return, including its speed. Reversing takes the zoom over for good.
+    const { goal, speed } = move;
+    const pullingOut = mode() === 'topdown' && change > 0 && goal.zoom > before;
+    const end = pullingOut ? Math.min(Math.log(max), goal.zoom + change) : zoom;
+    // Near the far limit, too much carried speed would overshoot and rebound.
+    const rate = pullingOut ? Math.max(0, Math.min(velocity.zoom, speed.orbit * (end - zoom))) : 0;
+    velocity = { ...velocity, zoom: rate, polar: 0, azimuth: 0 };
+    move.goal = { ...goal, zoom: end, polar: current.polar, azimuth: current.azimuth };
   };
 
   const settled = (goal: AxisValues) => {
@@ -261,11 +277,6 @@ export function createCameraRig(prefersReducedMotion: () => boolean = () => fals
     });
   };
 
-  const isLevel = (tolerance: number) =>
-    Math.abs(current.y) <= tolerance &&
-    Math.abs(current.polar - UPRIGHT) <= tolerance &&
-    Math.abs(current.azimuth) <= tolerance;
-
   const spring = (axis: Axis, goal: number, speed: number, dt: number) => {
     const [value, rate] = stepSpring(current[axis], velocity[axis], goal, speed, dt);
     current = { ...current, [axis]: value };
@@ -274,42 +285,29 @@ export function createCameraRig(prefersReducedMotion: () => boolean = () => fals
 
   const step = (seconds: number) => {
     const dt = Math.min(Math.max(seconds, 0), MAX_STEP_SECONDS);
-    if (move) {
-      const { goal, speed } = move;
-      for (const axis of AXES) {
-        const isTravel = axis === 'x' || axis === 'y' || axis === 'z';
-        spring(axis, goal[axis], isTravel ? speed.travel : speed.orbit, dt);
-      }
-      if (settled(goal)) {
-        current = goal;
-        stop();
-      }
-      return;
+    if (!move) return;
+    const { goal, speed } = move;
+    for (const axis of AXES) {
+      const isTravel = axis === 'x' || axis === 'y' || axis === 'z';
+      spring(axis, goal[axis], isTravel ? speed.travel : speed.orbit, dt);
     }
-    // The galaxy map is only ever seen from straight above. After a takeover on
-    // the way back, finish levelling out while the user pans and zooms.
-    if (mode() !== 'topdown' || isLevel(0)) return;
-    spring('y', 0, STRAIGHTEN_SPEED, dt);
-    spring('polar', UPRIGHT, STRAIGHTEN_SPEED, dt);
-    spring('azimuth', 0, STRAIGHTEN_SPEED, dt);
-    if (isLevel(SETTLED)) {
-      current = { ...current, y: 0, polar: UPRIGHT, azimuth: 0 };
-      velocity = STILL;
+    if (settled(goal)) {
+      current = goal;
+      stop();
     }
   };
 
   return {
     show,
     reset: () => moveTo(DEFAULT_MAP_POSE, SPEED.back),
-    zoomBy,
-    takeOver: () => {
-      if (!move) return;
-      const { y, polar, azimuth } = velocity;
-      stop();
-      if (mode() === 'topdown') velocity = { ...STILL, y, polar, azimuth };
-    },
+    zoomBy: (delta) => zoomTo(Math.exp(current.zoom) * (1 + BUTTON_ZOOM_STEP * delta)),
+    takeOver: stop,
     sync: (pose) => {
-      if (move) return;
+      if (move) {
+        // Ignore round-off from converting the rendered pose back to spherical coordinates.
+        if (Math.abs(Math.log(pose.distance) - current.zoom) > 1e-9) zoomTo(pose.distance);
+        return;
+      }
       const { polar, azimuth } = current;
       current = toAxes(pose);
       // On the map the rig owns the angle and the controls only follow it.

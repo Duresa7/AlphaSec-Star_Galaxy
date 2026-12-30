@@ -44,6 +44,9 @@ function writePose(camera: THREE.Camera, controls: OrbitControlsImpl, pose: Came
 }
 
 function applyLimits(controls: OrbitControlsImpl, rig: CameraRig) {
+  // While the rig owns travel, discard the incidental pan from each half
+  // of a pinch. Damping would otherwise carry it past the end of the move.
+  controls.enableDamping = !rig.isMoving();
   const limits = rig.limits();
   controls.minDistance = limits.minDistance;
   controls.maxDistance = limits.maxDistance;
@@ -80,7 +83,13 @@ export function CameraController() {
     if (!controls) return;
     if (shownPlaceRef.current !== undefined) {
       rig.sync(readPose(camera, controls));
-      if (shownPlaceRef.current !== placeId) crossfadeFrom(canvas);
+      if (shownPlaceRef.current !== placeId) {
+        crossfadeFrom(canvas);
+        // Consume leftover pan/rotation from the old view before writing the
+        // new pose. Otherwise it can leak through when a drag interrupts early.
+        controls.enableDamping = false;
+        controls.update();
+      }
     }
     shownPlaceRef.current = placeId;
 
@@ -89,33 +98,47 @@ export function CameraController() {
     applyLimits(controls, rig);
   }, [rig, camera, canvas, viewMode, placeId, x, y, z]);
 
-  // Listens ahead of OrbitControls, so the camera is already the user's when it
-  // handles the same event. A plain click does not count: it may be the first
-  // half of a double-click that opens a place.
+  // A drag takes over travel. A wheel, middle-button dolly or pinch changes
+  // only the radius, which the rig reads back before advancing each frame.
   useEffect(() => {
     const source = eventSource ?? canvas;
-    const pressed = new Map<number, { x: number; y: number }>();
+    const pressed = new Map<number, { x: number; y: number; dx: number; dy: number }>();
 
-    const takeOver = () => {
-      const controls = controlsRef.current;
-      if (!controls || !rig.isMoving()) return;
-      rig.takeOver();
-      applyLimits(controls, rig);
-    };
     const onWheel = (event: WheelEvent) => {
-      if (event.deltaY !== 0) takeOver();
+      const controls = controlsRef.current;
+      if (!controls?.enabled || !controls.enableZoom || !event.deltaY) return;
+      // OrbitControls counts every wheel event as one full notch, even a
+      // single trackpad pixel. Keep its scale for a 100 px / 3 line notch.
+      event.preventDefault();
+      event.stopPropagation();
+      const unit = event.deltaMode === 0 ? 100 : event.deltaMode === 1 ? 3 : 1;
+      controls.dollyIn(0.95 ** ((-controls.zoomSpeed * event.deltaY) / unit));
+      // Preserve reversals even when several events precede a single frame.
+      if (rig.isMoving()) rig.sync(readPose(camera, controls));
     };
     const onDown = (event: PointerEvent) => {
-      pressed.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (event.button === 1) return;
+      pressed.set(event.pointerId, { x: event.clientX, y: event.clientY, dx: 0, dy: 0 });
     };
     const onMove = (event: PointerEvent) => {
       const start = pressed.get(event.pointerId);
-      if (!start) return;
-      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) >= DRAG_START_PX) takeOver();
+      const controls = controlsRef.current;
+      if (!start || !controls || !rig.isMoving()) return;
+      start.dx = event.clientX - start.x;
+      start.dy = event.clientY - start.y;
+      if (Math.hypot(start.dx, start.dy) < DRAG_START_PX) return;
+      if (pressed.size === 2) {
+        // Both fingers travelling together pan. Opposing fingers (or one
+        // stationary finger) pinch, even when their events arrive separately.
+        const [a, b] = pressed.values();
+        if (a.dx * b.dx + a.dy * b.dy <= 0) return;
+      }
+      rig.takeOver();
+      applyLimits(controls, rig);
     };
     const onUp = (event: PointerEvent) => pressed.delete(event.pointerId);
 
-    source.addEventListener('wheel', onWheel, { capture: true, passive: true });
+    source.addEventListener('wheel', onWheel, { capture: true, passive: false });
     source.addEventListener('pointerdown', onDown, true);
     window.addEventListener('pointermove', onMove, true);
     window.addEventListener('pointerup', onUp, true);
@@ -127,7 +150,7 @@ export function CameraController() {
       window.removeEventListener('pointerup', onUp, true);
       window.removeEventListener('pointercancel', onUp, true);
     };
-  }, [rig, canvas, eventSource]);
+  }, [rig, camera, canvas, eventSource]);
 
   useFrame((_, delta) => {
     const controls = controlsRef.current;
@@ -135,7 +158,8 @@ export function CameraController() {
     rig.sync(readPose(camera, controls));
 
     const store = useGalaxySelectionStore.getState();
-    if (store.resetCameraFlag && viewMode === 'topdown') {
+    const reset = store.resetCameraFlag && viewMode === 'topdown';
+    if (reset) {
       store.clearResetCameraFlag();
       if (prefersReducedMotion()) crossfadeFrom(canvas);
       rig.reset();
@@ -148,15 +172,9 @@ export function CameraController() {
     const wasMoving = rig.isMoving();
     rig.step(delta);
     applyLimits(controls, rig);
-    if (wasMoving) {
+    if (wasMoving || store.zoomDelta !== 0 || reset) {
       writePose(camera, controls, rig.pose());
-      return;
     }
-    // The rig may still be bringing the map back to its own height.
-    const lift = rig.pose().target.y - controls.target.y;
-    controls.target.y += lift;
-    camera.position.y += lift;
-    controls.update();
   });
 
   const speeds = CONTROL_SPEEDS[viewMode];
@@ -167,7 +185,6 @@ export function CameraController() {
   return (
     <OrbitControls
       ref={controlsRef}
-      enableDamping
       dampingFactor={0.08}
       enablePan={!draggingCustomPlanet && !draggingCustomFleet}
       panSpeed={speeds.pan}
@@ -176,6 +193,7 @@ export function CameraController() {
       enableRotate={!isMap}
       rotateSpeed={speeds.rotate}
       zoomSpeed={0.9}
+      touches={{ ONE: isMap ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN }}
       mouseButtons={{
         LEFT: THREE.MOUSE.PAN,
         MIDDLE: THREE.MOUSE.DOLLY,
