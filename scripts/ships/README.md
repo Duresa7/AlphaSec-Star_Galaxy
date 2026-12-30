@@ -45,7 +45,7 @@ python3 compare.py jobs .cache/shapes.json && node shapes.mjs .cache/shapes.json
 ```
 
 `bash publish.sh` copies the built full and light versions into the app and takes their pictures.
-Browsers keep them for a year, so once a version is live, changed ships need a new folder (`v2`).
+A map that is open keeps the ships it has, so once a version is live, changed ships need a new folder (`v2`).
 
 Set `BLENDER` to the Blender to use. The ships were built with 5.3.0. The browser scripts run on Windows and
 Linux. `GPU=integrated` makes them draw on the processor's own chip on Linux. Paint colours are in `SCHEMES` in `atlas.py`.

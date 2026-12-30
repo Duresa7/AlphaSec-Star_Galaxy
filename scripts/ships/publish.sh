@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copy built ships into the app and take their pictures for the lists.
 #
-# Browsers keep these files for a year. Once a version has been released, changed ships need a new
+# A map that is open keeps the ships it has. Once a version has been released, changed ships need a new
 # folder: set V to v2 here, in src/data/shipCatalog.ts and in render.mjs and check-live.mjs.
 #
 #   bash publish.sh [ship ...]   such as republic_frigate; without names, every ship
