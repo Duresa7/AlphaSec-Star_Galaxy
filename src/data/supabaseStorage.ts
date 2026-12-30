@@ -382,6 +382,17 @@ export async function insertCustomSystem(system: StarSystem, userId: string) {
 }
 
 /**
+ * Postgres leaves a large column out of the live update when the save did not mention it. Map tabs
+ * still running the previous version read that as an empty list and can save it over the real one,
+ * so an unchanged list is sent back exactly as it was stored.
+ */
+function sendWithList(patch: Record<string, unknown>, column: string, stored: unknown) {
+  if (Object.keys(patch).length && !(column in patch) && Array.isArray(stored)) {
+    patch[column] = stored;
+  }
+}
+
+/**
  * A list may only be written over a list, or over nothing. A row whose list never arrived is not
  * the shared version, so it is loaded again first.
  */
@@ -422,6 +433,7 @@ export async function saveSystem(
       return merged;
     });
   }
+  sendWithList(patch, 'planets', raw);
   const result = await writeVersion('custom_systems', system.id, updatedAt, patch);
   return dbToSystem(confirmed<DbSystem>(result));
 }
@@ -461,6 +473,7 @@ export async function saveFleet(fleet: Fleet, userId: string, previous: Fleet | 
   if (!previous?.stored?.updatedAt) throw new MapConflictError();
   const patch = changes(serializeFleetForDb(fleet, userId), serializeFleetForDb(previous, userId));
   if (patch.composition) checkList(previous.stored.composition, fleet.name, 'ships');
+  sendWithList(patch, 'composition', previous.stored.composition);
   const result = await writeVersion('custom_fleets', fleet.id, previous.stored.updatedAt, patch);
   return dbToFleet(confirmed<DbFleet>(result));
 }

@@ -47,7 +47,7 @@ it('does not upsert a stored override if the version no longer matches', async (
   table.select.mockReturnThis();
   await expect(saveSystem({ ...original, markerSize: 3 }, 'uid', original)).rejects.toThrow();
   expect(table.upsert).not.toHaveBeenCalled();
-  expect(table.update).toHaveBeenCalledWith({ marker_size: 3 });
+  expect(table.update).toHaveBeenCalledWith({ marker_size: 3, planets: [] });
   expect(table.eq).toHaveBeenCalledWith('updated_at', 'v1');
 });
 
@@ -88,6 +88,9 @@ it('checks unchanged edits without an empty update and preserves legacy planet J
   const edited = { ...original, planets: [{ ...original.planets[0], climate: 'Cold' }] };
   await saveSystem(edited, 'uid', original);
   expect(table.update).toHaveBeenCalledWith({ planets: [{ ...raw.planets[0], climate: 'Cold' }] });
+  // Older tabs lose planets that a live update leaves out, so they always go along, untouched.
+  await saveSystem({ ...original, markerSize: 3 }, 'uid', original);
+  expect(table.update).toHaveBeenLastCalledWith({ marker_size: 3, planets: raw.planets });
 });
 
 it('rejects zero-row writes for fleets, deletes and timeline changes', async () => {
@@ -161,7 +164,10 @@ it('derives ship totals on read without writing back legacy rows on unrelated ed
   expect(many.shipCount).toBe(5);
   expect(old.shipCount).toBe(50);
   await saveFleet({ ...many, name: 'Other' }, 'uid', many);
-  expect(table.update).toHaveBeenCalledWith({ name: 'Other' });
+  expect(table.update).toHaveBeenCalledWith({
+    name: 'Other',
+    composition: [{ quantity: 2 }, { quantity: 3 }],
+  });
 });
 
 describe('saving over a stored column of an unexpected shape', () => {
