@@ -144,6 +144,16 @@ const mergeById = <T extends { id: string }>(current: T[], incoming: T[]): T[] =
   return merged;
 };
 
+// Each request owns its event buffer. Only the newest request may publish.
+let loading: { systems: Set<string>; fleets: Set<string>; year: boolean } | undefined;
+
+function withRealtime<T extends { id: string }>(loaded: T[], snapshot: T[], changed: Set<string>) {
+  return mergeById(
+    loaded.filter((item) => !changed.has(item.id)),
+    snapshot.filter((item) => changed.has(item.id)),
+  );
+}
+
 const _baseSystemsById = new Map(starSystems.map((s) => [s.id, s]));
 const _baseFleetsById = new Map(fleets.map((f) => [f.id, f]));
 
@@ -197,7 +207,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
   systems: [...starSystems],
   fleets: [...fleets],
   isLoading: true,
-  setIsLoading: (loading: boolean) => set({ isLoading: loading }),
+  loadError: null,
   currentYear: DEFAULT_TIMELINE_YEAR,
   setCurrentYear: (year: number) =>
     set({ currentYear: year, dirtyTimeline: true, hasPendingChanges: true }),
@@ -245,6 +255,9 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
   },
 
   initializeData: async () => {
+    const request = { systems: new Set<string>(), fleets: new Set<string>(), year: false };
+    loading = request;
+    set({ isLoading: true, loadError: null });
     try {
       const [customSystems, customFleets, yearSetting] = await Promise.all([
         loadFromSupabase(),
@@ -252,30 +265,50 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
         loadSetting('current_year'),
       ]);
 
-      const loadedYear = typeof yearSetting === 'number' ? yearSetting : DEFAULT_TIMELINE_YEAR;
-      set(() => ({
-        systems: mergeById([...starSystems], customSystems),
-        fleets: mergeById([...fleets], customFleets),
-        currentYear: loadedYear,
+      if (loading !== request) return;
+      loading = undefined;
+      const state = get();
+      _systemsSnapshot = withRealtime(
+        mergeById(starSystems, customSystems),
+        _systemsSnapshot,
+        request.systems,
+      );
+      _fleetsSnapshot = withRealtime(
+        mergeById(fleets, customFleets),
+        _fleetsSnapshot,
+        request.fleets,
+      );
+      if (!request.year)
+        _yearSnapshot = typeof yearSetting === 'number' ? yearSetting : DEFAULT_TIMELINE_YEAR;
+      set({
+        systems: mergeById(
+          cloneSystems(_systemsSnapshot),
+          state.systems.filter((s) => state.dirtySystemIds.has(s.id)),
+        ),
+        fleets: mergeById(
+          cloneFleets(_fleetsSnapshot),
+          state.fleets.filter((f) => state.dirtyFleetIds.has(f.id)),
+        ),
+        currentYear: state.dirtyTimeline ? state.currentYear : _yearSnapshot,
         isLoading: false,
-      }));
-      const s = get();
-      _systemsSnapshot = cloneSystems(s.systems);
-      _fleetsSnapshot = cloneFleets(s.fleets);
-      _yearSnapshot = loadedYear;
+      });
     } catch (err) {
+      if (loading !== request) return;
+      loading = undefined;
       logger.error('Failed to initialize custom data from Supabase:', err);
-      set({ isLoading: false });
+      set({ isLoading: false, loadError: 'Could not load the shared map. Saving is paused.' });
     }
   },
 
   applyRemoteSystemUpsert: (system) => {
+    loading?.systems.add(system.id);
     if (get().dirtySystemIds.has(system.id)) return;
     set((state) => ({ systems: mergeById(state.systems, [system]) }));
     _systemsSnapshot = mergeById(_systemsSnapshot, [cloneSystem(system)]);
   },
 
   applyRemoteSystemDelete: (id) => {
+    loading?.systems.add(id);
     if (get().dirtySystemIds.has(id)) return;
     const base = _baseSystemsById.get(id);
     set((state) => ({
@@ -290,12 +323,14 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
   },
 
   applyRemoteFleetUpsert: (fleet) => {
+    loading?.fleets.add(fleet.id);
     if (get().dirtyFleetIds.has(fleet.id)) return;
     set((state) => ({ fleets: mergeById(state.fleets, [fleet]) }));
     _fleetsSnapshot = mergeById(_fleetsSnapshot, [cloneFleet(fleet)]);
   },
 
   applyRemoteFleetDelete: (id) => {
+    loading?.fleets.add(id);
     if (get().dirtyFleetIds.has(id)) return;
     const base = _baseFleetsById.get(id);
     set((state) => ({
@@ -310,9 +345,9 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
   },
 
   applyRemoteYear: (year) => {
-    if (get().dirtyTimeline) return;
-    set({ currentYear: year });
+    if (loading) loading.year = true;
     _yearSnapshot = year;
+    if (!get().dirtyTimeline) set({ currentYear: year });
   },
 
   updatePlanetStats: (systemId, planetId, updates) => {
@@ -506,6 +541,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
 
   saveAllChanges: async () => {
     const state = get();
+    if (state.isLoading || state.loadError) return;
     const audits = _pendingPlanetAudits;
     _pendingPlanetAudits = new Map();
     const restoreAudits = () => {

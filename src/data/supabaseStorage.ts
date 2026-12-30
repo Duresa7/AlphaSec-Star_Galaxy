@@ -263,8 +263,7 @@ export async function loadCustomSystems(): Promise<StarSystem[]> {
   if (!supabaseConfigured) return [];
   const { data, error } = await supabase.from('custom_systems').select('*');
   if (error) {
-    logger.error('Failed to load custom systems:', error);
-    return [];
+    throw error;
   }
   return (data as DbSystem[]).map(dbToSystem);
 }
@@ -303,8 +302,7 @@ export async function loadCustomFleets(): Promise<Fleet[]> {
   if (!supabaseConfigured) return [];
   const { data, error } = await supabase.from('custom_fleets').select('*');
   if (error) {
-    logger.error('Failed to load custom fleets:', error);
-    return [];
+    throw error;
   }
   return (data as DbFleet[]).map(dbToFleet);
 }
@@ -345,8 +343,7 @@ export async function loadSetting(key: string): Promise<unknown> {
     .eq('key', key)
     .single();
   if (error) {
-    logger.error(`Failed to load setting "${key}":`, error);
-    return null;
+    throw error;
   }
   return data?.value ?? null;
 }

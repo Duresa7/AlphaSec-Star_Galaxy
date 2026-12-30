@@ -47,6 +47,14 @@ vi.mock('@/lib/supabase', () => ({
 
 import { useGalaxyDataStore } from '../src/store/galaxyDataStore';
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 const buildSystem = (id: string): StarSystem => ({
   id,
   name: id,
@@ -80,7 +88,8 @@ const buildFleet = (id: string): Fleet => ({
 });
 
 describe('useGalaxyDataStore.saveAllChanges', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await useGalaxyDataStore.getState().discardAllChanges();
     mocks.loadCustomSystems.mockReset();
     mocks.loadCustomFleets.mockReset();
     mocks.loadSetting.mockReset();
@@ -109,10 +118,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
       systems: [buildSystem('system-ok'), buildSystem('system-fail')],
       fleets: [buildFleet('fleet-ok')],
       currentYear: 4100,
-      dirtySystemIds: new Set(['system-ok', 'system-fail']),
-      dirtyFleetIds: new Set(['fleet-ok']),
-      dirtyTimeline: true,
-      hasPendingChanges: true,
+      isLoading: false,
     });
   });
 
@@ -155,7 +161,60 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     expect(get().currentYear).toBe(200);
   });
 
+  it('keeps drafts on return, ignores stale loads and preserves realtime changes during load', async () => {
+    const get = useGalaxyDataStore.getState;
+    mocks.loadCustomSystems.mockResolvedValue([buildSystem('one')]);
+    mocks.loadCustomFleets.mockResolvedValue([buildFleet('alpha')]);
+    await get().initializeData();
+    get().updateCustomSystemMarkerSize('one', 2);
+    get().updateFleetMarkerSize('alpha', 4);
+    get().setCurrentYear(250);
+    const slow = deferred<StarSystem[]>();
+    mocks.loadCustomSystems
+      .mockReturnValueOnce(slow.promise)
+      .mockResolvedValue([buildSystem('one'), buildSystem('deleted')]);
+    const older = get().initializeData();
+    const newer = get().initializeData();
+    const loading = get().isLoading;
+    get().applyRemoteSystemDelete('deleted');
+    get().applyRemoteFleetUpsert(buildFleet('added'));
+    get().applyRemoteYear(300);
+    await newer;
+    slow.resolve([buildSystem('stale')]);
+    await older;
+    expect(get().systems.find((s) => s.id === 'one')?.markerSize).toBe(2);
+    expect(get().fleets.find((f) => f.id === 'alpha')?.markerSize).toBe(4);
+    expect(get().currentYear).toBe(250);
+    expect(loading).toBe(true);
+    await get().discardAllChanges();
+    expect(get().systems.some((s) => ['deleted', 'stale'].includes(s.id))).toBe(false);
+    expect(get().fleets.some((f) => f.id === 'added')).toBe(true);
+    expect(get().currentYear).toBe(300);
+  });
+
+  it('blocks saving over an unseen map until retry succeeds', async () => {
+    const get = useGalaxyDataStore.getState;
+    mocks.loadCustomFleets.mockRejectedValueOnce(new Error('offline'));
+    await get().initializeData();
+    get().updateCustomSystemMarkerSize('system-ok', 4);
+    await get().saveAllChanges();
+    expect(mocks.batchUpsertSystems).not.toHaveBeenCalled();
+    expect(get().loadError).toBeTruthy();
+    expect(get().hasPendingChanges).toBe(true);
+    mocks.loadCustomSystems.mockResolvedValue([buildSystem('system-ok')]);
+    await get().initializeData();
+    expect(get().loadError).toBeNull();
+    await get().saveAllChanges();
+    expect(get().hasPendingChanges).toBe(false);
+  });
+
   it('keeps failed entities dirty and clears successful entities', async () => {
+    useGalaxyDataStore.setState({
+      dirtySystemIds: new Set(['system-ok', 'system-fail']),
+      dirtyFleetIds: new Set(['fleet-ok']),
+      dirtyTimeline: true,
+      hasPendingChanges: true,
+    });
     await useGalaxyDataStore.getState().saveAllChanges();
 
     const state = useGalaxyDataStore.getState();

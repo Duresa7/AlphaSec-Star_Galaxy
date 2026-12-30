@@ -286,7 +286,7 @@ export interface GalaxyDataStore {
   systems: StarSystem[];
   fleets: Fleet[];
   isLoading: boolean;
-  setIsLoading: (loading: boolean) => void;
+  loadError: string | null;
   currentYear: number;
   setCurrentYear: (year: number) => void;
   initializeData: () => Promise<void>;
