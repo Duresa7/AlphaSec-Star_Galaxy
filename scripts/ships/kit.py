@@ -237,6 +237,7 @@ class Ship:
         self.bend_scale = 2.2  # how much coarser curved plates are in the light version
         self.glow_step = 2.0  # how coarsely engine light is followed in the light version
         self.patches = True  # raised patches and rails in the middle of large plates
+        self.seam = 1.0  # width of the dark lines between plates
         self.trim = 1.0  # share of large plates that get a raised frame
         self.plate_scale = 1.0  # makes every plate larger, to save triangles in a light version
 

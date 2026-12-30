@@ -24,8 +24,8 @@
     "bytes": 4250568
   },
   "full/valor_cruiser": {
-    "triangles": 153531,
-    "bytes": 4914572
+    "triangles": 154068,
+    "bytes": 4889576
   },
   "light/hutt_cartel_cruiser": {
     "triangles": 24804,
@@ -52,7 +52,7 @@
     "bytes": 957736
   },
   "light/valor_cruiser": {
-    "triangles": 24941,
-    "bytes": 952220
+    "triangles": 23716,
+    "bytes": 916952
   }
 }

@@ -322,8 +322,8 @@ def panel(s, q, tint=1.0, along=None, nrm=None):
 def slab(s, f, c, z=0.0, low=DEEP, tint=1.0, gap=0.00045, bevel=0.0009, soft=True):
     """A separate plate: bevelled worn edge, grimy rim, clean middle."""
     c = f.fit(c)
-    o = shrink(c, gap)
-    i = shrink(o, bevel)
+    o = shrink(c, gap * s.seam)
+    i = shrink(o, bevel * s.seam)
     size = math.sqrt(poly_area(c))
     turn = float(s.rng.choice([-1.0, 1.0]))
     off = s.rng.random(2)
@@ -335,7 +335,7 @@ def slab(s, f, c, z=0.0, low=DEEP, tint=1.0, gap=0.00045, bevel=0.0009, soft=Tru
         s.add([a[j], a[m], t[m], t[j]], s.patch_uv(rim_tile(s), w, 0.0022, ((0, 1), (1, 1), (1, 0), (0, 0))), tint=tint)
     core = i
     if soft and size > 0.016 and not s.light:
-        core = shrink(i, 0.0035)
+        core = shrink(i, 0.0035 * s.seam)
         r = f.lift(core, z)
         for j in range(k):
             m = (j + 1) % k
@@ -664,7 +664,7 @@ def trench(s, a0, a1, b1, b0, out, inset, windows=0.75, busy=1.0, buttress=0.05)
                 h = H / decks
                 strip = [at(u0, v1), at(u1, v1), at(u1, v0 + (v1 - v0) * 0.66), at(u0, v0 + (v1 - v0) * 0.66)] if kk == "WIN" else q[::-1]
                 high = inset * (0.42 if kk == "WIN" else 0.62)
-                s.greeble(strip, int(L / cut * 150 * busy), size=(h * 0.16, max(h * 0.7, 0.004)), height=(0.0012, high), tiles=MECH + SECOND, margin=0, stack=0.25)
+                s.greeble(strip, int(L / cut * 150 * busy), size=(h * 0.16, max(h * 0.7, 0.004)), height=(0.0012, max(high, 0.0012)), tiles=MECH + SECOND, margin=0, stack=0.25)
         if k:  # ledge between two decks
             e, t = inset * 0.50, min(0.0016, H * 0.06)
             c0, c1 = at(0, v0), at(1, v0)

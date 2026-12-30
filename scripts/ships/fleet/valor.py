@@ -10,7 +10,7 @@ import math
 import numpy as np
 
 from kit import COAT, MECH, PLATE, SECOND, Ship, V, curve, newell, unit
-from plating import Skin, bay, edge, face, lightbar, loft, panel, plated, revolve, trench
+from plating import Patch, Skin, bay, edge, face, lightbar, loft, panel, plated, revolve, trench
 
 DECK = "S1"
 DARK = "S0"
@@ -29,7 +29,9 @@ def build():
     if s.light:
         s.plate_scale, s.bend_scale, s.glow_step = 2.6, 2.6, 3.6
     decks(s)
+    s.seam = 0.5
     shells_middle(s)
+    s.seam = 1.0
     spine(s)
     bridge(s)
     stair(s)
@@ -37,10 +39,13 @@ def build():
     with s.mirrored():
         bowl(s)
         belt(s)
+        s.seam = 0.5
         shells(s)
+        s.seam = 1.0
         gap_buildings(s)
         chevrons(s)
         struts(s)
+        brackets(s)
     return s
 
 
@@ -66,6 +71,20 @@ def tier(s, outline, z1, z0, size=0.05, windows=0.9, lips=0.0024, inset=0.0050, 
     with s.painted(paint):
         face(s, t, size=size, busy=clutter, tint=tint)
     return t
+
+
+def block(s, rings, look, along):
+    """Small fittings: plated in the full version, plain painted walls in the light one."""
+    if s.full:
+        loft(s, rings, closed=True, look=look, along=along)
+        return
+    for j, (a, b) in enumerate(zip(rings, rings[1:])):
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        m = (a.mean(0) + b.mean(0)) / 2
+        for i in range(len(a)):
+            k = (i + 1) % len(a)
+            q = np.array([a[i], b[i], b[k], a[k]])
+            panel(s, out(q, q.mean(0) - m), tint=look(i, j).get("tint", 1.0), along=along)
 
 
 def side(y):
@@ -272,8 +291,8 @@ def decks(s):
         for (y0, y1), shown in (((0.468, 0.150), False), ((0.150, -0.045), True), ((-0.045, -0.165), False), ((-0.165, -0.462), True)):
             q = out(floor(y0, y1), (0, 0, 1))
             if shown:
-                with s.painted(DECK):
-                    face(s, q, size=0.075, busy=0.8, tint=1.05, grain=((1, 0), (0, 1)))
+                with s.painted(DECK if y1 > -0.2 else GREY):
+                    face(s, q, size=0.075 if y1 > -0.2 else 0.11, busy=0.8 if y1 > -0.2 else 0.35, tint=1.05 if y1 > -0.2 else 0.95, grain=((1, 0), (0, 1)))
             else:
                 s.add(q, s.patch_uv(DARK, 0.1, 0.1, np.clip(q[:, :2] / 0.4 + 0.5, 0, 1)), tint=0.6)
 
@@ -394,12 +413,12 @@ def chevrons(s):
     """Nested long houses that fold aft from the centre, each lower than the last."""
     for k in range(4):
         y = -0.228 - 0.036 * k
-        z = 0.0600 - 0.0042 * k
+        z = 0.0570 - 0.0036 * k
         r = 0.83 * HALF(y + 0.05) - 0.012 * k
         o = [(0.012, y - 0.0195), (0.050, y - 0.0195), (r, y + 0.0420), (r, y + 0.0620), (0.050, y), (0.012, y)]
-        drop = 0.0110 / (r - 0.05)
-        tier(s, o, (z + 0.05 * drop, -drop, 0), FLOOR, size=0.05, windows=0.95, inset=0.0040, lips=0.0022, buttress=0.018, clutter=0.4, tint=1.08)
-        s.box((r - 0.010, y + 0.049, z - 0.0112), (0.010, 0.012, 0.0036), SECOND, taper=0.15)
+        drop = 0.0090 / (r - 0.05)
+        tier(s, o, (z + 0.05 * drop, -drop, 0), FLOOR, size=0.08, windows=0.95, inset=0.0040, lips=0.0022, buttress=0.018, clutter=0.15, paint=GREY, tint=1.0)
+        s.box((r - 0.010, y + 0.049, z - 0.0092), (0.010, 0.012, 0.0036), SECOND, taper=0.15)
     # gun platforms on the open quarters
     c = V(0.082, -0.385, FLOOR)
     t = [(c[0] + 0.0185 * math.cos(a), c[1] + 0.0185 * math.sin(a)) for a in np.arange(8) * math.pi / 4 + math.pi / 8]
@@ -414,23 +433,24 @@ def chevrons(s):
 
 def spine(s):
     """The raised centre line aft: blocks, a crosswise bridge and tall pointed masts."""
-    B = lambda y0, y1, w, z1, z0=FLOOR, **k: tier(s, [(w, y1), (w, y0), (-w, y0), (-w, y1)], z1, z0, size=0.04, **{"clutter": 0.8, "busy": 0.6, **k})
-    B(-0.182, -0.418, 0.0135, 0.0615, tint=1.1)
-    B(-0.176, -0.236, 0.034, 0.0720)
-    B(-0.186, -0.224, 0.022, 0.0860, 0.0720)
-    B(-0.250, -0.300, 0.0240, 0.0690)
-    B(-0.326, -0.362, 0.0240, 0.0590)
-    B(-0.392, -0.456, 0.0360, 0.0500)
-    B(-0.402, -0.450, 0.0260, 0.0640, 0.0500)
-    B(-0.410, -0.436, 0.0180, 0.0720, 0.0640)
+    B = lambda y0, y1, w, z1, z0=FLOOR, **k: tier(s, [(w, y1), (w, y0), (-w, y0), (-w, y1)], z1, z0, size=0.06, **{"clutter": 0.3, "busy": 0.6, "paint": GREY, **k})
+    B(-0.182, -0.312, 0.0150, 0.0740)
+    B(-0.312, -0.400, 0.0130, 0.0670)
+    B(-0.176, -0.236, 0.034, 0.0790)
+    B(-0.186, -0.224, 0.022, 0.0880, 0.0790)
+    B(-0.250, -0.300, 0.0240, 0.0760)
+    B(-0.326, -0.362, 0.0220, 0.0740)
+    B(-0.392, -0.456, 0.0340, 0.0500)
+    B(-0.399, -0.450, 0.0260, 0.0620, 0.0500)
+    B(-0.406, -0.440, 0.0190, 0.0715, 0.0620)
     # crosswise lookout on a neck
-    B(-0.264, -0.292, 0.0100, 0.0790, 0.0690, windows=0.4)
+    B(-0.264, -0.292, 0.0100, 0.0790, 0.0760, windows=0.4)
     loft(s, [[(0.024, -0.258, 0.0790), (0.024, -0.306, 0.0790), (-0.024, -0.306, 0.0790), (-0.024, -0.258, 0.0790)], [(0.029, -0.254, 0.0835), (0.029, -0.311, 0.0835), (-0.029, -0.311, 0.0835), (-0.029, -0.254, 0.0835)]], closed=True, size=0.04, busy=0.2, tint=0.9, along=(0, 0, 1))
     B(-0.254, -0.311, 0.029, 0.0900, 0.0835, windows=1.0, lips=0.0014, inset=0.0030, busy=0.2)
     q = [(0.024, -0.258, 0.0790), (0.024, -0.306, 0.0790), (-0.024, -0.306, 0.0790), (-0.024, -0.258, 0.0790)]
     panel(s, out(q, (0, 0, -1)), tint=0.5)
     # fused masts: broad at the foot, needle sharp at the tip
-    for x, y, z, h, r in ((0.012, -0.196, 0.0860, 0.058, 0.0034), (-0.011, -0.190, 0.0860, 0.044, 0.0030), (0.001, -0.216, 0.0860, 0.034, 0.0026), (0.0105, 0.236, 0.0720, 0.046, 0.0028), (-0.0105, 0.226, 0.0720, 0.036, 0.0024), (0.000, -0.428, 0.0720, 0.020, 0.0020)):
+    for x, y, z, h, r in ((0.012, -0.196, 0.0880, 0.056, 0.0034), (-0.011, -0.190, 0.0880, 0.042, 0.0030), (0.001, -0.216, 0.0880, 0.032, 0.0026), (0.0105, 0.236, 0.0720, 0.046, 0.0028), (-0.0105, 0.226, 0.0720, 0.036, 0.0024), (0.000, -0.428, 0.0715, 0.020, 0.0020)):
         s.tube((x, y, z - 0.001), (x, y, z + h * 0.30), r, r * 0.62, n=9, cap1=False, tint=0.8)
         if s.full:
             s.tube((x, y, z + h * 0.30), (x, y, z + h * 0.34), r * 0.80, n=9, cap0=True, tint=1.0)
@@ -439,91 +459,156 @@ def spine(s):
             s.lamp((x, y, z + h * 1.01), up=(0, 0, 1), kind="strobe" if h > 0.05 else "beacon", size=0.0014)
 
 
+# the bridge head, seen from the side: crown and lower edge of the hood, and its half width
+CROWN = curve((-0.0030, 0.1112), (-0.0120, 0.1147), (-0.0280, 0.1180), (-0.0480, 0.1196), (-0.0660, 0.1194), (-0.0800, 0.1166), (-0.0950, 0.1086))
+BROW = curve((-0.0030, 0.1100), (-0.0120, 0.1112), (-0.0300, 0.1116), (-0.0400, 0.1102), (-0.0490, 0.1012), (-0.0565, 0.1010), (-0.0640, 0.1078), (-0.0720, 0.1124), (-0.0830, 0.1126), (-0.0950, 0.1074))
+WIDE = curve((-0.0030, 0.0020), (-0.0070, 0.0085), (-0.0140, 0.0150), (-0.0280, 0.0225), (-0.0480, 0.0262), (-0.0660, 0.0250), (-0.0800, 0.0205), (-0.0950, 0.0120))
+HEAD = (-0.0030, -0.0950)
+
+
+def hood(a, v, thin=0.0):
+    """The white hood: a runs over the top from one lower edge to the other, v from beak to tail."""
+    y, u = lerp(*HEAD, v), a * math.pi
+    c, q = math.cos(u), max(math.sin(u), 0.0)
+    low, high = BROW(y), CROWN(y) - thin
+    return V(max(WIDE(y) - thin, 0.0004) * math.copysign(abs(c) ** 0.85, c), y, low + max(high - low, 0.0) * q**0.85)
+
+
 def bridge(s):
-    """Hooked bridge that leans out over the gap, white over a slit of amber glass."""
-    R = lambda y, w, z0, z1, k=0.35: np.array([(w, y, z0 + (z1 - z0) * 0.34), (w * 0.86, y, z1 - (z1 - z0) * 0.25), (w * k, y, z1), (-w * k, y, z1), (-w * 0.86, y, z1 - (z1 - z0) * 0.25), (-w, y, z0 + (z1 - z0) * 0.34)])
-    # neck, raked forward, in two armoured stages with a lit slot between
-    neck = [[(-w, y, z), (w, y, z), (w, y - d, z), (-w, y - d, z)] for w, y, d, z in ((0.0220, -0.066, 0.070, 0.0740), (0.0165, -0.062, 0.046, 0.0880), (0.0150, -0.056, 0.042, 0.0905), (0.0150, -0.050, 0.044, 0.1040))]
-    with s.painted(DECK):
-        loft(s, neck, closed=True, look=lambda i, j: dict(size=0.03, busy=0.8, tint=0.5 if j == 1 else 1.0), along=(0, 0, 1))
-    for sx in (-1, 1):
-        for z in (0.0795, 0.0845, 0.0965):
-            w = float(np.interp(z, (0.074, 0.088, 0.104), (0.0220, 0.0165, 0.0150))) + 0.0006
-            lightbar(s, (sx * w, -0.080, z), (0, 1, 0), (0, 0, 1), 0.022, 0.0012, 0)
-    # crescent head
-    y = (-0.0060, -0.0200, -0.0420, -0.0780, -0.1060, -0.1220)
-    top = [R(*r) for r in zip(y, (0.0120, 0.0225, 0.0290, 0.0300, 0.0210, 0.0110), (0.1055, 0.1045, 0.1035, 0.1040, 0.1055, 0.1060), (0.1095, 0.1140, 0.1180, 0.1195, 0.1165, 0.1125))]
-    red = lambda i, j: dict(coat=COAT if (j == 0 or (i in (0, 4) and j < 3) or (i == 2 and j in (1, 2))) else PLATE, size=0.04, busy=0.2)
-    loft(s, top, look=lambda i, j: red(i, j), along=(0, 1, 0))
-    for k in (0, -1):
-        panel(s, out(top[k], (0, 1 if k == 0 else -1, 0)), tint=1.0, along=(1, 0, 0))
-    # glass band set back under the brim, then the chin
-    for a, b in zip(top, top[1:]):
-        for i, j in ((0, 0), (5, 5)):
-            sg = 1 if i == 0 else -1
-            p, q = a[i], b[i]
-            g = lambda v, d, z: V(v[0] - sg * d, v[1], v[2] - z)
-            panel(s, out([p, q, g(q, 0.0030, 0.0006), g(p, 0.0030, 0.0006)], (0, 0, -1)), tint=0.4)
-            panel(s, out([g(p, 0.0030, 0.0006), g(q, 0.0030, 0.0006), g(q, 0.0040, 0.0042), g(p, 0.0040, 0.0042)], (sg, 0.3, 0)), tint=0.25)
-            m = 3 if s.full else 1  # panes in each length of glass
-            for n in range(m):
-                c0, c1 = lerp(p, q, (n + 0.12) / m), lerp(p, q, (n + 0.88) / m)
-                w = np.array([g(c0, 0.0026, 0.0012), g(c1, 0.0026, 0.0012), g(c1, 0.0034, 0.0036), g(c0, 0.0034, 0.0036)])
-                w = w if -newell(w).dot(V(sg, 0.3, 0)) > 0 else w[[1, 0, 3, 2]]
-                s.panes.append((w, 1, 1.0))
-    low = [np.array([(r[0][0] - 0.0040, r[0][1], r[0][2] - 0.0042), (0.35 * r[0][0], r[0][1], 0.0985 if 0 < k < 5 else 0.1025), (-0.35 * r[0][0], r[0][1], 0.0985 if 0 < k < 5 else 0.1025), (-r[0][0] + 0.0040, r[0][1], r[0][2] - 0.0042)]) for k, r in enumerate(top)]
-    with s.painted(DECK):
-        loft(s, low, look=lambda i, j: dict(size=0.03, busy=0.8, tint=0.85), along=(0, 1, 0))
-    f = top[0]
-    for z0, z1, t in ((0.1062, 0.1020, 0.25),):
-        panel(s, out([(0.0080, y[0] - 0.0012, z0), (-0.0080, y[0] - 0.0012, z0), (-0.0060, y[0] - 0.0012, z1), (0.0060, y[0] - 0.0012, z1)], (0, 1, 0)), tint=t)
-    lightbar(s, (0, y[0] - 0.0008, 0.1045), (1, 0, 0), (0, 0, 1), 0.012, 0.0018, 1)
-    # slanting brace behind
-    a, b = V(0, -0.1080, 0.1080), V(0, -0.1460, 0.0800)
+    """A bird's head on a slim neck: drooping beak, arched white hood and one long strut behind."""
+    # hood, red on the crown with a white stripe across it
+    k = 1.0 if s.full else 0.80
+    sk = Skin(s, hood, (0.0052 * k, 0.0046 * k), (0, -0.05, 0.095), res=(40, 46))
+    lines = [((0.23, 0.10), (0.23, 0.52)), ((0.77, 0.10), (0.77, 0.52)), *(((0.0, v), (1.0, v)) for v in (0.13, 0.37, 0.42, 0.50))]
+    red = lambda a, v: COAT if 0.23 < a < 0.77 and (0.13 < v < 0.37 or 0.42 < v < 0.50) else PLATE
+    plated(s, sk, lines, size=0.07, busy=0.0, coat=red)
+    with s.painted(DARK):
+        Skin(s, lambda a, v: hood(a, v, 0.0018), (0.011 * k, 0.009 * k), (0, -0.05, 0.14), res=(24, 24)).base()
+    vs = np.linspace(0, 1, 23 if s.full else 11)
+    for a, sg in ((0.0, 1), (1.0, -1)):
+        for v0, v1 in zip(vs, vs[1:]):
+            q = [hood(a, v0), hood(a, v1), hood(a, v1, 0.0018), hood(a, v0, 0.0018)]
+            panel(s, out(q, (0, 0, -1)), tint=0.85, along=(0, 1, 0))
+    for v, w in ((0.0, 1), (1.0, -1)):
+        us = np.linspace(0, 1, 9 if s.full else 5)
+        for a, b in zip(us, us[1:]):
+            q = np.array([hood(a, v), hood(b, v), hood(b, v, 0.0018), hood(a, v, 0.0018)])
+            if abs(newell(q)[1]) > 0.1:
+                panel(s, out(q, (0, w, 0)), tint=0.95, along=(1, 0, 0))
+    # lower beak: a pale keel that rises to a point under the tip of the hood
+    jaw = [np.array([(w, y, t), (w * 0.55, y, b), (-w * 0.55, y, b), (-w, y, t)]) for y, w, t, b in ((-0.0015, 0.0010, 0.1096, 0.1088), (-0.0130, 0.0118, 0.1068, 0.1046), (-0.0280, 0.0178, 0.1036, 0.0997), (-0.0480, 0.0192, 0.1006, 0.0958), (-0.0660, 0.0160, 0.1000, 0.0960), (-0.0780, 0.0110, 0.1000, 0.0975))]
+    with s.painted(GREY):
+        block(s, jaw, lambda i, j: dict(size=0.05, busy=0.3 if i == 1 else 0.0, tint=0.35 if i == 3 else 1.05), (0, 1, 0))
+    panel(s, out(jaw[-1], (0, -1, 0)), tint=0.5)
+    # dark recess between hood and beak, with amber panes near the nose only
+    ys = (-0.0050, -0.0130, -0.0210, -0.0290, -0.0370, -0.0500)
+    jw, jt = curve(*((-r[0][1], r[0][0]) for r in jaw)), curve(*((-r[0][1], r[0][2]) for r in jaw))
+    for sg in (-1, 1):
+        g = lambda y, h: V(sg * (jw(-y) - 0.0014 + 0.0012 * h), y, lerp(jt(-y), BROW(y) + 0.0012, h))
+        for i, (y0, y1) in enumerate(zip(ys, ys[1:])):
+            want = (sg, 0.6, 0)
+            q = out([g(y0, 0), g(y1, 0), g(y1, 1), g(y0, 1)], want)
+            s.add(q, s.patch_uv(DARK, 0.008, 0.004, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=0.55)
+            if 0 < i < 4:
+                w = np.array([g(lerp(y0, y1, c), h) + V(sg * 0.0006, 0.0003, 0) for c, h in ((0.16, 0.42), (0.84, 0.42), (0.84, 0.72), (0.16, 0.72))])
+                s.panes.append((w if -newell(w).dot(V(want)) > 0 else w[[1, 0, 3, 2]], 1, 0.48))
+    # dark rooms sheltered under the arch
+    R = lambda w, y0, y1, z: np.array([(w, y0, z), (w, y1, z), (-w, y1, z), (-w, y0, z)])
+    with s.painted(DARK):
+        block(s, [R(0.0110, -0.044, -0.079, 0.0990), R(0.0105, -0.044, -0.081, 0.1130)], lambda i, j: dict(size=0.03, busy=1.2, tint=0.9), (0, 0, 1))
+    # slim neck: dark storeys between pale ledges that step out aft, down to the shell
+    f = -0.0535
+    for w, y1, z0, z1, pale in ((0.0135, -0.0880, 0.1020, 0.1052, 1), (0.0092, -0.0800, 0.0945, 0.1000, 0), (0.0112, -0.0830, 0.0925, 0.0950, 1), (0.0094, -0.0840, 0.0870, 0.0930, 0), (0.0118, -0.0895, 0.0846, 0.0872, 1), (0.0100, -0.0920, 0.0760, 0.0850, 0)):
+        y0 = f + (0.0012 if pale else 0) if z0 < 0.1 else -0.0700
+        with s.painted(GREY if pale else DARK):
+            block(s, [R(w, y0, y1, z0), R(w, y0, y1, z1)], lambda i, j: dict(size=0.04, busy=0.0 if pale else 1.0, tint=1.1 if pale else 1.0), (0, 1, 0))
+            if pale:
+                panel(s, out(R(w, y0, y1, z1), (0, 0, 1)), tint=1.1, along=(0, 1, 0))
+                panel(s, out(R(w, y0, y1, z0), (0, 0, -1)), tint=0.4, along=(0, 1, 0))
+        for sx in (-1, 1) if not pale else ():
+            for y, l in ((-0.0590, 0.0045), (-0.0720, 0.0075)):
+                lightbar(s, (sx * (w + 0.0006), y, (z0 + z1) / 2 + 0.0008), (0, 1, 0), (0, 0, 1), l, 0.0010, 2)
+    # one long strut from the back of the head down to the shell
+    a, b = V(0, -0.0835, 0.1068), V(0, -0.1175, 0.0782)
     d = unit(b - a)
     n = np.cross((1, 0, 0), d)
-    loft(s, [[c + V(x, 0, 0) + n * h for x, h in ((0.0065, 0.003), (0.0065, -0.003), (-0.0065, -0.003), (-0.0065, 0.003))] for c in (a, b)], closed=True, size=0.03, busy=0.4, along=tuple(d))
-    s.mast((0.006, -0.094, 0.1170), 0.018)
+    bar = lambda c, x, h: np.array([c + V(x, 0, 0) + n * h, c + V(x, 0, 0) - n * h, c - V(x, 0, 0) - n * h, c - V(x, 0, 0) + n * h])
+    with s.painted(GREY):
+        block(s, [bar(a, 0.0050, 0.0021), bar(b, 0.0050, 0.0021)], lambda i, j: dict(size=0.03, busy=0.4), tuple(d))
+        for t, x, h in ((0.05, 0.0062, 0.0030), (0.80, 0.0058, 0.0026)):
+            c, e = lerp(a, b, t), lerp(a, b, t + 0.10)
+            block(s, [bar(c, x, h), bar(e, x, h)], lambda i, j: dict(size=0.05, busy=0.0), tuple(d))
+            for m, o_ in ((c, -d), (e, d)):
+                panel(s, out(bar(m, x, h), o_), tint=0.8)
 
 
 # -- underside ---------------------------------------------------------------------
 
 
+def under(x, y):
+    """Height of the bowl's outside straight above a point below it."""
+    k = 1.1 + 1.2 * max(0.0, abs(y) - 0.2)
+    u = math.acos(min(1.0, max(abs(x) / HALF(y), 1e-6)) ** (1 / 0.80))
+    return RIM - (RIM - BOWL(y)) * math.sin(u) ** k
+
+
+def hung(s, corners, deep, root=0.004, paint=GREY, tint=1.0, size=0.05, busy=0.8):
+    """A thick slab fixed under the bowl. corners are (across, along); deep is its depth at each."""
+    low = np.array([(x, y, under(x, y) - d) for (x, y), d in zip(corners, deep)])
+    top = np.array([(x, y, under(x, y) + root) for x, y in corners])
+    with s.painted(paint):
+        block(s, [top, low], lambda i, j: dict(size=size, busy=0.0, tint=tint * 0.9), (0, 1, 0))
+        plated(s, Patch(s, out(low, (0, 0, -1))), size=size, busy=busy, tint=tint)
+    return low
+
+
+SLABS = (-0.4820, -0.0420, 7)  # where the belly strip starts and ends, and its number of slabs
+
+
 def stair(s):
-    """Broad stepped strip under the keel, from the stern rim to the drive block."""
-    keel = lambda y: BOWL(y)
-    n = 11
-    ys = np.linspace(-0.480, 0.030, n + 1)
-    for k, (a, b) in enumerate(zip(ys, ys[1:])):
-        w = min(0.044, HALF(a) - 0.002)
-        z0, z1 = min(keel(a) + 0.010, RIM - 0.004), min(keel(b) + 0.010, RIM - 0.004)
-        low0, low1 = keel(a) - 0.0070, keel(b) - 0.0110
-        # side walls with windows, then a stepped plate below
+    """The belly strip: broad slabs that overlap like shingles, from the stern to the drive block."""
+    start, end, n = SLABS
+    L = (end - start) / n
+    keel = BOWL
+    for k in range(n):
+        a, b = start + L * k, start + L * (k + 1)
+        w = [min(0.045 - 0.0045 * (k % 2), HALF(y) - 0.002) for y in (a, b)]
+        # the strip's own flanks and dark bed, seen in the gaps
+        bed = lambda y: keel(y) - 0.0030
         for sx in (-1, 1):
-            q = [V(sx * w, a, z0), V(sx * w, b, z1), V(sx * w, b, keel(b) - 0.0050), V(sx * w, a, keel(a) - 0.0050)]
-            q = q if newell(np.array(q)).dot(V(sx, 0, 0)) < 0 else [q[1], q[0], q[3], q[2]]
-            s.strip(*q, "WIN" if k % 3 else "PIPES")
-        o = lambda y, g, z: np.array([(w - g, y, z), (-w + g, y, z)])
-        q = np.array([*o(a, 0, keel(a) - 0.0050), *o(b, 0, keel(b) - 0.0050)[::-1]])
-        panel(s, out(q, (0, 0, -1)), tint=0.45, along=(0, 1, 0))
-        t = w - 0.007
-        A, B = [(t, a + 0.003, keel(a) - 0.0040), (-t, a + 0.003, keel(a) - 0.0040)], [(t, b - 0.006, keel(b) - 0.0040), (-t, b - 0.006, keel(b) - 0.0040)]
-        C, D = [(t - 0.002, a + 0.004, low0), (-t + 0.002, a + 0.004, low0)], [(t - 0.002, b - 0.007, low1), (-t + 0.002, b - 0.007, low1)]
+            q = [V(sx * (w[0] - 0.004), a, min(keel(a) + 0.012, RIM - 0.004)), V(sx * (w[1] - 0.004), b, min(keel(b) + 0.012, RIM - 0.004)), V(sx * (w[1] - 0.004), b, bed(b)), V(sx * (w[0] - 0.004), a, bed(a))]
+            s.strip(*(q if newell(np.array(q)).dot(V(sx, 0, 0)) < 0 else [q[1], q[0], q[3], q[2]]), "TRENCH")
+        q = [V(x * w[i], y, bed(y)) for x, y, i in ((1, a, 0), (-1, a, 0), (-1, b, 1), (1, b, 1))]
+        with s.painted(DARK):
+            panel(s, out(q, (0, 0, -1)), tint=0.35, along=(0, 1, 0))
+        # each slab is thick aft and tucks in under the next one forward
+        f, deep, thin = b - 0.0050, 0.0165, 0.0065
+        ring_ = lambda g, up: np.array([(w[0] - g, a + g, keel(a) + up[0]), (-w[0] + g, a + g, keel(a) + up[0]), (-w[1] + g, f, keel(f) + up[1]), (w[1] - g, f, keel(f) + up[1])])
+        R = [ring_(0, (0.0040, 0.0040)), ring_(0, (0.0024 - deep, 0.0024 - thin)), ring_(0.0026, (-deep, -thin))]
         with s.painted(GREY):
-            face(s, out([*C, *D[::-1]], (0, 0, -1)), size=0.05, busy=1.2, tint=1.0 - 0.14 * (k % 2))
-        for p, q, r, u, want in ((B[0], B[1], D[1], D[0], (0, 1, 0)), (A[0], A[1], C[1], C[0], (0, -1, 0)), (A[0], B[0], D[0], C[0], (1, 0, 0)), (A[1], B[1], D[1], C[1], (-1, 0, 0))):
-            e = [V(p), V(q), V(r), V(u)]
-            e = e if newell(np.array(e)).dot(V(want)) < 0 else [e[1], e[0], e[3], e[2]]
-            s.strip(*e, "WINB" if want[1] <= 0 else "TRENCH")
-        if s.full:
-            for x in (-0.018, 0.0, 0.018):
-                if s.rng.random() < 0.7:
-                    y = lerp(a, b, float(s.rng.uniform(0.3, 0.7)))
-                    z = lerp(low0, low1, (y - a) / (b - a))
-                    with s.at((x, y, z), x=(1, 0, 0), z=(0, 0, -1)):
-                        s.box((0, 0, 0), (0.0100, 0.0160, 0.0022), SECOND, taper=0.12)
+            block(s, R, lambda i, j: dict(size=0.07, busy=0.0, tint=(0.62 if i == 0 else 0.9) if j == 0 else 1.1), (0, 1, 0))
+            plated(s, Patch(s, out(R[-1], (0, 0, -1))), [], size=0.075, busy=0.9, tint=1.08 - 0.07 * (k % 2))
+        for v in (0.22, 0.34) if s.full else (0.28,):  # crosswise ribs
+            y = lerp(a, f, v)
+            with s.at((0, y, keel(y) - lerp(deep, thin, v) + 0.0004), x=(1, 0, 0), z=(0, 0, -1)):
+                s.box((0, 0, 0), (1.55 * w[0], 0.0040, 0.0016), GREY, taper=0.2, tint=0.8)
+        z = keel(a) - 0.0065
+        lightbar(s, (0, a - 0.0004, z), (1, 0, 0), (0, 0, 1), 0.030, 0.0012, 0)
     for y in (-0.42, -0.24, -0.05):
-        s.lamp((0, y, keel(y) - 0.0125), up=(0, 0, -1), kind="marker", size=0.0012)
+        s.lamp((0, y, keel(y) - 0.0165), up=(0, 0, -1), kind="marker", size=0.0012)
+
+
+def brackets(s):
+    """Stepped wings that spread from the belly strip just before the drive block."""
+    hung(s, [(0.040, -0.212), (0.040, -0.138), (0.070, -0.146), (0.070, -0.202)], (0.012, 0.010, 0.009, 0.010), tint=0.95)
+    hung(s, [(0.066, -0.196), (0.066, -0.152), (0.094, -0.160), (0.088, -0.206)], (0.016, 0.014, 0.010, 0.012), tint=1.05)
+    if s.full:
+        for y in (-0.190, -0.176, -0.162):
+            z = under(0.079, y) - 0.0125
+            with s.at((0.079, y, z), x=(1, 0, 0), z=(0, 0, -1)):
+                s.box((0, 0, 0), (0.0190, 0.0040, 0.0020), DARK, taper=0.15, tint=0.9)
+    # flat grey block on the open bowl beside the drives
+    hung(s, [(0.122, 0.036), (0.122, 0.088), (0.152, 0.082), (0.152, 0.044)], (0.009, 0.009, 0.008, 0.008), tint=0.72, size=0.06)
 
 
 def ring(z, w, y0, y1):
@@ -550,7 +635,7 @@ def pod(s):
     panel(s, out(sh[1], (0, 0, -1)), tint=0.4)
     sh = [ring(-0.0950, 0.0940, 0.164, -0.016), ring(-0.1120, 0.0880, 0.158, 0.004), ring(-0.1420, 0.0720, 0.142, 0.024)]
     with s.painted(DARK):
-        loft(s, sh, closed=True, look=lambda i, j: dict(size=0.04, busy=1.6), along=(0, 0, 1))
+        loft(s, sh, closed=True, look=lambda i, j: dict(size=0.05 if s.full else 0.12, busy=1.3), along=(0, 0, 1))
     for i in (0, 1, 2, 3):
         rows(s, sh[0], sh[1], i, 0.25, 0.65)
         rows(s, sh[1], sh[2], i, 0.10, 0.30)
@@ -558,7 +643,7 @@ def pod(s):
     panel(s, out(sh[2], (0, 0, -1)), tint=0.4)
     core = [ring(-0.1400, 0.0560, 0.140, 0.012), ring(-0.1700, 0.0580, 0.130, 0.004), ring(-0.2150, 0.0440, 0.112, 0.000), ring(-0.2500, 0.0260, 0.088, 0.010)]
     with s.painted(DARK):
-        loft(s, core, closed=True, look=lambda i, j: dict(size=0.036, busy=1.8), along=(0, 0, 1))
+        loft(s, core, closed=True, look=lambda i, j: dict(size=0.044 if s.full else 0.12, busy=1.4), along=(0, 0, 1))
         face(s, out(core[-1], (0, 0, -1)), size=0.04, busy=1.0)
     for j, v in ((0, 0.45), (1, 0.18), (1, 0.62), (2, 0.35)):
         for i in (0, 2, 3):
@@ -569,7 +654,7 @@ def pod(s):
             r = lambda y, k, h: np.array([(x + w / 2 * k, y, z + h), (x - w / 2 * k, y, z + h), (x - w / 2 * k, y, z - h), (x + w / 2 * k, y, z - h)])
             R = [r(y1 - l, 1.0, 0.0060), r(y1 - 0.030, 1.0, 0.0060), r(y1, 0.66, 0.0024)]
             with s.painted(DECK):
-                loft(s, R, closed=True, look=lambda i, j: dict(size=0.05, busy=0.6), along=(0, 1, 0))
+                block(s, R, lambda i, j: dict(size=0.05, busy=0.6), (0, 1, 0))
             panel(s, out(R[-1], (0, 1, 0)), tint=0.9)
             lightbar(s, (x + w / 2 + 0.0005, y1 - 0.045, z), (0, 1, 0), (0, 0, 1), 0.020, 0.0013, 0)
         drive(s, (0.0360, -0.048, -0.166), 0.0225, 1.1, 0.075)
