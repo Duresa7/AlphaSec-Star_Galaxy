@@ -40,12 +40,13 @@ beforeAll(async () => {
   await db.exec(`
     insert into auth.users values ('${admin}','admin@example.test','{}'),('${boss}','boss@example.test','{}');
     update profiles set role=case when id='${boss}' then 'bossman' else 'admin' end;
+    insert into audit_logs(action,entity_type,details) values ('email_changed','user','{"newEmail":"private@example.test"}');
     insert into custom_factions(id,label,marker_color,bar_color) values ('former','Former','red','red');
     insert into custom_systems(id,name,planets) values ('one','One','[{"faction":"former","legacy":42},{"faction":"neutral","factionControl":{"former":25,"neutral":10,"other":65}}]');
     insert into custom_fleets(id,name,faction) values ('two','Two','former');
   `);
   for (const file of readdirSync(dir).sort()) {
-    if (['20261230120000'].includes(file.slice(0, 14)))
+    if (['20261230120000', '20261230121000'].includes(file.slice(0, 14)))
       await db.exec(readFileSync(dir + '/' + file, 'utf8'));
   }
 }, 30000);
@@ -89,4 +90,25 @@ it('rolls faction removal back on a failed transfer and rejects stale system ass
       `insert into custom_systems(id,name,planets) values ('stale','Stale','[{"factionControl":{"missing":100}}]')`,
     ),
   ).rejects.toThrow(/no longer exists/);
+});
+
+it('redacts existing email changes through the RPC and table, retaining the original for bossman', async () => {
+  const page = "select details from fetch_audit_logs_page() where action='email_changed'";
+  expect((await db.query(page)).rows).toEqual([{ details: null }]);
+  expect((await db.query('select details from fetch_safe_audit_logs_page()')).rows).toEqual([
+    { details: null },
+  ]);
+  expect(
+    (await db.query("select details from audit_logs where action='email_changed'")).rows,
+  ).toEqual([]);
+  await asUser(boss);
+  expect((await db.query(page)).rows).toEqual([{ details: { newEmail: 'private@example.test' } }]);
+});
+
+it('drops new email details even from old clients', async () => {
+  await db.query(`select log_own_action('email_changed','{"newEmail":"another@example.test"}')`);
+  await asUser(boss);
+  expect((await db.query('select details from audit_logs where user_id=$1', [admin])).rows).toEqual(
+    [{ details: null }],
+  );
 });

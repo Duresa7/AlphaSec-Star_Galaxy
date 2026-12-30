@@ -64,6 +64,7 @@ vi.mock('@/lib/supabase', () => ({
 
 import {
   deleteFactionFromDb,
+  fetchAuditLogPage,
   fetchAuditLogTotal,
   getAuthenticatedUserId,
   loadFactions,
@@ -177,6 +178,28 @@ describe('supabaseStorage misc behavior', () => {
       message: 'missing function',
     });
     expect(mocks.customFactionsDelete).not.toHaveBeenCalled();
+  });
+
+  it('redacts email-change details from the page used by the table and CSV', async () => {
+    mocks.state.rpcData = [
+      { id: 1, action: 'email_changed', details: { newEmail: 'private@example.test' } },
+      { id: 2, action: 'planet_stats_updated', details: { fields: ['climate'] } },
+    ];
+    const page = await fetchAuditLogPage();
+    expect(page[0].details).toBeNull();
+    expect(page[1].details).toEqual({ fields: ['climate'] });
+  });
+
+  it('omits the details column at the server on a pre-migration audit read', async () => {
+    const select = vi.fn(async () => ({ data: [{ id: 1, action: 'email_changed' }], error: null }));
+    const rpc = mocks.rpc as ReturnType<typeof vi.fn>;
+    rpc
+      .mockResolvedValueOnce({ data: null, error: { code: 'PGRST202' } })
+      .mockReturnValueOnce({ select });
+    expect((await fetchAuditLogPage())[0].details).toBeNull();
+    expect(select).toHaveBeenCalledWith(
+      'id,user_id,action,entity_type,entity_id,entity_name,created_at,display_name',
+    );
   });
 
   it('parses audit totals from rpc results and normalizes query input', async () => {

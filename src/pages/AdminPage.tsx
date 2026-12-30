@@ -108,7 +108,14 @@ export function AdminPage() {
   const { profile: currentProfile } = useAuth();
   const { isAdmin, isBossman } = useRole();
 
-  const [logs, setLogs] = useState<AuditLogEntry[]>([]);
+  const [pageLogs, setLogs] = useState<AuditLogEntry[]>([]);
+  const logs = useMemo(
+    () =>
+      isBossman
+        ? pageLogs
+        : pageLogs.map((log) => (log.action === 'email_changed' ? { ...log, details: null } : log)),
+    [pageLogs, isBossman],
+  );
   const [logTotal, setLogTotal] = useState(0);
   const [logPage, setLogPage] = useState(0);
   const [logsLoading, setLogsLoading] = useState(true);
@@ -187,7 +194,14 @@ export function AdminPage() {
 
       if (logPage === 0) {
         const [fetchedLogs, total] = await Promise.all([
-          fetchAuditLogPage(PAGE_SIZE, offset, debouncedAuditQuery, sinceTimestamp, actionArg),
+          fetchAuditLogPage(
+            PAGE_SIZE,
+            offset,
+            debouncedAuditQuery,
+            sinceTimestamp,
+            actionArg,
+            isBossman,
+          ),
           fetchAuditLogTotal(debouncedAuditQuery, sinceTimestamp, actionArg),
         ]);
         if (!cancelled) {
@@ -204,6 +218,7 @@ export function AdminPage() {
         debouncedAuditQuery,
         sinceTimestamp,
         actionArg,
+        isBossman,
       );
       if (!cancelled) {
         setLogs(fetchedLogs);
@@ -215,7 +230,7 @@ export function AdminPage() {
     return () => {
       cancelled = true;
     };
-  }, [isAuditView, logPage, debouncedAuditQuery, sinceTimestamp, actionArg]);
+  }, [isAuditView, logPage, debouncedAuditQuery, sinceTimestamp, actionArg, isBossman]);
 
   useEffect(() => {
     if (!isDrawerOpen) return;
@@ -251,6 +266,7 @@ export function AdminPage() {
         debouncedAuditQuery,
         sinceTimestamp,
         actionArg,
+        isBossman,
       ),
       fetchAuditLogTotal(debouncedAuditQuery, sinceTimestamp, actionArg),
       loadAuditStats(),
@@ -258,7 +274,15 @@ export function AdminPage() {
     setLogs(fetchedLogs);
     setLogTotal(total);
     setLogsLoading(false);
-  }, [isAuditView, logPage, debouncedAuditQuery, sinceTimestamp, actionArg, loadAuditStats]);
+  }, [
+    isAuditView,
+    logPage,
+    debouncedAuditQuery,
+    sinceTimestamp,
+    actionArg,
+    isBossman,
+    loadAuditStats,
+  ]);
 
   const handleExportCsv = useCallback(() => {
     if (logs.length === 0) return;

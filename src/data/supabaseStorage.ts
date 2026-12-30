@@ -432,7 +432,7 @@ export async function logAction(
     entity_type: entityType,
     entity_id: entityId,
     entity_name: entityName,
-    details: details ?? null,
+    details: action === 'email_changed' ? null : (details ?? null),
   });
   if (error) logger.error('Failed to log audit action:', error);
 }
@@ -444,7 +444,7 @@ export async function logOwnAction(
   if (!supabaseConfigured) return;
   const { error } = await supabase.rpc('log_own_action', {
     p_action: action,
-    p_details: details ?? null,
+    p_details: action === 'email_changed' ? null : (details ?? null),
   });
   if (error) logger.error('Failed to log audit action:', error);
 }
@@ -469,24 +469,38 @@ export async function fetchAuditLogPage(
   query = '',
   since: string | null = null,
   action: string | null = null,
+  isBossman = false,
 ): Promise<AuditLogEntry[]> {
   if (!supabaseConfigured) return [];
   const normalizedQuery = query.trim();
-  const { data, error } = await supabase.rpc('fetch_audit_logs_page', {
+  const args = {
     p_limit: limit,
     p_offset: offset,
     p_query: normalizedQuery.length > 0 ? normalizedQuery : null,
     p_since: since ?? null,
     p_action: action ?? null,
-  });
-
+  };
+  // Older servers return private details even to admins. Exclude the column
+  // on the server until the redacting RPC is available.
+  const result = await supabase.rpc('fetch_safe_audit_logs_page', args);
+  const { data, error } =
+    result.error?.code === 'PGRST202'
+      ? await supabase
+          .rpc('fetch_audit_logs_page', args)
+          .select('id,user_id,action,entity_type,entity_id,entity_name,created_at,display_name')
+      : result;
   if (error) {
     logger.error('Failed to fetch audit log page:', error);
     return [];
   }
 
   const rows = (data || []) as Record<string, unknown>[];
-  return rows.map(mapAuditLogRow);
+  return rows.map((row) =>
+    mapAuditLogRow({
+      ...row,
+      details: row.action === 'email_changed' && !isBossman ? null : (row.details ?? null),
+    }),
+  );
 }
 
 export async function fetchAuditLogTotal(
