@@ -8,6 +8,7 @@ import { picturesOf, useShipFile } from '@/components/three/shipFiles';
 import { ProceduralPlanet } from '@/components/three/ProceduralPlanet';
 import { planetSurface } from '@/config/planetPresets';
 import { shipOfModel } from '@/data/shipCatalog';
+import { ESCORT_SIZE, LEAD_SIZE, WING } from '@/utils/formation';
 import { fetchAfresh } from '@/utils/fetchAfresh';
 import { getPlanetModelPath, hasPlanetModel } from '@/utils/planetModels';
 import type { Planet, ShipModelType } from '@/types';
@@ -101,18 +102,6 @@ export function PlanetUpClose({ planet, radius }: { planet: Planet; radius: numb
   );
 }
 
-/**
- * One place for each of `MOST_ESCORTS`: clear of the broadest lead ship, and of each other as seen
- * from where a close-up starts.
- */
-const WING: Array<[number, number, number]> = [
-  [-3.5, 0.5, -1.7],
-  [3.8, -0.9, -1.3],
-  [-2, -0.3, -4],
-  [1.5, -1.7, -3.4],
-  [-0.4, -1, -3.9],
-];
-
 /** The ships whose pictures a renderer already holds. */
 const uploaded = new WeakMap<THREE.WebGLRenderer, WeakSet<THREE.Object3D>>();
 
@@ -172,16 +161,16 @@ function FleetShip({
   );
 }
 
-/** The lead ship, five units long, with the fleet's other ships behind it. */
+/** The lead ship with the fleet's other ships behind it. */
 export function Formation({ lead, escorts }: { lead: ShipModelType; escorts: ShipModelType[] }) {
   return (
     <>
-      <group scale={5}>
+      <group scale={LEAD_SIZE}>
         {/* The light version arrives sooner, and stays if the full one cannot be loaded. */}
         <FleetShip type={lead} version="full" waiting={<FleetShip type={lead} version="light" />} />
       </group>
       {escorts.map((type, i) => (
-        <group key={i} position={WING[i]} scale={2.2}>
+        <group key={i} position={WING[i]} scale={ESCORT_SIZE}>
           <FleetShip type={type} version="light" />
         </group>
       ))}

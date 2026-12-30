@@ -17,6 +17,8 @@ export interface Insets {
   right: number;
   top: number;
   bottom: number;
+  /** How far something sticks up from the bottom. It hides things, but the view ignores it. */
+  lip?: number;
 }
 
 const NONE: Insets = { left: 0, right: 0, top: 0, bottom: 0 };
@@ -73,6 +75,43 @@ export const framedOffset = () => {
 export function radiusFilling(share: number, distance: number) {
   const free = freeArea(mapView.framed);
   return ((share * Math.min(free.width, free.height)) / mapView.height) * distance * HALF_VIEW;
+}
+
+/** On a screen this low the strip along the top is needed too. */
+const LOW = 120;
+/** With less than this there is nothing to see, whatever is done. */
+const HIDDEN = 40;
+
+/** What is in sight, in pixels from the middle of the view. */
+export interface Sight {
+  left: number;
+  right: number;
+  down: number;
+  up: number;
+}
+
+/** What something has to fit into to be seen whole, and how large things look there. */
+export function framedView(): { sight: Sight; pixelsPerUnit: number } {
+  const { left, right, top, bottom, lip = 0 } = mapView.framed;
+  const { width, height } = mapView;
+  const pixelsPerUnit = height / 2 / HALF_VIEW;
+  const middle = { x: (left + width - right) / 2, y: (top + height - bottom) / 2 };
+  const floor = height - bottom - lip;
+  const ceiling = floor - top < LOW ? 0 : top;
+  if (floor - ceiling < HIDDEN) {
+    const free = freeArea(mapView.framed);
+    const [x, y] = [free.width / 2, free.height / 2];
+    return { sight: { left: -x, right: x, down: -y, up: y }, pixelsPerUnit };
+  }
+  return {
+    sight: {
+      left: left - middle.x,
+      right: width - right - middle.x,
+      down: middle.y - floor,
+      up: middle.y - ceiling,
+    },
+    pixelsPerUnit,
+  };
 }
 
 const EDGE = 14;

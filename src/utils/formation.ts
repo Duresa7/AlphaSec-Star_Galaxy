@@ -1,0 +1,55 @@
+import type { ShipModelType } from '@/types';
+
+/** How long the ships of a fleet are when it is seen up close. */
+export const LEAD_SIZE = 5;
+export const ESCORT_SIZE = 2.2;
+
+/**
+ * One place for each of `MOST_ESCORTS`: clear of the broadest lead ship, and of each other as seen
+ * from where a close-up starts.
+ */
+export const WING: Array<[number, number, number]> = [
+  [-3.5, 0.5, -1.7],
+  [3.8, -0.9, -1.3],
+  [-2, -0.3, -4],
+  [1.5, -1.7, -3.4],
+  [-0.4, -1, -3.9],
+];
+
+/** How far each ship reaches to a side and up, for a length of one. Its nose points along +Z. */
+const REACH: Record<ShipModelType, [number, number]> = {
+  republic: [0.22, 0.3],
+  thranta: [0.16, 0.14],
+  valor: [0.19, 0.2],
+  sith: [0.5, 0.13],
+  terminus: [0.26, 0.12],
+  interdictor: [0.16, 0.14],
+  hutt: [0.23, 0.2],
+};
+/** The dreadnought is a wedge: broad at the engines, narrow in front. */
+const NARROW: Partial<Record<ShipModelType, number>> = { sith: 0.15 };
+const NOSE = 0.5;
+/** Behind the engines, where the brightest part of the flames ends. */
+const TAIL = -0.62;
+
+export type Point3 = [x: number, y: number, z: number];
+
+/** The corners of a box around every ship of a formation. */
+export function formationCorners(lead: ShipModelType, escorts: ShipModelType[]): Point3[] {
+  const ships = [
+    { type: lead, at: [0, 0, 0], size: LEAD_SIZE },
+    ...escorts.map((type, i) => ({ type, at: WING[i], size: ESCORT_SIZE })),
+  ];
+  return ships.flatMap(({ type, at, size }) => {
+    const [side, up] = REACH[type];
+    const ends = [
+      { z: TAIL, half: side },
+      { z: NOSE, half: NARROW[type] ?? side },
+    ];
+    return ends.flatMap(({ z, half }) =>
+      [-half, half].flatMap((x) =>
+        [-up, up].map((y): Point3 => [at[0] + x * size, at[1] + y * size, at[2] + z * size]),
+      ),
+    );
+  });
+}

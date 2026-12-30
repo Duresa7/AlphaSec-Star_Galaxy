@@ -6,10 +6,11 @@ import { crossfadeFrom } from '@/components/three/viewCrossfade';
 import type { Fleet, StarSystem } from '@/types';
 import { escortModels } from '@/utils/fleetComposition';
 import type { Resolved } from '../core/selection';
-import { radiusFilling } from './mapView';
+import { fitFleet, FLEET_DISTANCE, FLEET_SCALE, FLEET_TURN } from './fleetFit';
+import { framedView, radiusFilling } from './mapView';
 
 /** Where the camera ends up, as set by its framing of a place. */
-const ARRIVAL = { azimuth: 0.46, system: 24.5, fleet: 14 };
+const ARRIVAL = { azimuth: 0.46, system: 24.5 };
 
 /** Sizes its content to the screen once, so it stays put when the interface around it changes. */
 function Sized({
@@ -40,14 +41,32 @@ function SystemUpClose({ system }: { system: StarSystem }) {
   );
 }
 
+/** The share of the free area a lead ship is sized by. */
+const FLEET_SHARE = 0.5;
+
 function FleetUpClose({ fleet }: { fleet: Fleet }) {
   const escorts = useMemo(
     () => escortModels(fleet.composition ?? [], fleet.modelType),
     [fleet.composition, fleet.modelType],
   );
+  const lead = fleet.modelType;
+  const ref = useRef<THREE.Group>(null);
+  const fitted = useRef('');
+  useFrame(() => {
+    const view = framedView();
+    const key = [lead, ...escorts, ...Object.values(view.sight), view.pixelsPerUnit].join();
+    if (!ref.current || fitted.current === key) return;
+    fitted.current = key;
+    const radius = radiusFilling(FLEET_SHARE, FLEET_DISTANCE);
+    const { scale, position } = fitFleet({ lead, escorts, radius, ...view });
+    ref.current.scale.setScalar(scale);
+    ref.current.position.copy(position);
+  });
   return (
-    <group rotation={[0, ARRIVAL.azimuth + Math.PI + 0.75, 0]} scale={0.38}>
-      <Formation lead={fleet.modelType} escorts={escorts} />
+    <group ref={ref}>
+      <group rotation={[0, FLEET_TURN, 0]} scale={FLEET_SCALE}>
+        <Formation lead={lead} escorts={escorts} />
+      </group>
     </group>
   );
 }
@@ -65,9 +84,7 @@ export function CloseUp({ resolved }: { resolved: Resolved }) {
   if (resolved.kind === 'fleet') {
     return (
       <group position={resolved.fleet.position}>
-        <Sized share={0.5} distance={ARRIVAL.fleet}>
-          <FleetUpClose fleet={resolved.fleet} />
-        </Sized>
+        <FleetUpClose fleet={resolved.fleet} />
       </group>
     );
   }

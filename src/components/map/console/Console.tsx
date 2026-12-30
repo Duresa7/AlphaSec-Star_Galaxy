@@ -124,6 +124,8 @@ import './console.css';
 type Station = 'target' | 'navigate' | 'factions' | 'display' | 'build' | 'ship';
 
 const DESK = 318;
+/** The part of the desk that stands out into the view. */
+const LIP = 24;
 
 const TOUR: TourStep[] = [
   {
@@ -184,7 +186,10 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
     cancelPlacing({ inSight: true });
   };
 
-  useInsets({ left: 0, right: 0, top: phone ? 60 : 56, bottom: phone ? 380 : DESK - 24 }, false);
+  useInsets(
+    { left: 0, right: 0, top: phone ? 60 : 56, bottom: (phone ? 404 : DESK) - LIP, lip: LIP },
+    false,
+  );
 
   useMapHandlers({
     dragMarkers: false,

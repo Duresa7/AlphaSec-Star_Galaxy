@@ -27,14 +27,14 @@ export const useIsPhone = () =>
  * is set and those edges change. Otherwise it waits until the camera next sets off somewhere, so
  * that hiding the interface or changing its look leaves the galaxy where it was.
  */
-export function useInsets({ left, right, top, bottom }: Insets, shift: boolean) {
+export function useInsets({ left, right, top, bottom, lip }: Insets, shift: boolean) {
   const last = useRef('');
   useLayoutEffect(() => {
-    mapView.insets = { left, right, top, bottom };
+    mapView.insets = { left, right, top, bottom, lip };
     const edges = [left, right, top, bottom].join();
     if (shift && last.current && last.current !== edges) reframe();
     last.current = edges;
-  }, [left, right, top, bottom, shift]);
+  }, [left, right, top, bottom, lip, shift]);
 }
 
 const typing = (target: EventTarget | null) =>
