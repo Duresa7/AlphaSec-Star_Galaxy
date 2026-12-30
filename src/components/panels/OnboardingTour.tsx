@@ -31,16 +31,16 @@ function buildTourSteps(isAdmin: boolean): TourStep[] {
       target: '[data-tour="galaxy-canvas"]',
       title: 'The Galaxy Map',
       content:
-        'This is your interactive galaxy. Pan by dragging, zoom with the scroll wheel, and click any star system to inspect it.',
+        'This is your interactive galaxy. Pan by dragging, zoom with the scroll wheel, and click any planet or fleet to inspect it.',
       placement: 'center' as const,
       skipBeacon: true,
-      data: { hint: 'Try clicking a star system after the tour' },
+      data: { hint: 'Try clicking a planet after the tour' },
     },
     {
       target: '[data-tour="icon-rail"]',
       title: 'Command Modules',
       content:
-        'These icons open different panels: Search lets you find systems by name, Galaxy Overview shows faction stats, and Map Controls toggles map layers.',
+        'These icons open different panels: Search finds planets, systems and fleets by name, Galaxy Overview shows faction stats, and Timeline shows the current year.',
       placement: 'right' as const,
       skipBeacon: true,
     },
@@ -48,8 +48,8 @@ function buildTourSteps(isAdmin: boolean): TourStep[] {
       target: '[data-tour="bottom-action-bar"]',
       title: 'Map Controls',
       content: isAdmin
-        ? 'Toggle system labels, fleet markers, and faction filters. As an admin, you can also create new star systems and fleets.'
-        : 'Toggle system labels, fleet markers, and filter the map by faction.',
+        ? 'Toggle map labels, fleet markers, and faction filters. As an admin, you can also create new planets and fleets.'
+        : 'Toggle map labels, fleet markers, and filter the map by faction.',
       placement: 'top' as const,
       skipBeacon: true,
     },
@@ -74,7 +74,7 @@ function WelcomeModal({ onStart, onSkip }: { onStart: () => void; onSkip: () => 
     },
     {
       title: 'What You Can Do',
-      body: 'Explore star systems, inspect planets, track fleet movements, search the galaxy, and view faction territories across the timeline.',
+      body: 'Explore planets, track fleet movements, search the galaxy, and view faction territories across the timeline.',
     },
     {
       title: 'Quick Tour',

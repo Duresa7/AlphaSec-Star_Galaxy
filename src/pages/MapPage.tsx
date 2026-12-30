@@ -34,6 +34,7 @@ import { useRole } from '@/hooks/useRole';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { dbToFleet, dbToSystem, type DbFleet, type DbSystem } from '@/data/supabaseStorage';
 import { getUserIdentity } from '@/utils/getUserIdentity';
+import { getOpenPlanet } from '@/utils/places';
 
 const TOUR_STORAGE_KEY = 'onboarding_tour_completed';
 
@@ -173,6 +174,8 @@ function drawTitleToCanvas(
 
 export function MapPage() {
   const viewMode = useGalaxySelectionStore((s) => s.viewMode);
+  const selectedSystemId = useGalaxySelectionStore((s) => s.selectedSystemId);
+  const selectedPlanetId = useGalaxySelectionStore((s) => s.selectedPlanetId);
   const setSelectedSystem = useGalaxySelectionStore((s) => s.setSelectedSystem);
   const setSelectedFleet = useGalaxySelectionStore((s) => s.setSelectedFleet);
   const requestCameraReset = useGalaxySelectionStore((s) => s.requestCameraReset);
@@ -189,8 +192,15 @@ export function MapPage() {
   const [tourRunning, setTourRunning] = useState(false);
   const [tourReady, setTourReady] = useState(false);
   const factionRefreshTimeoutRef = useRef<number | null>(null);
-  const viewLabel =
-    viewMode === 'topdown' ? 'Galaxy Map' : viewMode === 'system' ? 'Planet View' : 'Fleet View';
+  const isSystemItself = useGalaxyDataStore((s) => {
+    const system = s.systems.find((sys) => sys.id === selectedSystemId);
+    return system !== undefined && getOpenPlanet(system, selectedPlanetId) === null;
+  });
+  const viewLabel = {
+    topdown: 'Galaxy Map',
+    system: isSystemItself ? 'System View' : 'Planet View',
+    fleet: 'Fleet View',
+  }[viewMode];
 
   const handleDownloadMap = useCallback(() => {
     const canvas = document.querySelector('canvas');

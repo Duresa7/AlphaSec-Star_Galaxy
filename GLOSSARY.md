@@ -4,6 +4,21 @@ An interactive map of a star galaxy: star systems, their planets and the fleets 
 
 ## Galaxy map
 
+**System**:
+A point on the galaxy map that holds one or more planets.
+_Avoid_: location, star system, LOC
+
+**Planet**:
+A world inside a system. A system holding one planet of the same name is a single place and is called a planet everywhere: in search, titles, tooltips and the tour. Say "system" only when it differs from its planets, by holding several or by having another name.
+_Avoid_: PLN, world
+
+**Fleet**:
+A named group of ships with its own position on the galaxy map.
+_Avoid_: FLT
+
+**Planet View**, **System View**, **Fleet View**:
+The close-up opened from the galaxy map, named after what is open. System View is for a system that differs from its planets, with no planet picked yet.
+
 **Marker Size**:
 How large a system or fleet is drawn on the galaxy map, from 0.5 to 6. Set per system or fleet; a system without one takes a default from its importance.
 _Avoid_: planet size, scale

@@ -5,6 +5,13 @@ import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import type { SearchResult } from '@/types';
+import { searchPlaces } from '@/utils/searchPlaces';
+
+const RESULT_LABELS: Record<SearchResult['type'], string> = {
+  system: 'System',
+  planet: 'Planet',
+  fleet: 'Fleet',
+};
 
 export function SearchBar() {
   const searchQuery = useGalaxyUIStore((s) => s.searchQuery);
@@ -19,38 +26,10 @@ export function SearchBar() {
 
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
-  const searchResults = useMemo(() => {
-    const query = searchQuery.toLowerCase().trim();
-    if (!query || query.length < 2) return [];
-
-    const results: SearchResult[] = [];
-
-    systems.forEach((system) => {
-      if (system.name.toLowerCase().includes(query)) {
-        results.push({ type: 'system', id: system.id, name: system.name });
-      }
-
-      system.planets.forEach((planet) => {
-        if (planet.name.toLowerCase().includes(query)) {
-          results.push({
-            type: 'planet',
-            id: planet.id,
-            name: planet.name,
-            parentName: system.name,
-            parentSystemId: system.id,
-          });
-        }
-      });
-    });
-
-    fleets.forEach((fleet) => {
-      if (fleet.name.toLowerCase().includes(query)) {
-        results.push({ type: 'fleet', id: fleet.id, name: fleet.name });
-      }
-    });
-
-    return results.slice(0, 10);
-  }, [searchQuery, systems, fleets]);
+  const searchResults = useMemo(
+    () => searchPlaces(searchQuery, systems, fleets),
+    [searchQuery, systems, fleets],
+  );
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -106,7 +85,7 @@ export function SearchBar() {
         <label className="holo-label holo-section-header mb-3 pointer-events-none">
           <span className="flex items-center gap-2">
             <Search className="w-4 h-4" style={{ opacity: 0.7 }} aria-hidden="true" />
-            Search Nav
+            Search
           </span>
         </label>
 
@@ -117,7 +96,7 @@ export function SearchBar() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onFocus={() => setIsSearchFocused(true)}
-            placeholder="System, planet, fleet..."
+            placeholder="Planet, system or fleet..."
             className="holo-input w-full py-2 text-[13px]"
             autoFocus
           />
@@ -149,7 +128,7 @@ export function SearchBar() {
                           : 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/30'
                     }`}
                   >
-                    {result.type === 'system' ? 'LOC' : result.type === 'fleet' ? 'FLT' : 'PLN'}
+                    {RESULT_LABELS[result.type]}
                   </span>
                   <div className="flex flex-col">
                     <span className="text-gray-100 text-[14px] font-medium holo-body-text">
