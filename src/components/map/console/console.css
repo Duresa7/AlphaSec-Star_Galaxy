@@ -693,6 +693,7 @@
 }
 
 .map-root .con-plate .p-faction-icon {
+  display: inline-block;
   width: 16px;
   height: 16px;
   margin-right: 3px;
