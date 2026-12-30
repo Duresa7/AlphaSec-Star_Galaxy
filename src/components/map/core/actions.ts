@@ -436,7 +436,9 @@ function applyFit(fleet: Fleet, draft: FleetDraft, { start, contested = [] }: Ed
 
 /**
  * Shares a planet out again after one share changed. Nobody drops off by sliding: the change stops
- * where the others still have a little. The planet goes to whoever now holds the most.
+ * where the others still have a little. The planet goes to whoever now holds the most, unless
+ * whoever controls it holds no share of it, as when it is contested. Then only an admin's own
+ * choice changes that.
  */
 export function setControl(planet: Planet, faction: string, value: number) {
   const current = Object.fromEntries(sharesOf(planet));
@@ -464,10 +466,12 @@ function shareOut(
   });
   const shares = Object.entries(next).filter((e): e is [string, number] => Boolean(e[1]));
   const factionControl = Object.fromEntries(shares);
-  // On a tie the planet stays with whoever has it.
   let faction = planet.faction;
-  for (const [id, share] of shares) {
-    if (share > (factionControl[faction] ?? 0)) faction = id;
+  if (faction in current) {
+    // On a tie the planet stays with whoever has it.
+    for (const [id, share] of shares) {
+      if (share > (factionControl[faction] ?? 0)) faction = id;
+    }
   }
   data().updatePlanetStats(planet.systemId, planet.id, { factionControl, faction });
 }

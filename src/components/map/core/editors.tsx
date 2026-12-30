@@ -87,6 +87,66 @@ export function ControlBars({ planet }: { planet: Planet }) {
   );
 }
 
+/**
+ * Picks who controls a planet and says how that can change. The shares stay as they are. Someone
+ * who holds less than another cannot be picked: the next change to a share would undo it.
+ */
+function ControllerSelect({
+  planet,
+  holders,
+}: {
+  planet: Planet;
+  holders: ReturnType<typeof useHolders>;
+}) {
+  const factions = useFactionStore((s) => s.factions);
+  const nameOfFaction = (id: string) =>
+    factions.find((f) => f.id === id)?.label ?? unknownFaction(id);
+  const most = Math.max(...holders.map((h) => h.share));
+  const shareOf = (id: string) => holders.find((h) => h.id === id)?.share;
+  const own = shareOf(planet.faction);
+  const name = nameOfFaction(planet.faction);
+  const ids = new Set([planet.faction, ...factions.map((f) => f.id), ...holders.map((h) => h.id)]);
+  const rank = new Map(factions.map((f, i) => [f.id, i]));
+  const choices = [...ids].sort(
+    (a, b) => (rank.get(a) ?? factions.length) - (rank.get(b) ?? factions.length),
+  );
+  return (
+    <>
+      <Field label="Controlled by">
+        {(id) => (
+          <select
+            id={id}
+            className="p-input"
+            value={planet.faction}
+            onChange={(e) => editPlanet(planet, { faction: e.target.value })}
+          >
+            {choices.map((choice) => {
+              const outranked = (shareOf(choice) ?? most) < most;
+              return (
+                <option
+                  key={choice}
+                  value={choice}
+                  disabled={outranked && choice !== planet.faction}
+                >
+                  {nameOfFaction(choice)}
+                  {outranked && ' (holds less)'}
+                </option>
+              );
+            })}
+          </select>
+        )}
+      </Field>
+      <p className="p-hint">
+        {own === undefined
+          ? `${name} holds no share. It keeps the planet until you pick someone else.`
+          : own < most
+            ? `${name} holds less than another. The next change to a share gives the planet to whoever holds the most.`
+            : 'Whoever holds the most controls the planet. A tie changes nothing.'}
+      </p>
+    </>
+  );
+}
+
 export function ControlEditor({ planet }: { planet: Planet }) {
   const factions = useFactionStore((s) => s.factions);
   // Keep the row order fixed while dragging, otherwise sliders swap places under the hand.
@@ -95,6 +155,7 @@ export function ControlEditor({ planet }: { planet: Planet }) {
   const alone = present.length === 1;
   return (
     <div className="p-control">
+      <ControllerSelect planet={planet} holders={present} />
       {present.map(({ id, label, share, color }) => (
         <div key={id} className="p-holder" style={{ ['--tone' as string]: color }}>
           <Slider
@@ -117,7 +178,6 @@ export function ControlEditor({ planet }: { planet: Planet }) {
           )}
         </div>
       ))}
-      <p className="p-hint">Whoever holds the most controls the planet.</p>
       {absent.length > 0 && (
         <select
           className="p-input"

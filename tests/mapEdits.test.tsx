@@ -669,6 +669,82 @@ describe.each(Object.entries(looks))('%s: control shares', (_, Look) => {
   });
 });
 
+describe.each(Object.entries(looks))('%s: who controls a shared planet', (_, Look) => {
+  const open = (faction: string, factionControl: Record<string, number>) => {
+    theirSystem({ faction, planets: [planet('p1', 'Vhal', { faction, factionControl })] });
+    choose({ kind: 'system', id: 'sys-1' }, true);
+    show(Look);
+    if (Look === (Modern as Look)) {
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Who controls it' }));
+    }
+  };
+  const halves = { galactic_republic: 50, sith_empire: 50 };
+  const held = () => system().planets[0];
+  const slide = (name: string, value: string) =>
+    fireEvent.change(screen.getByRole('slider', { name }), { target: { value } });
+  const add = (value: string) =>
+    fireEvent.change(screen.getByRole('combobox', { name: 'Add a faction to this planet' }), {
+      target: { value },
+    });
+  const takeOff = (name: string) =>
+    fireEvent.click(screen.getByRole('button', { name: `Remove ${name} from this planet` }));
+  const owner = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Controlled by' });
+  const pick = (value: string) => fireEvent.change(owner(), { target: { value } });
+
+  it('stays contested through every change to the shares', () => {
+    open('contested', halves);
+    slide('Sith Empire', '70');
+    expect(held()).toMatchObject({
+      faction: 'contested',
+      factionControl: { galactic_republic: 30, sith_empire: 70 },
+    });
+    add('hutt_cartel');
+    expect(held().factionControl).toHaveProperty('hutt_cartel', 10);
+    expect(held().faction).toBe('contested');
+    takeOff('Hutt Cartel');
+    takeOff('Galactic Republic');
+    expect(held()).toMatchObject({ faction: 'contested', factionControl: { sith_empire: 100 } });
+    // The marker on the map follows its planet.
+    expect(system().faction).toBe('contested');
+  });
+
+  it('goes to the owner an admin picks, and can be contested again', () => {
+    open('contested', halves);
+    expect(owner().value).toBe('contested');
+    pick('sith_empire');
+    expect(held()).toMatchObject({ faction: 'sith_empire', factionControl: halves });
+    // From here on the largest holder controls it.
+    slide('Galactic Republic', '60');
+    expect(held().faction).toBe('galactic_republic');
+    pick('contested');
+    expect(held()).toMatchObject({
+      faction: 'contested',
+      factionControl: { galactic_republic: 60, sith_empire: 40 },
+    });
+    slide('Sith Empire', '80');
+    expect(held().faction).toBe('contested');
+    expect(system().faction).toBe('contested');
+  });
+
+  it('says who controls the planet and why', () => {
+    open('contested', halves);
+    expect(screen.getByText(/Contested holds no share.*keeps the planet/)).toBeTruthy();
+    expect(screen.queryByText(/Whoever holds the most/)).toBeNull();
+    pick('sith_empire');
+    expect(screen.getByText(/Whoever holds the most controls the planet/)).toBeTruthy();
+    expect(screen.queryByText(/holds no share/)).toBeNull();
+  });
+
+  it('does not offer the planet to someone the next change would take it from', () => {
+    open('contested', { galactic_republic: 60, sith_empire: 40 });
+    const choice = (name: RegExp) =>
+      within(owner()).getByRole<HTMLOptionElement>('option', { name });
+    expect(choice(/Sith Empire/).disabled).toBe(true);
+    expect(choice(/Galactic Republic/).disabled).toBe(false);
+    expect(choice(/Hutt Cartel/).disabled).toBe(false);
+  });
+});
+
 describe('control shares', () => {
   it('rounds a small share to at least one percent', () => {
     const next = normalizeFactionControl({
