@@ -799,6 +799,8 @@ interface DbFaction {
   bar_color: string;
   sort_order: number;
   is_builtin: boolean;
+  /** Missing until the database has the update that adds it. */
+  icon?: string | null;
 }
 
 function dbToFactionConfig(row: DbFaction): FactionConfig {
@@ -809,7 +811,17 @@ function dbToFactionConfig(row: DbFaction): FactionConfig {
     barColor: row.bar_color,
     sortOrder: row.sort_order,
     isBuiltin: row.is_builtin,
+    icon: row.icon,
   };
+}
+
+/** The database has no place for icons yet, so nothing of what was sent has been stored. */
+export class IconsNotStoredError extends Error {}
+
+function factionError(error: { code?: string; message: string }) {
+  // Said by the API for a column it writes, and by the database for one it compares.
+  const missing = error.code === 'PGRST204' || error.code === '42703';
+  return missing && /\bicon\b/.test(error.message) ? new IconsNotStoredError(error.message) : error;
 }
 
 export async function loadFactions(): Promise<FactionConfig[]> {
@@ -829,26 +841,29 @@ export async function upsertFaction(faction: FactionConfig, userId: string): Pro
       sort_order: faction.sortOrder,
       is_builtin: faction.isBuiltin,
       created_by: userId,
+      // Only when there is one, so that a faction without can be stored in an older database.
+      ...(faction.icon ? { icon: faction.icon } : {}),
     },
     { onConflict: 'id' },
   );
   if (error) {
     logger.error('Failed to upsert faction:', error);
-    throw error;
+    throw factionError(error);
   }
 }
 
 type FactionFields = Partial<
-  Pick<FactionConfig, 'label' | 'markerColor' | 'barColor' | 'sortOrder'>
+  Pick<FactionConfig, 'label' | 'markerColor' | 'barColor' | 'icon' | 'sortOrder'>
 >;
 
-const factionColumns = ({ label, markerColor, barColor, sortOrder }: FactionFields) =>
+const factionColumns = ({ label, markerColor, barColor, icon, sortOrder }: FactionFields) =>
   Object.entries({
     label,
     marker_color: markerColor,
     bar_color: barColor,
+    icon,
     sort_order: sortOrder,
-  }).filter((column): column is [string, string | number] => column[1] !== undefined);
+  }).filter((column): column is [string, string | number | null] => column[1] !== undefined);
 
 /**
  * Writes only the given fields, and only while they still hold what is `expected`. Resolves to
@@ -864,11 +879,13 @@ export async function updateFactionInDb(
     .from('custom_factions')
     .update(Object.fromEntries(factionColumns(updates)))
     .eq('id', id);
-  for (const [column, value] of factionColumns(expected)) query = query.eq(column, value);
+  for (const [column, value] of factionColumns(expected)) {
+    query = value === null ? query.is(column, null) : query.eq(column, value);
+  }
   const { data, error } = await query.select('id').maybeSingle();
   if (error) {
     logger.error('Failed to update faction:', error);
-    throw error;
+    throw factionError(error);
   }
   return Boolean(data);
 }

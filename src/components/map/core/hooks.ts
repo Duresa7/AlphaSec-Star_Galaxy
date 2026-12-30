@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useIsPresent } from 'framer-motion';
 import { useRole } from '@/hooks/useRole';
+import { UNKNOWN_ICON } from '@/data/factionIcons';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
@@ -82,6 +83,7 @@ export function useFaction(id: string) {
       label: unknownFaction(id),
       markerColor: UNKNOWN_COLOR,
       barColor: UNKNOWN_COLOR,
+      icon: UNKNOWN_ICON.id,
     }
   );
 }

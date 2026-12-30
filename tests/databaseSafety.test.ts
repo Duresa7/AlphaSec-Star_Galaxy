@@ -94,6 +94,38 @@ it('accepts a built-in faction whose row was missing before the migration', asyn
   await db.exec('rollback');
 });
 
+it('adds a place for icons without touching a stored faction', async () => {
+  const file = readdirSync('supabase/migrations').find((f) => f.endsWith('add_faction_icon.sql'));
+  const sql = readFileSync(`supabase/migrations/${file}`, 'utf8');
+  const rows = async () =>
+    (await db.query<object>('select * from custom_factions order by id')).rows;
+  await db.exec('reset role; begin; alter table custom_factions drop column icon;');
+  try {
+    const before = await rows();
+    expect(before.length).toBeGreaterThan(4);
+    await db.exec(sql);
+    expect(await rows()).toEqual(before.map((row) => ({ ...row, icon: null })));
+    // Running it twice, as with the full schema file, does no harm.
+    await db.exec(sql);
+  } finally {
+    await db.exec('rollback');
+  }
+});
+
+it('keeps an icon when a tab with the released version of the map edits its faction', async () => {
+  await db.exec('begin');
+  await db.exec(`insert into custom_factions(id,label,marker_color,bar_color,icon)
+    values ('clans','Clans','red','red','mandalorian')`);
+  // What the server makes of the whole row that version sends.
+  await db.exec(`insert into custom_factions(id,label,marker_color,bar_color,sort_order,is_builtin,created_by)
+    values ('clans','Renamed','blue','blue',9,false,'${admin}') on conflict (id) do update set
+    id=excluded.id, label=excluded.label, marker_color=excluded.marker_color, bar_color=excluded.bar_color,
+    sort_order=excluded.sort_order, is_builtin=excluded.is_builtin, created_by=excluded.created_by`);
+  const { rows } = await db.query("select label, icon from custom_factions where id='clans'");
+  await db.exec('rollback');
+  expect(rows).toEqual([{ label: 'Renamed', icon: 'mandalorian' }]);
+});
+
 it('accepts every ship of the catalogue as a lead ship, and nothing else', async () => {
   const fly = (model: string) =>
     db.query("insert into custom_fleets(id,name,model_type) values ('ship','Ship',$1)", [model]);

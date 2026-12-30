@@ -408,6 +408,10 @@ create trigger custom_factions_updated_at
 alter table public.custom_fleets
   add column if not exists composition jsonb not null default '[]'::jsonb;
 
+-- Optional faction icon, by its name in the app. Null leaves it to the app.
+alter table public.custom_factions
+  add column if not exists icon text;
+
 -- Optional fleet commander metadata
 alter table public.custom_fleets
   add column if not exists commander text;

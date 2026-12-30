@@ -9,6 +9,7 @@ import {
   deleteFactionFromDb,
   logAction,
   getAuthenticatedUserId,
+  IconsNotStoredError,
 } from '@/data/supabaseStorage';
 import { logger } from '@/utils/logger';
 import { withTimeout } from '@/utils/withTimeout';
@@ -77,6 +78,8 @@ interface FactionStore {
   /** Resolves to false, with nothing changed, when the faction could not be shared. */
   createFaction: (config: Omit<FactionConfig, 'sortOrder' | 'isBuiltin'>) => Promise<boolean>;
   updateFaction: (id: string, updates: FactionUpdate) => Promise<boolean>;
+  /** False while the database has no place for icons. Found out by loading, or by trying. */
+  iconsStored: boolean;
   removalError: string | null;
   removingFaction: boolean;
   removeFaction: (id: string) => Promise<boolean>;
@@ -84,6 +87,12 @@ interface FactionStore {
 
 function buildMap(factions: FactionConfig[]): Map<string, FactionConfig> {
   return new Map(factions.map((f) => [f.id, f]));
+}
+
+/** An icon that was refused is worth its own message: trying again does not help. */
+function noteFailure(error: unknown) {
+  if (error instanceof IconsNotStoredError) useFactionStore.setState({ iconsStored: false });
+  logger.error('[factionStore] Failed to share faction:', error);
 }
 
 /** Factions are shared straight away, not with the rest of the map's unsaved changes. */
@@ -94,22 +103,24 @@ async function share(faction: FactionConfig): Promise<boolean> {
     await answered(upsertFaction(faction, uid));
     return true;
   } catch (error) {
-    logger.error('[factionStore] Failed to share faction:', error);
+    noteFailure(error);
     return false;
   }
 }
 
-type FactionUpdate = Partial<Pick<FactionConfig, 'label' | 'markerColor' | 'barColor'>>;
+type FactionUpdate = Partial<Pick<FactionConfig, 'label' | 'markerColor' | 'barColor' | 'icon'>>;
 
 const holds = (faction: FactionConfig, parts: FactionUpdate) =>
-  Object.entries(parts).every(([key, value]) => faction[key as keyof FactionUpdate] === value);
+  Object.entries(parts).every(
+    ([key, value]) => (faction[key as keyof FactionUpdate] ?? null) === (value ?? null),
+  );
 
 /** Shares only the fields that were changed, and never over a newer version of them. */
 async function shareUpdate(before: FactionConfig, updates: FactionUpdate): Promise<boolean> {
   try {
     if (!(await getAuthenticatedUserId())) return false;
     const seen = Object.fromEntries(
-      Object.keys(updates).map((key) => [key, before[key as keyof FactionUpdate]]),
+      Object.keys(updates).map((key) => [key, before[key as keyof FactionUpdate] ?? null]),
     );
     if (await answered(updateFactionInDb(before.id, updates, seen))) return true;
     // A builtin can be missing from an older database. Anything else was changed or deleted.
@@ -122,7 +133,7 @@ async function shareUpdate(before: FactionConfig, updates: FactionUpdate): Promi
     const now = useFactionStore.getState().getFactionById(before.id);
     return now !== undefined && holds(now, updates);
   } catch (error) {
-    logger.error('[factionStore] Failed to share faction:', error);
+    noteFailure(error);
     return false;
   }
 }
@@ -143,6 +154,7 @@ export const useFactionStore = create<FactionStore>((set, get) => ({
       if (!merged.find((m) => m.id === f.id)) merged.push(f);
     }
     set({ factions: merged, _map: buildMap(merged) });
+    if (loaded.length) set({ iconsStored: loaded.some((f) => f.icon !== undefined) });
     useGalaxyUIStore.getState().syncFactionFilters(merged.map((f) => f.id));
   },
 
@@ -168,8 +180,8 @@ export const useFactionStore = create<FactionStore>((set, get) => ({
       shared = await answered(get().initializeFactions()).then(
         () => {
           const now = get()._map.get(faction.id);
-          const { label, markerColor, barColor } = faction;
-          return now !== undefined && holds(now, { label, markerColor, barColor });
+          const { label, markerColor, barColor, icon } = faction;
+          return now !== undefined && holds(now, { label, markerColor, barColor, icon });
         },
         () => false,
       );
@@ -200,6 +212,7 @@ export const useFactionStore = create<FactionStore>((set, get) => ({
     return false;
   },
 
+  iconsStored: true,
   removalError: null,
   removingFaction: false,
   removeFaction: async (id) => {

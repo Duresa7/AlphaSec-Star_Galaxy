@@ -10,6 +10,8 @@ export interface FactionConfig {
   label: string;
   markerColor: string;
   barColor: string;
+  /** One of `FACTION_ICONS`, or a newer one. Without it, the faction has the one it comes with. */
+  icon?: string | null;
   sortOrder: number;
   isBuiltin: boolean;
 }
@@ -307,7 +309,9 @@ export interface NewDrafts {
   fleet: FleetDraft | null;
 }
 
-export type FactionDraft = Pick<FactionConfig, 'label' | 'markerColor' | 'barColor'>;
+export interface FactionDraft extends Pick<FactionConfig, 'label' | 'markerColor' | 'barColor'> {
+  icon: string | null;
+}
 
 /** What was changed in a faction's form, and what each of those held when it was first touched. */
 export interface FactionEdits {

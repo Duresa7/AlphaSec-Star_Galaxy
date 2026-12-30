@@ -7,7 +7,8 @@ import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { frameListeners, mapView } from '../scene/mapView';
 import { switchLook, undoDeletion } from './actions';
 import { Dialog } from './Dialog';
-import { Dot, IconButton } from './fields';
+import { FactionIcon } from './FactionIcon';
+import { IconButton } from './fields';
 import { useFaction } from './hooks';
 import { LOOKS } from './look';
 import { factionOf, isCloseUp, markerIdOf, nameOf, type Resolved } from './selection';
@@ -134,13 +135,13 @@ export function ArrivalTitle({ resolved }: { resolved: Resolved | null }) {
   const faction = resolved ? factionOf(resolved) : '';
   // While it leaves, it keeps the words it had.
   if (arrived && (shown?.name !== name || shown.faction !== faction)) setShown({ name, faction });
-  const { label, barColor } = useFaction(shown?.faction ?? '');
+  const sign = useFaction(shown?.faction ?? '');
   return (
     <div className="map-arrival" data-open={arrived ? '' : undefined} aria-hidden="true">
       <strong>{shown?.name}</strong>
       <span>
-        <Dot color={barColor} />
-        {label}
+        <FactionIcon faction={sign} />
+        {sign.label}
       </span>
     </div>
   );

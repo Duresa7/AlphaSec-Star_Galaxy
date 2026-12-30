@@ -31,7 +31,6 @@ import {
 } from 'lucide-react';
 import type { FleetDraft, Placement, PlanetDraft } from '@/types';
 import { useRole } from '@/hooks/useRole';
-import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { leadModel } from '@/utils/fleetComposition';
@@ -78,8 +77,9 @@ import {
   ShipsEditor,
 } from '../core/editors';
 import { presetOf } from '../core/edits';
+import { FactionIcon, FactionSign } from '../core/FactionIcon';
 import { FactionManager } from '../core/FactionManager';
-import { Dot, FactionSelect, PanelHeading, Stepper, TextField } from '../core/fields';
+import { FactionSelect, PanelHeading, Stepper, TextField } from '../core/fields';
 import {
   isEditingFactions,
   useFaction,
@@ -535,7 +535,6 @@ function Navigate() {
   const setQuery = useGalaxyUIStore((s) => s.setSearchQuery);
   const systems = useGalaxyDataStore((s) => s.systems);
   const fleets = useGalaxyDataStore((s) => s.fleets);
-  const factions = useFactionStore((s) => s.factions);
   const { isAdmin: admin } = useRole();
   const searching = query.trim().length > 1;
   const hits = useMemo(() => {
@@ -584,7 +583,7 @@ function Navigate() {
               choose(hit.selection, true);
             }}
           >
-            <Dot color={factions.find((f) => f.id === hit.faction)?.barColor ?? '#808080'} />
+            <FactionSign id={hit.faction} />
             <span>
               {hit.name}
               <small>{hit.detail}</small>
@@ -634,6 +633,7 @@ function Factions({ admin }: { admin: boolean }) {
                 onClick={() => toggleFactionFilter(f.id)}
               >
                 <i aria-hidden="true" />
+                <FactionIcon faction={f} />
                 <span>
                   {f.label}
                   <small>
@@ -948,7 +948,7 @@ function Target({
       <Column>
         <PanelHeading focusKey={idOf(resolved)}>{nameOf(resolved)}</PanelHeading>
         <p className="con-id">
-          <Dot color={faction.barColor} />
+          <FactionIcon faction={faction} />
           <span>{faction.label}</span>
         </p>
         <p>{kind}</p>

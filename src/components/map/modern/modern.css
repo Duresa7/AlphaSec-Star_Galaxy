@@ -313,14 +313,9 @@
   cursor: pointer;
 }
 
-.mod-palette [cmdk-item] > .p-dot,
 .mod-palette [cmdk-item] > svg {
   width: 18px;
   height: 18px;
-}
-
-.mod-palette [cmdk-item] > .p-dot {
-  transform: scale(0.62);
 }
 
 .mod-palette [cmdk-item] > span:nth-child(2) {

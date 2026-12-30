@@ -2,14 +2,12 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Minus, Plus, X } from 'lucide-react';
 import { useFactionStore } from '@/store/factionStore';
 import { TOPDOWN_MARKER_MAX_SIZE, TOPDOWN_MARKER_MIN_SIZE } from '@/config/topDownMarkerConfig';
+import { FactionIcon } from './FactionIcon';
+import { useFaction } from './hooks';
 import { unknownFaction } from './text';
 import { useDraft, type Commit } from './useDraft';
 
 /* Small controls both looks and both builders use. They carry no layout of their own. */
-
-export function Dot({ color }: { color: string }) {
-  return <span className="p-dot" style={{ background: color }} aria-hidden="true" />;
-}
 
 export function IconButton({
   label,
@@ -60,7 +58,7 @@ export function Field({
   hint,
   children,
 }: {
-  label: string;
+  label: ReactNode;
   hint?: string;
   children: (id: string) => ReactNode;
 }) {
@@ -146,6 +144,16 @@ export function TextArea({
   );
 }
 
+/** A list of factions with the icon of the chosen one in the field. */
+export function Marked({ faction, children }: { faction: string; children: ReactNode }) {
+  return (
+    <div className="p-marked">
+      <FactionIcon faction={useFaction(faction)} />
+      {children}
+    </div>
+  );
+}
+
 export function FactionSelect({
   value,
   onChange,
@@ -159,22 +167,24 @@ export function FactionSelect({
   return (
     <Field label={label}>
       {(id) => (
-        <select
-          id={id}
-          className="p-input"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        >
-          {/* Without this the browser would show the first faction, which is not the one it has. */}
-          {!factions.some((f) => f.id === value) && (
-            <option value={value}>{unknownFaction(value)}</option>
-          )}
-          {factions.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.label}
-            </option>
-          ))}
-        </select>
+        <Marked faction={value}>
+          <select
+            id={id}
+            className="p-input"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+          >
+            {/* Without this the browser would show the first faction, which is not the one it has. */}
+            {!factions.some((f) => f.id === value) && (
+              <option value={value}>{unknownFaction(value)}</option>
+            )}
+            {factions.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.label}
+              </option>
+            ))}
+          </select>
+        </Marked>
       )}
     </Field>
   );
@@ -308,7 +318,7 @@ export function Slider({
   disabled,
   onChange,
 }: {
-  label: string;
+  label: ReactNode;
   value: number;
   min?: number;
   max?: number;

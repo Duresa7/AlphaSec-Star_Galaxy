@@ -3,6 +3,7 @@ import { Plus, X } from 'lucide-react';
 import type { Fleet, FleetShipEntry, Planet, StarSystem } from '@/types';
 import { PLANET_PRESETS, presetForPlanetType } from '@/config/planetPresets';
 import { CUSTOM_SHIP_CLASSES } from '@/constants/ships';
+import { UNKNOWN_ICON } from '@/data/factionIcons';
 import { shipCatalog, shipName } from '@/data/shipCatalog';
 import { useFactionStore } from '@/store/factionStore';
 import {
@@ -20,13 +21,14 @@ import { fleetMarkerSize, systemMarkerColor, systemMarkerSize } from '../scene/m
 import { designPlanet, outfitFleet, removeControl, setControl, setMarkerSize } from './actions';
 import type { Fact } from './describe';
 import { editFleet, editPlanet, presetOf } from './edits';
+import { FactionIcon } from './FactionIcon';
 import {
   ColorField,
-  Dot,
   FactionSelect,
   Field,
   IconButton,
   ListField,
+  Marked,
   MarkerSizeField,
   Slider,
   Stepper,
@@ -61,8 +63,12 @@ function useHolders(planet: Planet) {
   const factions = useFactionStore((s) => s.factions);
   return sharesOf(planet).map(([id, share]) => {
     const at = factions.findIndex((f) => f.id === id);
-    const { label, barColor } = factions[at] ?? { label: unknownFaction(id), barColor: '#808080' };
-    return { id, share, label, color: barColor, order: at < 0 ? factions.length : at };
+    const { label, barColor, icon } = factions[at] ?? {
+      label: unknownFaction(id),
+      barColor: '#808080',
+      icon: UNKNOWN_ICON.id,
+    };
+    return { id, share, label, icon, barColor, order: at < 0 ? factions.length : at };
   });
 }
 
@@ -71,16 +77,16 @@ export function ControlBars({ planet }: { planet: Planet }) {
   return (
     <div className="p-control">
       <div className="p-control-strip" aria-hidden="true">
-        {rows.map(({ id, share, color }) => (
-          <span key={id} style={{ flexGrow: share, background: color }} />
+        {rows.map(({ id, share, barColor }) => (
+          <span key={id} style={{ flexGrow: share, background: barColor }} />
         ))}
       </div>
       <ul>
-        {rows.map(({ id, share, label, color }) => (
-          <li key={id}>
-            <Dot color={color} />
-            <span>{label}</span>
-            <b>{share}%</b>
+        {rows.map((row) => (
+          <li key={row.id}>
+            <FactionIcon faction={row} />
+            <span>{row.label}</span>
+            <b>{row.share}%</b>
           </li>
         ))}
       </ul>
@@ -115,26 +121,28 @@ function ControllerSelect({
     <>
       <Field label="Controlled by">
         {(id) => (
-          <select
-            id={id}
-            className="p-input"
-            value={planet.faction}
-            onChange={(e) => editPlanet(planet, { faction: e.target.value })}
-          >
-            {choices.map((choice) => {
-              const outranked = (shareOf(choice) ?? most) < most;
-              return (
-                <option
-                  key={choice}
-                  value={choice}
-                  disabled={outranked && choice !== planet.faction}
-                >
-                  {nameOfFaction(choice)}
-                  {outranked && ' (holds less)'}
-                </option>
-              );
-            })}
-          </select>
+          <Marked faction={planet.faction}>
+            <select
+              id={id}
+              className="p-input"
+              value={planet.faction}
+              onChange={(e) => editPlanet(planet, { faction: e.target.value })}
+            >
+              {choices.map((choice) => {
+                const outranked = (shareOf(choice) ?? most) < most;
+                return (
+                  <option
+                    key={choice}
+                    value={choice}
+                    disabled={outranked && choice !== planet.faction}
+                  >
+                    {nameOfFaction(choice)}
+                    {outranked && ' (holds less)'}
+                  </option>
+                );
+              })}
+            </select>
+          </Marked>
         )}
       </Field>
       <p className="p-hint">
@@ -157,10 +165,15 @@ export function ControlEditor({ planet }: { planet: Planet }) {
   return (
     <div className="p-control">
       <ControllerSelect planet={planet} holders={present} />
-      {present.map(({ id, label, share, color }) => (
-        <div key={id} className="p-holder" style={{ ['--tone' as string]: color }}>
+      {present.map(({ id, label, share, icon, barColor }) => (
+        <div key={id} className="p-holder" style={{ ['--tone' as string]: barColor }}>
           <Slider
-            label={label}
+            label={
+              <>
+                <FactionIcon faction={{ id, icon, barColor }} />
+                {label}
+              </>
+            }
             min={SMALLEST_SHARE}
             max={largestShare(present.length)}
             step={1}

@@ -86,8 +86,9 @@ import {
   ShipList,
 } from '../core/editors';
 import { editFleet, editPlanet, presetOf } from '../core/edits';
+import { FactionIcon, FactionSign } from '../core/FactionIcon';
 import { FactionManager } from '../core/FactionManager';
-import { Dot, FactionSelect, IconButton, PanelHeading, Stepper, Switch } from '../core/fields';
+import { FactionSelect, IconButton, PanelHeading, Stepper, Switch } from '../core/fields';
 import {
   isEditingFactions,
   useFaction,
@@ -483,7 +484,7 @@ function QuickLook({ resolved, onOpen }: { resolved: Resolved; onOpen: () => voi
         </IconButton>
       </header>
       <p className="mod-by">
-        <Dot color={faction.barColor} />
+        <FactionIcon faction={faction} />
         <span>
           {faction.label}, {kind.charAt(0).toLowerCase() + kind.slice(1)}
         </span>
@@ -1004,7 +1005,7 @@ function Shown({ admin, onManage }: { admin: boolean; onManage: () => void }) {
           checked={ui.factionFilters[f.id] !== false}
           onChange={() => ui.toggleFactionFilter(f.id)}
         >
-          <Dot color={f.barColor} />
+          <FactionIcon faction={f} />
           <span>
             {f.label}
             <small>
@@ -1121,7 +1122,7 @@ function Palette({
     ...factions.map((f) => ({
       label: `${ui.factionFilters[f.id] === false ? 'Show' : 'Hide'} ${f.label}`,
       words: 'faction filter toggle',
-      icon: <Dot color={f.barColor} />,
+      icon: <FactionIcon faction={f} />,
       run: () => ui.toggleFactionFilter(f.id),
     })),
     {
@@ -1193,7 +1194,7 @@ function Palette({
                   choose(hit.selection, true);
                 }}
               >
-                <Dot color={factions.find((f) => f.id === hit.faction)?.barColor ?? '#808080'} />
+                <FactionSign id={hit.faction} />
                 <span>{hit.name}</span>
                 <small>{hit.detail}</small>
               </Command.Item>
@@ -1606,7 +1607,7 @@ function PlanetPanel({
         />
         <div className="mod-by">
           <span className="mod-faction">
-            <Dot color={faction.barColor} />
+            <FactionIcon faction={faction} />
             <span>{faction.label}</span>
           </span>
           <Inline
@@ -1704,7 +1705,7 @@ function FleetPanel({ fleet, admin }: { fleet: Fleet; admin: boolean }) {
         />
         <div className="mod-by">
           <span className="mod-faction">
-            <Dot color={faction.barColor} />
+            <FactionIcon faction={faction} />
             <span>{faction.label}</span>
           </span>
         </div>
@@ -1761,7 +1762,7 @@ function SystemPanel({ system }: { system: StarSystem }) {
         <PanelHeading focusKey={system.id}>{system.name}</PanelHeading>
         <div className="mod-by">
           <span className="mod-faction">
-            <Dot color={faction.barColor} />
+            <FactionIcon faction={faction} />
             <span>{faction.label}</span>
           </span>
         </div>

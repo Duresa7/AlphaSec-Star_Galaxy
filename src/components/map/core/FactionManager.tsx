@@ -1,22 +1,31 @@
 import { useEffect, useRef } from 'react';
 import { Pencil } from 'lucide-react';
 import type { FactionDraft, FactionEdits, FactionRequest } from '@/types';
+import { iconOf, isKnownIcon, suggestIcon } from '@/data/factionIcons';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { NEW_FACTION_ID } from './actions';
-import { ColorField, Dot, IconButton, TextField } from './fields';
+import { FactionIcon } from './FactionIcon';
+import { ColorField, IconButton, TextField } from './fields';
 import { useFactionStats } from './hooks';
+import { IconPicker } from './IconPicker';
 import { count } from './text';
 
-const FACTION_PARTS = ['label', 'markerColor', 'barColor'] as const;
+const FACTION_PARTS = ['label', 'icon', 'markerColor', 'barColor'] as const;
 const PART_WORDS = {
   label: 'the name',
+  icon: 'the icon',
   markerColor: 'the map marker colour',
   barColor: 'the colour of bars and text',
 };
 
-const NEW_FACTION: FactionDraft = { label: '', markerColor: '#4dd0e1', barColor: '#4dd0e1' };
+const NEW_FACTION: FactionDraft = {
+  label: '',
+  icon: null,
+  markerColor: '#4dd0e1',
+  barColor: '#4dd0e1',
+};
 
 const UNTOUCHED: FactionEdits = { edits: {}, seen: {} };
 
@@ -100,6 +109,7 @@ function FactionForm({
     FactionRequest | undefined;
   const busy = request?.state === 'busy';
   const removalError = useFactionStore((s) => s.removalError);
+  const iconsStored = useFactionStore((s) => s.iconsStored);
   const affected = useAffected(id ?? '');
 
   const draft = { ...initial, ...edits };
@@ -108,14 +118,22 @@ function FactionForm({
   const changed = FACTION_PARTS.filter((part) => part in edits && values[part] !== initial[part]);
   const clash = changed
     .filter((part) => seen[part] !== initial[part])
-    .map((part) => `Someone else changed ${PART_WORDS[part]} to ${initial[part]}.`)
+    .map((part) => {
+      const now = part === 'icon' ? iconOf({ id, icon: initial.icon }).name : initial[part];
+      return `Someone else changed ${PART_WORDS[part]} to ${now}.`;
+    })
     .join(' ');
   // A yes was given to what was shown then. If someone else changed the same thing since, ask anew.
   const asking = request && (busy || request.clash === clash) ? request.to : null;
   const failed = request?.state === 'failed' && asking !== null;
   const ask = (to: 'share' | 'delete') => setRequest(key, { to, clash, state: 'asked' });
 
-  const edit = (part: keyof FactionDraft, value: string) => {
+  // Someone who does not choose gets what suits the name, until there is a faction to have its own.
+  const suggested = id ? null : suggestIcon(label);
+  const icon = iconOf({ id, icon: draft.icon ?? suggested });
+  const iconRefused = failed && asking === 'share' && !iconsStored && changed.includes('icon');
+
+  const edit = (part: keyof FactionDraft, value: string | null) => {
     if (busy) return;
     const from = part in edits ? seen[part] : initial[part];
     const { [part]: _, ...rest } = edits;
@@ -126,11 +144,23 @@ function FactionForm({
     setRequest(key);
   };
 
+  /** Picking the icon it comes with is the same as picking none. */
+  const pickIcon = (next: string) =>
+    edit('icon', id && !initial.icon && next === iconOf({ id }).id ? null : next);
+
+  const create = async () => {
+    const { createFaction } = useFactionStore.getState();
+    const faction = { id: idOfNew(label), ...values };
+    if (values.icon || !iconsStored) return createFaction(faction);
+    if (await createFaction({ ...faction, icon: suggested })) return true;
+    // Nobody asked for the suggestion, so a database without room for it does not stop the rest.
+    return !useFactionStore.getState().iconsStored && createFaction(faction);
+  };
+
   const run = async (to: 'share' | 'delete') => {
     // Asked of the store, because the other look may have begun already.
     if (requestOf(key)?.state === 'busy') return;
-    const { createFaction, updateFaction, removeFaction, getFactionIds } =
-      useFactionStore.getState();
+    const { updateFaction, removeFaction, getFactionIds } = useFactionStore.getState();
     const { notify, syncFactionFilters } = useGalaxyUIStore.getState();
     const running: FactionRequest = { to, clash, state: 'busy' };
     setRequest(key, running);
@@ -139,7 +169,7 @@ function FactionForm({
         ? await removeFaction(id)
         : id
           ? await updateFaction(id, Object.fromEntries(changed.map((part) => [part, values[part]])))
-          : await createFaction({ id: idOfNew(label), ...values });
+          : await create();
     // Whoever asked for this has left, and it is nobody else's business.
     if (requestOf(key) !== running) return;
     if (!done) return setRequest(key, { ...running, state: 'failed' });
@@ -177,6 +207,25 @@ function FactionForm({
             onChange={(value) => edit('barColor', value)}
           />
         </div>
+        <IconPicker
+          icon={icon}
+          color={draft.barColor}
+          name={label}
+          note={
+            draft.icon && !isKnownIcon(draft.icon)
+              ? 'for now. It has a newer icon, which shows after a reload.'
+              : draft.icon || id
+                ? undefined
+                : 'suggested for this name'
+          }
+          warning={
+            iconsStored
+              ? undefined
+              : 'Icons can be saved once the map’s database has been updated. You can look around now.'
+          }
+          disabled={busy}
+          onPick={pickIcon}
+        />
       </fieldset>
       {clash && !busy && (
         <p className="p-error" role="alert">
@@ -186,8 +235,15 @@ function FactionForm({
       {failed && (
         <p className="p-error" role="alert">
           {(asking === 'delete' && removalError) ||
-            'Could not share this. Check your connection and try again.'}
+            (iconRefused
+              ? 'The icon cannot be saved yet, because the map’s database still needs an update. Nothing was shared, and everything you entered is still here.'
+              : 'Could not share this. Check your connection and try again.')}
         </p>
+      )}
+      {iconRefused && (
+        <button type="button" className="p-link" onClick={() => edit('icon', initial.icon)}>
+          Leave the icon out
+        </button>
       )}
       {asking ? (
         <div className="p-confirm" role="group" aria-label="Confirm">
@@ -288,7 +344,7 @@ export function FactionManager() {
         {stats.map((f) => (
           <li key={f.id}>
             <div className="p-faction-head">
-              <Dot color={f.barColor} />
+              <FactionIcon faction={f} />
               <span>{f.label}</span>
               {open !== f.id && (
                 <IconButton label={`Edit ${f.label}`} onClick={() => setOpen(f.id)}>
@@ -301,6 +357,7 @@ export function FactionManager() {
                 id={f.id}
                 initial={{
                   label: f.label,
+                  icon: f.icon ?? null,
                   markerColor: f.markerColor.toLowerCase(),
                   barColor: f.barColor.toLowerCase(),
                 }}
