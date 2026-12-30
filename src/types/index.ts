@@ -72,7 +72,7 @@ export interface Planet {
   appearance?: PlanetAppearance;
 }
 export interface StarSystem {
-  stored?: { updatedAt: string; planets: readonly object[] };
+  stored?: { createdBy?: string | null; updatedAt: string; planets: readonly object[] };
   id: string;
   name: string;
   position: THREE.Vector3;
@@ -96,7 +96,7 @@ export type GalaxyRegion =
   | 'outer_rim'
   | 'unknown_regions';
 export interface Fleet {
-  stored?: { updatedAt: string };
+  stored?: { createdBy?: string | null; updatedAt: string };
   id: string;
   name: string;
   faction: Faction;
@@ -289,6 +289,7 @@ export interface MapConflict {
   id: string;
   name: string;
   deleted: boolean;
+  collision?: boolean;
 }
 
 export interface PendingChange {

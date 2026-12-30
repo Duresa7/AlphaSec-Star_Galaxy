@@ -1,4 +1,5 @@
 import { MapConflictError } from './mapConflict';
+import { shipTotal } from '@/utils/fleetComposition';
 import { starSystems } from './galaxyData';
 import * as THREE from 'three';
 import { FunctionsHttpError } from '@supabase/supabase-js';
@@ -184,7 +185,7 @@ export function dbToSystem(row: DbSystem): StarSystem {
     id: row.id,
     name: row.name,
     position: new THREE.Vector3(row.position_x, row.position_y, row.position_z),
-    stored: { updatedAt: row.updated_at, planets: row.planets },
+    stored: { createdBy: row.created_by, updatedAt: row.updated_at, planets: row.planets },
     faction: planets[0]?.faction || 'neutral',
     starType: base?.starType ?? 'white',
     importance: base?.importance ?? 'minor',
@@ -205,8 +206,8 @@ export function dbToFleet(row: DbFleet): Fleet {
     name: row.name,
     position: new THREE.Vector3(row.position_x, row.position_y, row.position_z),
     faction: row.faction,
-    stored: { updatedAt: row.updated_at },
-    shipCount: row.ship_count,
+    stored: { createdBy: row.created_by, updatedAt: row.updated_at },
+    shipCount: shipTotal(composition, row.ship_count),
     modelType: row.model_type,
     markerSize: row.marker_size ?? undefined,
     commander: row.commander ?? undefined,
@@ -255,13 +256,23 @@ function serializeFleetForDb(fleet: Fleet, userId: string) {
     position_y: fleet.position.y,
     position_z: fleet.position.z,
     faction: fleet.faction,
-    ship_count: fleet.shipCount,
+    ship_count: shipTotal(fleet.composition, fleet.shipCount),
     model_type: fleet.modelType,
     marker_size: fleet.markerSize ?? null,
     commander: fleet.commander?.trim() || null,
     composition: fleet.composition ?? [],
     created_by: userId,
   };
+}
+
+// A retry must distinguish an absent row from a failed read. Never upsert a
+// draft, even when the last insert may have committed without a response.
+export async function findCreatedRow(kind: 'system' | 'fleet', id: string) {
+  const table = kind === 'system' ? 'custom_systems' : 'custom_fleets';
+  const { data, error } = await supabase.from(table).select('*').eq('id', id).maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  return kind === 'system' ? dbToSystem(data as DbSystem) : dbToFleet(data as DbFleet);
 }
 
 export async function loadCustomSystems(): Promise<StarSystem[]> {

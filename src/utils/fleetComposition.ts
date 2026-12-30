@@ -1,5 +1,12 @@
 import type { FleetShipEntry } from '@/types';
 
+// Older rows have a count but no manifest. Never infer zero just from loading one.
+export function shipTotal(entries: FleetShipEntry[] | undefined, fallback: number) {
+  if (!entries?.length || !entries.every((entry) => Number.isFinite(entry?.quantity)))
+    return fallback;
+  return entries.reduce((total, entry) => total + entry.quantity, 0);
+}
+
 export const CUSTOM_SHIP_QUANTITY_MIN = 1;
 export const CUSTOM_SHIP_QUANTITY_MAX = 999;
 

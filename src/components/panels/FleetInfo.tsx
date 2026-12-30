@@ -123,8 +123,7 @@ export function FleetInfo({ fleet, editable }: { fleet: Fleet; editable: boolean
         e.catalogId === catalogId ? { ...e, quantity: newQty } : e,
       );
     }
-    const newTotal = updated.reduce((sum, e) => sum + e.quantity, 0);
-    updateFleetStats(fleet.id, { composition: updated, shipCount: Math.max(newTotal, 1) });
+    updateFleetStats(fleet.id, { composition: updated });
   };
 
   const addCatalogEntry = () => {
@@ -149,8 +148,7 @@ export function FleetInfo({ fleet, editable }: { fleet: Fleet; editable: boolean
         },
       ];
     }
-    const newTotal = updated.reduce((sum, e) => sum + e.quantity, 0);
-    updateFleetStats(fleet.id, { composition: updated, shipCount: newTotal });
+    updateFleetStats(fleet.id, { composition: updated });
     setAddMode(null);
   };
 
@@ -162,8 +160,7 @@ export function FleetInfo({ fleet, editable }: { fleet: Fleet; editable: boolean
       shipClass: addCustomClass,
       quantityToAdd: addCustomQuantity,
     });
-    const newTotal = updated.reduce((sum, e) => sum + e.quantity, 0);
-    updateFleetStats(fleet.id, { composition: updated, shipCount: newTotal });
+    updateFleetStats(fleet.id, { composition: updated });
     setAddCustomName('');
     setAddCustomQuantity(CUSTOM_SHIP_QUANTITY_MIN);
     setAddMode(null);
@@ -239,7 +236,7 @@ export function FleetInfo({ fleet, editable }: { fleet: Fleet; editable: boolean
               label="Ships"
               value={`${fleet.shipCount} Vessels`}
               placeholder="10"
-              editable
+              editable={!composition?.length}
               editing={shipCountField.editing}
               draft={shipCountField.draft}
               onStartEdit={() => shipCountField.startEdit(String(fleet.shipCount))}

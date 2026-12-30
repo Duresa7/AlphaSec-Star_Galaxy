@@ -595,9 +595,11 @@ export function MapPage() {
         >
           <p>
             {conflict.name}{' '}
-            {conflict.deleted
-              ? 'was deleted remotely. Saving cannot restore it.'
-              : 'changed remotely. Keeping your draft will overwrite the shared version on the next save.'}
+            {conflict.collision
+              ? 'has the same ID as a shared item. Download your draft before using the shared version.'
+              : conflict.deleted
+                ? 'was deleted remotely. Saving cannot restore it.'
+                : 'changed remotely. Keeping your draft will overwrite the shared version on the next save.'}
           </p>
           <button
             className="holo-button holo-button-sm"
@@ -605,7 +607,7 @@ export function MapPage() {
           >
             {conflict.deleted ? 'Accept deletion' : 'Use shared version'}
           </button>
-          {conflict.deleted ? (
+          {conflict.deleted || conflict.collision ? (
             <button
               className="holo-button holo-button-sm"
               onClick={() => {
