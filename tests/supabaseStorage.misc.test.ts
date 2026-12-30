@@ -171,11 +171,12 @@ describe('supabaseStorage misc behavior', () => {
     expect(mocks.customFactionsUpdateEq).toHaveBeenCalledWith('id', 'new_faction');
   });
 
-  it('deletes factions by id', async () => {
-    await deleteFactionFromDb('obsolete');
-
-    expect(mocks.customFactionsDelete).toHaveBeenCalledTimes(1);
-    expect(mocks.customFactionsDeleteEq).toHaveBeenCalledWith('id', 'obsolete');
+  it('never falls back to a standalone faction delete when the transaction is unavailable', async () => {
+    mocks.state.rpcError = { message: 'missing function' };
+    await expect(deleteFactionFromDb('obsolete')).rejects.toMatchObject({
+      message: 'missing function',
+    });
+    expect(mocks.customFactionsDelete).not.toHaveBeenCalled();
   });
 
   it('parses audit totals from rpc results and normalizes query input', async () => {

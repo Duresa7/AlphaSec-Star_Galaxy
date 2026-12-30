@@ -625,8 +625,7 @@ export async function loadFactions(): Promise<FactionConfig[]> {
     .select('*')
     .order('sort_order', { ascending: true });
   if (error) {
-    logger.error('Failed to load factions:', error);
-    return [];
+    throw error;
   }
   return (data as DbFaction[]).map(dbToFactionConfig);
 }
@@ -668,11 +667,9 @@ export async function updateFactionInDb(
   }
 }
 
-export async function deleteFactionFromDb(id: string): Promise<void> {
-  if (!supabaseConfigured) return;
-  const { error } = await supabase.from('custom_factions').delete().eq('id', id);
-  if (error) {
-    logger.error('Failed to delete faction:', error);
-    throw error;
-  }
+export async function deleteFactionFromDb(id: string) {
+  const { data, error } = await supabase.rpc('delete_faction_and_reassign', { p_id: id });
+  if (error) throw error;
+  const rows = data as { systems: DbSystem[]; fleets: DbFleet[] };
+  return { systems: rows.systems.map(dbToSystem), fleets: rows.fleets.map(dbToFleet) };
 }

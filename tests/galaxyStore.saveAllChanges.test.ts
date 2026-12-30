@@ -8,6 +8,7 @@ import {
 } from '../src/config/topDownMarkerConfig';
 
 const mocks = vi.hoisted(() => ({
+  deleteFactionFromDb: vi.fn<() => Promise<{ systems: StarSystem[]; fleets: Fleet[] }>>(),
   loadCustomSystems: vi.fn<() => Promise<StarSystem[]>>(async () => []),
   loadCustomFleets: vi.fn<() => Promise<Fleet[]>>(async () => []),
   insertCustomSystem: vi.fn(async (item: StarSystem) => item),
@@ -23,6 +24,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/data/supabaseStorage', () => ({
+  deleteFactionFromDb: mocks.deleteFactionFromDb,
   loadCustomSystems: mocks.loadCustomSystems,
   loadCustomFleets: mocks.loadCustomFleets,
   insertCustomSystem: mocks.insertCustomSystem,
@@ -46,6 +48,7 @@ vi.mock('@/lib/supabase', () => ({
   },
 }));
 
+import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '../src/store/galaxyDataStore';
 
 function deferred<T>() {
@@ -328,6 +331,46 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     get().resolveConflict(get().conflicts[0], 'remote');
     expect(get().fleets.some((f) => f.id === 'alpha')).toBe(false);
     expect(get().hasPendingChanges).toBe(false);
+  });
+
+  it('publishes faction removal and neutral shares together, preserving unrelated drafts', async () => {
+    const get = useGalaxyDataStore.getState;
+    const faction = {
+      id: 'custom',
+      isBuiltin: false,
+      sortOrder: 6,
+      label: 'Custom',
+      barColor: 'blue',
+      markerColor: 'blue',
+    };
+    useFactionStore.setState({ factions: [faction], _map: new Map([[faction.id, faction]]) });
+    const system = buildSystem('owned');
+    system.planets[0].faction = 'custom';
+    system.planets[0].factionControl = { custom: 60, neutral: 40 };
+    const fleet = { ...buildFleet('owned'), faction: 'custom' };
+    mocks.loadCustomSystems.mockResolvedValue([system]);
+    mocks.loadCustomFleets.mockResolvedValue([fleet]);
+    await get().initializeData();
+    get().setCurrentYear(411);
+    const result = deferred<{ systems: StarSystem[]; fleets: Fleet[] }>();
+    mocks.deleteFactionFromDb.mockReturnValueOnce(result.promise);
+    const deleting = useFactionStore.getState().removeFaction('custom');
+    expect(useFactionStore.getState().getFactionById('custom')).toBeDefined();
+    result.resolve({
+      systems: [buildSystem('owned')].map((s) => ({
+        ...s,
+        planets: [{ ...s.planets[0], factionControl: { neutral: 100 } }],
+      })),
+      fleets: [buildFleet('owned')],
+    });
+    expect(await deleting).toBe(true);
+    expect(useFactionStore.getState().getFactionById('custom')).toBeUndefined();
+    expect(get().currentYear).toBe(411);
+    await get().discardAllChanges();
+    expect(get().systems.find((s) => s.id === 'owned')?.planets[0].factionControl).toEqual({
+      neutral: 100,
+    });
+    expect(get().fleets.find((f) => f.id === 'owned')?.faction).toBe('neutral');
   });
 
   it('keeps failed entities dirty and clears successful entities', async () => {
