@@ -443,7 +443,8 @@ it('shares an icon that was changed after the answer to a new faction got lost',
   const faction = { id: 'moon', label: 'Moon', markerColor: '#111111', barColor: '#222222' };
   server.intercept = (request, go) => {
     if (request.table !== 'custom_factions') return go();
-    if (request.method !== 'GET') go();
+    if (request.method === 'GET') return { status: 400, body: { message: 'Not now' } };
+    go();
     throw new TypeError('Failed to fetch');
   };
   expect(await store().createFaction({ ...faction, icon: 'witches' })).toBe(false);
