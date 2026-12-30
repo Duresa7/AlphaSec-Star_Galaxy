@@ -1,5 +1,5 @@
 import type { Fleet, PendingChange, StarSystem } from '@/types';
-import { equalJSON, mergeWork } from './mapMerge';
+import { mergeWork, sameWork } from './mapMerge';
 
 export type Target = Pick<PendingChange, 'kind' | 'id'>;
 export type Value = StarSystem | Fleet | number | undefined;
@@ -11,7 +11,7 @@ export type Operation = {
   apply: (current: Value) => Value;
 };
 type Step = Target &
-  Operation & {
+  Omit<Operation, 'apply'> & {
     before: Value;
     after: Value;
     sequence: number;
@@ -25,20 +25,31 @@ export interface Draft extends Target {
   sequence: number;
 }
 
+const nameOf = (item: StarSystem | Fleet | number) =>
+  typeof item === 'number' ? 'Timeline' : item.name;
+
 export function matches(a: Target, b: Target) {
   return a.kind === b.kind && a.id === b.id;
 }
 
-export function summarize(draft: Draft): PendingChange | undefined {
+/**
+ * What there is to save. Nothing if it ends where it began, unless an earlier save got no answer:
+ * then the shared map can hold something else than it seems to.
+ */
+export function summarize(draft: Draft, uncertain = false): PendingChange | undefined {
   const { kind, id, before, after, steps } = draft;
-  const item = after ?? before;
-  if (item === undefined) return; // created and removed locally
+  if (!uncertain && sameWork(before, after)) return;
+  const item = after ?? before ?? steps[steps.length - 1].before;
+  if (item === undefined) return;
+  if (before === undefined && after === undefined) {
+    return { kind, id, change: 'deleted', name: nameOf(item), fields: [] };
+  }
   const change = before === undefined ? 'created' : after === undefined ? 'deleted' : 'edited';
   return {
     kind,
     id,
     change,
-    name: typeof item === 'number' ? 'Timeline' : item.name,
+    name: nameOf(item),
     fields: change === 'edited' ? [...new Set(steps.flatMap((step) => step.fields))] : [],
   };
 }
@@ -72,9 +83,9 @@ export class MapHistory {
     return [...groups.values()];
   }
 
-  record(target: Target, before: Value, operation: Operation) {
-    const after = operation.apply(before);
-    if (equalJSON(before, after)) return false;
+  record(target: Target, before: Value, { apply, ...operation }: Operation) {
+    const after = apply(before);
+    if (sameWork(before, after)) return false;
     const time = Date.now();
     const last = this.steps[this.steps.length - 1];
     // Repeated absolute values for the same control replace one another.
@@ -89,6 +100,8 @@ export class MapHistory {
     ) {
       before = last.before;
       this.steps.pop();
+      // Dragged back to where it was, so there is nothing to take back either.
+      if (sameWork(before, after)) return true;
     }
     this.steps.push({ ...target, ...operation, before, after, time, sequence: ++this.sequence });
     return true;
@@ -127,6 +140,26 @@ export class MapHistory {
   }
 
   /**
+   * This much of the work is shared by now, as it was sent. Something that was taken back while no
+   * answer came was sent all the same, so that is still to be done.
+   */
+  settle({ steps, after: sent, sequence, ...target }: Draft) {
+    const own = this.steps.filter((step) => matches(step, target));
+    const later = own.filter((step) => step.sequence > sequence);
+    const early = own.filter((step) => step.sequence <= sequence);
+    const last = early[early.length - 1];
+    const now = later.length ? later[0].before : last?.after;
+    const takenBack = own.length > 0 && !sameWork(now, sent);
+    this.forget(target, sequence);
+    if (!takenBack) return;
+    const fields = steps.flatMap((step) => step.fields);
+    const { kind, id } = target;
+    const at = last?.sequence ?? sequence;
+    this.steps.push({ kind, id, fields, before: sent, after: now, sequence: at, time: 0 });
+    this.steps.sort((a, b) => a.sequence - b.sequence);
+  }
+
+  /**
    * Puts the work on one item on top of this version. Every step then shows what the work up to
    * there comes to, and one that no longer makes a difference is gone.
    */
@@ -137,17 +170,12 @@ export class MapHistory {
     const base = own[0].before;
     let before = theirs;
     const moved = new Map<Step, Step[]>();
-    own.forEach((step, i) => {
-      const steps = own.slice(0, i + 1).map(({ fields, planetId, apply }) => ({
-        fields,
-        planetId,
-        apply: (system: StarSystem) => apply(system) as StarSystem,
-      }));
-      const after = mergeWork<Value>(base, step.after, theirs, steps);
-      const same = equalJSON(before, after);
+    for (const step of own) {
+      const after = mergeWork<Value>(base, step.after, theirs).value;
+      const same = sameWork(before, after);
       moved.set(step, same ? [] : [{ ...step, before, after }]);
       before = after;
-    });
+    }
     this.steps = this.steps.flatMap((step) => moved.get(step) ?? step);
   }
 

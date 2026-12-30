@@ -41,6 +41,7 @@ const buildFleet = (id: string): Fleet => ({
 
 describe('useGalaxyDataStore.updateFleetStats commander updates', () => {
   beforeEach(() => {
+    useGalaxyDataStore.getState().forgetChanges();
     useGalaxyDataStore.setState({
       fleets: [buildFleet('fleet-1')],
       dirtyFleetIds: new Set<string>(),

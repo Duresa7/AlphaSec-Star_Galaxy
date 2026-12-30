@@ -32,7 +32,6 @@ vi.mock('@/data/supabaseStorage', () => ({
   loadCustomFleets: mocks.loadCustomFleets,
   loadMapRow: mocks.loadMapRow,
   mayEditMap: async () => true,
-  wasDeleted: async () => false,
   insertCustomSystem: mocks.insertCustomSystem,
   saveSystem: mocks.saveSystem,
   deleteCustomSystem: mocks.deleteCustomSystem,

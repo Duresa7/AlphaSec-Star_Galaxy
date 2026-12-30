@@ -44,7 +44,6 @@ import {
   outfitFleet,
   previewMarkerMove,
   remove,
-  setControl,
   setDown,
   startMoving,
 } from '../src/components/map/core/actions';
@@ -422,7 +421,7 @@ describe('keeping your own work after someone else saved', () => {
     theirFleet({ composition: [ship('Valor', 12), ship('D', 4), ship('C', 20)] });
     show(Modern);
     expect(screen.getByText(/puts your changes on top/)).toBeTruthy();
-    expect(screen.queryByText(/whole ship list/)).toBeNull();
+    expect(screen.queryByText(/replaces their/)).toBeNull();
     keep();
     expect(list()).toEqual([['Valor', 13], ['C', 20], ['E', 2]]); // prettier-ignore
     expect(fleet().shipCount).toBe(35);
@@ -440,7 +439,7 @@ describe('keeping your own work after someone else saved', () => {
       choose({ kind: 'fleet', id: 'fleet-1' }, true);
       show(Look);
       theirFleet({ composition: [...twice, ship('C', 20)] });
-      expect(screen.getByText(/your whole ship list replaces theirs/)).toBeTruthy();
+      expect(screen.getByText(/^Keeping yours replaces their ships, .*, with .*\./)).toBeTruthy();
       keep();
       expect(list()).toEqual([['Wasp', 9], ['Wasp', 3]]); // prettier-ignore
     },
@@ -452,7 +451,7 @@ describe('keeping your own work after someone else saved', () => {
     editFleet(fleet(), { commander: 'Mine' });
     theirFleet({ composition: [...twice, ship('C', 20)] });
     show(Modern);
-    expect(screen.queryByText(/whole ship list/)).toBeNull();
+    expect(screen.queryByText(/replaces their/)).toBeNull();
     keep();
     expect(list()).toHaveLength(3);
   });
@@ -464,57 +463,6 @@ describe('keeping your own work after someone else saved', () => {
     theirSystem(tags('A', 'B', 'B', 'Theirs'));
     keep();
     expect(system().planets[0].notable).toEqual(['A', 'B', 'Theirs', 'Mine']);
-  });
-
-  it('leaves the choice of who controls a planet to whoever made it', () => {
-    const held = (faction: string, sith: number) => ({
-      planets: [
-        planet('p1', 'Vhal', {
-          faction,
-          factionControl: { sith_empire: sith, neutral: 100 - sith },
-        }),
-      ],
-    });
-    theirSystem(held('sith_empire', 65));
-    act(() => setControl(system().planets[0], 'neutral', 30));
-    theirSystem(held('contested', 65));
-    keep();
-    expect(system().planets[0]).toMatchObject({
-      faction: 'contested',
-      factionControl: { sith_empire: 70, neutral: 30 },
-    });
-    // Without such a choice the planet goes to whoever holds the most by now.
-    act(() => data().revertChange('system', 'sys-1'));
-    theirSystem(held('sith_empire', 65));
-    act(() => setControl(system().planets[0], 'hutt_cartel', 45));
-    expect(system().planets[0].faction).toBe('hutt_cartel');
-    theirSystem(held('sith_empire', 95));
-    keep();
-    expect(system().planets[0]).toMatchObject({
-      faction: 'sith_empire',
-      factionControl: { sith_empire: 52, neutral: 3, hutt_cartel: 45 },
-    });
-  });
-
-  it('keeps a controller that was picked after the shares had moved the planet', () => {
-    const held = (faction: string, sith: number) => ({
-      planets: [
-        planet('p1', 'Vhal', {
-          faction,
-          factionControl: { sith_empire: sith, neutral: 100 - sith },
-        }),
-      ],
-    });
-    theirSystem(held('sith_empire', 65));
-    act(() => setControl(system().planets[0], 'neutral', 70));
-    expect(system().planets[0].faction).toBe('neutral');
-    editPlanet(system().planets[0], { faction: 'sith_empire' });
-    theirSystem(held('sith_empire', 60));
-    keep();
-    expect(system().planets[0]).toMatchObject({
-      faction: 'sith_empire',
-      factionControl: { sith_empire: 30, neutral: 70 },
-    });
   });
 
   it('does not put back a value that was changed and changed back', () => {

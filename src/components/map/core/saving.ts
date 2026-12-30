@@ -1,8 +1,10 @@
 import { useMemo, type MouseEvent } from 'react';
-import type { MapConflict, PendingChange } from '@/types';
+import type { Clash, Fleet, Holding, MapConflict, PendingChange } from '@/types';
+import { useFactionStore } from '@/store/factionStore';
 import { SESSION_ERROR, useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { askToDiscard } from './actions';
-import { count } from './text';
+import { sharesOf } from '@/utils/factionControl';
+import { count, unknownFaction } from './text';
 
 const FIELD_WORDS: Record<string, string> = {
   position: 'position',
@@ -73,7 +75,47 @@ function downloadDraft({ kind, id, name, savedCopy }: MapConflict) {
   URL.revokeObjectURL(link.href);
 }
 
-/** The four ways a shared map can disagree with someone's own changes. */
+const AT_MOST = 3;
+
+const first = (items: string[]) =>
+  items.length > AT_MOST
+    ? `${items.slice(0, AT_MOST - 1).join(', ')} and ${items.length - AT_MOST + 1} more`
+    : items.join(', ');
+
+function describeHolding(holding: Holding, inControl = '') {
+  const { getFactionById } = useFactionStore.getState();
+  const nameOf = (id: string) => getFactionById(id)?.label ?? unknownFaction(id);
+  const shares = sharesOf(holding).map(([id, share]) => `${nameOf(id)} ${share}%`);
+  return `${nameOf(holding.faction)}${inControl} (${first(shares) || 'no shares'})`;
+}
+
+function describeShips({ composition = [], shipCount }: Pick<Fleet, 'composition' | 'shipCount'>) {
+  if (!composition.length) {
+    return shipCount ? `${count(shipCount, 'ship')} without a list` : 'no ships';
+  }
+  const ships = composition.map(
+    ({ name, catalogId, quantity }) =>
+      `${Number.isFinite(quantity) ? quantity : 'an unknown number of'} ${name || catalogId}`,
+  );
+  return `${first(ships)} (${count(shipCount, 'ship')})`;
+}
+
+/**
+ * What keeping one's own does to something that only one of two people can have decided. A small
+ * screen cuts a long question off, so the first words already say what is lost.
+ */
+function describeClash(clash: Clash) {
+  if (clash.about === 'look') {
+    return `Keeping yours replaces the new look they gave ${clash.planet}.`;
+  }
+  if (clash.about === 'ships') {
+    return `Keeping yours replaces their ships, ${describeShips(clash.theirs)}, with ${describeShips(clash.mine)}.`;
+  }
+  const { planet, mine, theirs } = clash;
+  return `Keeping yours puts ${describeHolding(mine, ` in control of ${planet}`)} instead of ${describeHolding(theirs)}.`;
+}
+
+/** The ways a shared map can disagree with someone's own changes. */
 function describeConflict(conflict: MapConflict, deleting: boolean) {
   const { resolveConflict } = useGalaxyDataStore.getState();
   const name = changeName(conflict);
@@ -102,6 +144,14 @@ function describeConflict(conflict: MapConflict, deleting: boolean) {
       actions: [keepCopy, theirs('Let it go', true)],
     };
   }
+  if (conflict.unsure) {
+    return {
+      title: `${name} may have been saved already`,
+      detail:
+        'The last try got no answer, and it is not on the shared map now. Either it never arrived, or someone deleted it since. Place it again only if it should be there.',
+      actions: [keepCopy, theirs('Leave it out'), mine('Place it again')],
+    };
+  }
   if (deleting) {
     return {
       title: `Someone else changed ${name}, which you deleted`,
@@ -111,8 +161,8 @@ function describeConflict(conflict: MapConflict, deleting: boolean) {
   }
   return {
     title: `Someone else also changed ${name}`,
-    detail: conflict.shipsClash
-      ? 'Some ships in its list cannot be told apart. If you keep yours, your whole ship list replaces theirs.'
+    detail: conflict.clashes?.length
+      ? `${conflict.clashes.map(describeClash).join(' ')} Any other changes of yours go on top of theirs.`
       : 'Keeping yours puts your changes on top of their newer version.',
     actions: [theirs('Use theirs'), mine('Keep mine')],
   };

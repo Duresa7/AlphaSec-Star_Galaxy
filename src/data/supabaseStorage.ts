@@ -1,4 +1,5 @@
 import { MapConflictError, UnreadableListError } from './mapConflict';
+import { equalJSON } from '@/utils/equalJSON';
 import { shipTotal } from '@/utils/fleetComposition';
 import { starSystems } from './galaxyData';
 import * as THREE from 'three';
@@ -155,6 +156,16 @@ export interface DbFleet {
   created_by: string | null;
 }
 
+/** Old rows can hold a share as text, or one that is no share at all. */
+const readShares = ({ factionControl }: Partial<DbPlanet>): Planet['factionControl'] =>
+  factionControl && typeof factionControl === 'object'
+    ? Object.fromEntries(
+        Object.entries(factionControl)
+          .map(([id, share]): [string, number] => [id, Number(share)])
+          .filter(([, share]) => Number.isFinite(share) && share > 0),
+      )
+    : undefined;
+
 /** The map wrote this for a planet nobody had described. Only exactly this counts as no record. */
 const isDefaultRecord = (text: unknown, name: string) =>
   typeof text === 'string' && text.trim() === `Custom planet: ${name}`.trim();
@@ -201,7 +212,7 @@ export function dbToSystem(row: DbSystem): StarSystem {
       notable: sanitizeStringArray(p.notable),
       nativeInhabitants: sanitizeText(p.nativeInhabitants),
       systemId: row.id,
-      factionControl: p.factionControl,
+      factionControl: readShares(p),
       customColor: sanitizeWord(p.customColor),
       customType: sanitizeWord(p.customType),
       appearance: sanitizeAppearance(p.appearance),
@@ -397,18 +408,6 @@ export async function mayEditMap() {
   return role === 'admin' || role === 'bossman';
 }
 
-/** Whether the history of the map says that this was deleted. */
-export async function wasDeleted(kind: 'system' | 'fleet', id: string) {
-  const { data, error } = await supabase
-    .from('audit_logs')
-    .select('id')
-    .eq('action', `${kind}_deleted`)
-    .eq('entity_id', id)
-    .limit(1);
-  if (error) throw error;
-  return data.length > 0;
-}
-
 type MapTable = 'custom_systems' | 'custom_fleets' | 'custom_factions';
 
 /** The server cuts a longer answer off at this many rows, without saying so. */
@@ -480,9 +479,7 @@ export async function loadCustomSystems(): Promise<StarSystem[]> {
 function changes(next: object, previous: object) {
   const before = new Map(Object.entries(previous));
   return Object.fromEntries(
-    Object.entries(next).filter(
-      ([key, value]) => JSON.stringify(value) !== JSON.stringify(before.get(key)),
-    ),
+    Object.entries(next).filter(([key, value]) => !equalJSON(value, before.get(key))),
   );
 }
 
@@ -592,10 +589,33 @@ export async function insertCustomFleet(fleet: Fleet, userId: string) {
   return dbToFleet(confirmed<DbFleet>(result));
 }
 
+/** Every ship as it is stored, with another number if it was given one. */
+function storedShips(ships: FleetShipEntry[], raw: FleetShipEntry[]): object[] {
+  const left = raw.filter(Boolean).map((stored) => ({ stored, read: readShip(stored) }));
+  const take = (fits: (read: FleetShipEntry) => boolean) => {
+    const at = left.findIndex(({ read }) => fits(read));
+    return at < 0 ? undefined : left.splice(at, 1)[0].stored;
+  };
+  // The unchanged ones first, so that a changed one is not taken for them.
+  const same = ships.map((ship) => take((read) => JSON.stringify(read) === JSON.stringify(ship)));
+  return ships.map((ship, i) => {
+    const { quantity } = ship;
+    const alike = (read: FleetShipEntry) =>
+      JSON.stringify({ ...read, quantity: null }) === JSON.stringify({ ...ship, quantity: null });
+    const stored = same[i] ?? take(alike);
+    if (!stored) return ship;
+    return same[i] ? stored : { ...stored, quantity };
+  });
+}
+
 export async function saveFleet(fleet: Fleet, userId: string, previous: Fleet | undefined) {
   if (!previous?.stored?.updatedAt) throw new MapConflictError();
   const patch = changes(serializeFleetForDb(fleet, userId), serializeFleetForDb(previous, userId));
-  if (patch.composition) checkList(previous.stored.composition, fleet.name, 'ships');
+  if (patch.composition) {
+    const { composition: raw } = previous.stored;
+    checkList(raw, fleet.name, 'ships');
+    patch.composition = storedShips(fleet.composition ?? [], Array.isArray(raw) ? raw : []);
+  }
   const result = await writeVersion('custom_fleets', fleet.id, previous.stored.updatedAt, patch);
   return dbToFleet(confirmed<DbFleet>(result));
 }
