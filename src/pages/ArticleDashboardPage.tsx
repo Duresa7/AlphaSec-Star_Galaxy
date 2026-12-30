@@ -14,7 +14,7 @@ import {
   deleteTimelineEntry,
 } from '@/data/timelineStorage';
 import { fetchFeedback, deleteFeedback } from '@/data/feedbackStorage';
-import { createNotification } from '@/data/notificationStorage';
+import { announceArticle, createNotification } from '@/data/notificationStorage';
 import type { Article } from '@/data/articleTypes';
 import type { TimelineEntry, TimelineEntryType } from '@/data/timelineStorage';
 import type { FeedbackEntry } from '@/data/feedbackStorage';
@@ -76,9 +76,13 @@ export function ArticleDashboardPage() {
 
   const handleToggle = useCallback(
     async (id: string, field: 'published' | 'isFeatured' | 'isTrending', current: boolean) => {
-      setArticles((prev) => prev.map((a) => (a.id === id ? { ...a, [field]: !current } : a)));
+      const toggle = () =>
+        setArticles((prev) => prev.map((a) => (a.id === id ? { ...a, [field]: !current } : a)));
+      const publishing = field === 'published' && !current;
+      if (!publishing) toggle();
       try {
         await updateArticle(id, { [field]: !current });
+        if (publishing) toggle();
       } catch {
         setArticles((prev) => prev.map((a) => (a.id === id ? { ...a, [field]: current } : a)));
       }
@@ -174,14 +178,11 @@ export function ArticleDashboardPage() {
     [loadAll],
   );
 
-  const handleNotify = useCallback(
-    async (type: 'article' | 'update', title: string, href: string, message?: string) => {
-      if (!window.confirm(`Send notification for "${title}"?`)) return;
-      const ok = await createNotification(type, title, href, message);
-      alert(ok ? 'Notification sent.' : 'Failed to send notification.');
-    },
-    [],
-  );
+  const handleNotify = useCallback(async (title: string, send: () => Promise<boolean>) => {
+    if (!window.confirm(`Send notification for "${title}"?`)) return;
+    const ok = await send();
+    alert(ok ? 'Notification sent.' : 'Failed to send notification.');
+  }, []);
 
   const setField = (field: keyof EntryForm, value: string) =>
     setEntryForm((prev) => ({ ...prev, [field]: value }));
@@ -281,15 +282,15 @@ export function ArticleDashboardPage() {
                       <Link to={`/news/editor/${a.id}`} className="news-btn news-btn--small">
                         Edit
                       </Link>
-                      <button
-                        type="button"
-                        className="news-btn news-btn--small"
-                        onClick={() =>
-                          handleNotify('article', 'New Blog Post', `/news/${a.slug}`, a.title)
-                        }
-                      >
-                        Notify
-                      </button>
+                      {a.published && (
+                        <button
+                          type="button"
+                          className="news-btn news-btn--small"
+                          onClick={() => handleNotify(a.title, () => announceArticle(a.id))}
+                        >
+                          Notify
+                        </button>
+                      )}
                       <button
                         className="news-btn news-btn--small news-btn--danger"
                         onClick={() => handleDeleteArticle(a.id, a.title)}
@@ -452,7 +453,9 @@ export function ArticleDashboardPage() {
                         type="button"
                         className="news-btn news-btn--small"
                         onClick={() =>
-                          handleNotify('update', `New Update: ${e.title}`, '/services')
+                          handleNotify(`New Update: ${e.title}`, () =>
+                            createNotification('update', `New Update: ${e.title}`, '/services'),
+                          )
                         }
                       >
                         Notify

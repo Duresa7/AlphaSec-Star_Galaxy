@@ -97,8 +97,15 @@ export async function markNotificationRead(userId: string, notificationId: strin
   }
 }
 
+export async function announceArticle(id: string): Promise<boolean> {
+  if (!supabaseConfigured) return false;
+  const { error } = await supabase.rpc('announce_article', { p_article_id: id });
+  if (error) logger.error('[notificationStorage] announceArticle failed:', error.message);
+  return !error;
+}
+
 export async function createNotification(
-  type: 'article' | 'update',
+  type: 'update',
   title: string,
   href: string,
   message?: string,

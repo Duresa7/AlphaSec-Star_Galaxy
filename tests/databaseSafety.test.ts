@@ -40,13 +40,15 @@ beforeAll(async () => {
   await db.exec(`
     insert into auth.users values ('${admin}','admin@example.test','{}'),('${boss}','boss@example.test','{}');
     update profiles set role=case when id='${boss}' then 'bossman' else 'admin' end;
+    insert into articles(slug,title,author_id,published) values ('private','Secret','${boss}',false),('live','Public title','${boss}',true);
+    insert into notifications(type,title,message,href) values ('article','New Blog Post','Secret','/news/private');
     insert into audit_logs(action,entity_type,details) values ('email_changed','user','{"newEmail":"private@example.test"}');
     insert into custom_factions(id,label,marker_color,bar_color) values ('former','Former','red','red');
     insert into custom_systems(id,name,planets) values ('one','One','[{"faction":"former","legacy":42},{"faction":"neutral","factionControl":{"former":25,"neutral":10,"other":65}}]');
     insert into custom_fleets(id,name,faction) values ('two','Two','former');
   `);
   for (const file of readdirSync(dir).sort()) {
-    if (['20261230120000', '20261230121000'].includes(file.slice(0, 14)))
+    if (['20261230120000', '20261230121000', '20261230122000'].includes(file.slice(0, 14)))
       await db.exec(readFileSync(dir + '/' + file, 'utf8'));
   }
 }, 30000);
@@ -111,4 +113,35 @@ it('drops new email details even from old clients', async () => {
   expect((await db.query('select details from audit_logs where user_id=$1', [admin])).rows).toEqual(
     [{ details: null }],
   );
+});
+
+it('blocks draft announcements on insert and update and hides old unpublished links', async () => {
+  await asUser(boss);
+  await expect(
+    db.query(
+      "insert into notifications(type,title,message,href) values ('article','New Blog Post','Secret','/news/private')",
+    ),
+  ).rejects.toThrow();
+  await expect(
+    db.query("select announce_article(id) from articles where slug='private'"),
+  ).rejects.toThrow();
+  await db.query("select announce_article(id) from articles where slug='live'");
+  await expect(
+    db.query("update notifications set href='/news/private' where href='/news/live'"),
+  ).rejects.toThrow();
+  await db.query(
+    "insert into notifications(type,title,href) values ('update','Update','/services')",
+  );
+  await asUser(admin);
+  expect((await db.query('select href,message from notifications order by href')).rows).toEqual([
+    { href: '/news/live', message: 'Public title' },
+    { href: '/services', message: null },
+  ]);
+  await expect(
+    db.query("select announce_article(id) from articles where slug='live'"),
+  ).rejects.toThrow();
+  await asUser(boss);
+  await db.query("update articles set published=false where slug='live'");
+  await asUser(admin);
+  expect((await db.query('select href from notifications')).rows).toEqual([{ href: '/services' }]);
 });
