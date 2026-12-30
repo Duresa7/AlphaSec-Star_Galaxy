@@ -1,0 +1,58 @@
+{
+  "full/hutt_cartel_cruiser": {
+    "triangles": 155979,
+    "bytes": 5022656
+  },
+  "full/interdictor_cruiser": {
+    "triangles": 82685,
+    "bytes": 3461732
+  },
+  "full/republic_frigate": {
+    "triangles": 86249,
+    "bytes": 3679240
+  },
+  "full/sith_dreadnought": {
+    "triangles": 115942,
+    "bytes": 3818416
+  },
+  "full/terminus_destroyer": {
+    "triangles": 91824,
+    "bytes": 3477756
+  },
+  "full/thranta_corvette": {
+    "triangles": 116789,
+    "bytes": 4250568
+  },
+  "full/valor_cruiser": {
+    "triangles": 154068,
+    "bytes": 4889576
+  },
+  "light/hutt_cartel_cruiser": {
+    "triangles": 24804,
+    "bytes": 979500
+  },
+  "light/interdictor_cruiser": {
+    "triangles": 15874,
+    "bytes": 751128
+  },
+  "light/republic_frigate": {
+    "triangles": 23668,
+    "bytes": 950512
+  },
+  "light/sith_dreadnought": {
+    "triangles": 24364,
+    "bytes": 931748
+  },
+  "light/terminus_destroyer": {
+    "triangles": 16361,
+    "bytes": 741408
+  },
+  "light/thranta_corvette": {
+    "triangles": 24948,
+    "bytes": 957736
+  },
+  "light/valor_cruiser": {
+    "triangles": 23716,
+    "bytes": 916952
+  }
+}
