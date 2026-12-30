@@ -74,14 +74,58 @@ create trigger check_fleet_faction before insert or update of faction on public.
   for each row execute function app_private.check_map_factions();
 
 -- What a faction holds of a planet, as the map counts it: anything but a number above zero is none.
+-- Numbers written as text count too, in every way the map can read them.
 create or replace function app_private.share_of(planet jsonb, faction text)
 returns numeric language sql immutable set search_path = '' as $$
   select case
-    when planet->'factionControl'->>faction ~ '^\s*[0-9]+(\.[0-9]+)?\s*$'
-      then (planet->'factionControl'->>faction)::numeric
+    when planet->'factionControl'->>faction ~* '^\s*[+]?([0-9]+[.]?[0-9]*|[.][0-9]+)(e[+-]?[0-9]{1,2})?\s*$'
+      then trim(planet->'factionControl'->>faction, E' \t\n\r')::numeric
     else 0 end
 $$;
 revoke all on function app_private.share_of(jsonb, text) from public, anon, authenticated;
+
+-- Who controls a planet once its shares changed, by the same rule as on the map: the one faction
+-- that holds more than every other. It stays as it is on a tie for the most, and while whoever
+-- controls it holds no share. Then only an admin's own choice changes that.
+create or replace function app_private.controller_of(planet jsonb)
+returns text language sql immutable set search_path = '' as $$
+  with shares as (
+    select faction, app_private.share_of(planet, faction) as share
+    from jsonb_object_keys(case when jsonb_typeof(planet->'factionControl') = 'object'
+      then planet->'factionControl' else '{}'::jsonb end) as faction
+  ), most as (
+    select faction from shares where share = (select max(share) from shares)
+  )
+  select case
+    when app_private.share_of(planet, planet->>'faction') > 0 and (select count(*) from most) = 1
+      then (select faction from most)
+    else planet->>'faction' end
+$$;
+revoke all on function app_private.controller_of(jsonb) from public, anon, authenticated;
+
+-- A planet after a faction is gone. What it held goes to Neutral, and so does its control, which
+-- then follows the shares. Nothing else about the planet changes.
+create or replace function app_private.without_faction(planet jsonb, p_id text)
+returns jsonb language plpgsql immutable set search_path = '' as $$
+declare
+  share numeric := app_private.share_of(planet, p_id);
+begin
+  if jsonb_typeof(planet) <> 'object' then return planet; end if;
+  if jsonb_typeof(planet->'factionControl') = 'object' and planet->'factionControl' ? p_id then
+    planet := jsonb_set(planet, '{factionControl}', (planet->'factionControl') - p_id
+      || case when share > 0
+        then jsonb_build_object('neutral', app_private.share_of(planet, 'neutral') + share)
+        else '{}'::jsonb end);
+  end if;
+  if planet->>'faction' = p_id then
+    planet := planet || '{"faction":"neutral"}'::jsonb;
+  elsif share = 0 or planet->>'faction' is null then
+    return planet;
+  end if;
+  return planet || jsonb_build_object('faction', app_private.controller_of(planet));
+end
+$$;
+revoke all on function app_private.without_faction(jsonb, text) from public, anon, authenticated;
 
 create function app_private.delete_faction_and_reassign(p_id text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
@@ -97,15 +141,7 @@ begin
 
   with changed as (
     update public.custom_systems s set planets = (
-      select jsonb_agg(
-        case when jsonb_typeof(planet) <> 'object' then planet else planet
-        || case when planet->>'faction' = p_id then '{"faction":"neutral"}'::jsonb else '{}'::jsonb end
-        || case when jsonb_typeof(planet->'factionControl') = 'object' and (planet->'factionControl') ? p_id
-          then jsonb_build_object('factionControl',
-            ((planet->'factionControl') - p_id) || jsonb_build_object('neutral',
-              app_private.share_of(planet, 'neutral') + app_private.share_of(planet, p_id)))
-          else '{}'::jsonb end end
-        order by ord)
+      select jsonb_agg(app_private.without_faction(planet, p_id) order by ord)
       from jsonb_array_elements(s.planets) with ordinality as p(planet, ord)
     )
     where p_id in (select app_private.planet_faction_ids(s.planets))
