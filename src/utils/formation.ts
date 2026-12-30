@@ -27,8 +27,10 @@ const REACH: Record<ShipModelType, [number, number]> = {
   interdictor: [0.16, 0.14],
   hutt: [0.23, 0.2],
 };
-/** The dreadnought is a wedge: broad at the engines, narrow in front. */
-const NARROW: Partial<Record<ShipModelType, number>> = { sith: 0.15 };
+/** The dreadnought is a wedge: broad from the engines to its wing tips, narrow in front. */
+const WEDGE: Partial<Record<ShipModelType, { tips: number; nose: number }>> = {
+  sith: { tips: -0.1, nose: 0.15 },
+};
 const NOSE = 0.5;
 /** Behind the engines, where the brightest part of the flames ends. */
 const TAIL = -0.62;
@@ -45,9 +47,11 @@ export function formationCorners(lead: ShipModelType, escorts: ShipModelType[]):
     // An old fleet can name a ship there is no longer. This is the one drawn for it.
     const type = shipOfModel(stored).modelType;
     const [side, up] = REACH[type];
+    const wedge = WEDGE[type];
     const ends = [
       { z: TAIL, half: side },
-      { z: NOSE, half: NARROW[type] ?? side },
+      ...(wedge ? [{ z: wedge.tips, half: side }] : []),
+      { z: NOSE, half: wedge?.nose ?? side },
     ];
     return ends.flatMap(({ z, half }) =>
       [-half, half].flatMap((x) =>

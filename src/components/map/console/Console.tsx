@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AnimatePresence, motion, useReducedMotion, type HTMLMotionProps } from 'framer-motion';
 import { Link } from 'react-router';
 import { Command } from 'cmdk';
 import {
   ArrowLeft,
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
   Crosshair,
   Download,
   Eye,
@@ -15,19 +17,18 @@ import {
   Home,
   Layers,
   LogOut,
+  Menu,
   MessageSquareText,
-  Minus,
   Move,
   Navigation,
-  Plus,
-  Radar,
   Rocket,
   Search,
   Settings,
-  Ship,
   SlidersHorizontal,
   Trash2,
   Undo2,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type { FleetDraft, Placement, PlanetDraft } from '@/types';
 import { useRole } from '@/hooks/useRole';
@@ -79,14 +80,17 @@ import {
 } from '../core/editors';
 import { presetOf } from '../core/edits';
 import { FactionManager } from '../core/FactionManager';
+import { GalaxyIcon } from '../core/GalaxyIcon';
 import { Dot, FactionSelect, PanelHeading, Stepper, TextField } from '../core/fields';
 import {
   isEditingFactions,
   useFaction,
   useFactionStats,
   useInsets,
+  useIsLow,
   useIsPhone,
   useMapKeys,
+  useScreenHeight,
   type LoadState,
 } from '../core/hooks';
 import type { LookProps } from '../core/look';
@@ -101,6 +105,7 @@ import {
   flyToSelection,
   idOf,
   isCustom,
+  markerIdOf,
   nameOf,
   showWholeGalaxy,
   useCloseUp,
@@ -109,21 +114,43 @@ import {
   zoomOut,
   type Resolved,
 } from '../core/selection';
+import { clamp } from '@/utils/math';
 import { count, writtenRecord } from '../core/text';
 import { Tour, type TourStep } from '../core/Tour';
 import { useMapHandlers } from '../scene/handlers';
-import { frameListeners, middlePixel, middleSpot } from '../scene/mapView';
+import { frameListeners, middlePixel, middleSpot, reframeInPlace } from '../scene/mapView';
+import { screenSpots } from '../scene/markers';
 import './console.css';
 
 /*
  * Console: you sit at the helm. Everything is worked from one desk along the bottom, by station.
  * The target's readout runs left to right across the desk, and new things are set down by
- * steering the map under a fixed crosshair.
+ * steering the map under a fixed crosshair. The desk folds down until only its raised edge is left,
+ * and whatever cannot wait is then said on plates standing on that edge.
  */
 
-type Station = 'target' | 'navigate' | 'factions' | 'display' | 'build' | 'ship';
+type Station = 'target' | 'navigate' | 'factions' | 'display' | 'build' | 'menu';
 
-const DESK = 318;
+const FOLDED = 52;
+/** What stays free above an open desk on a low screen. */
+const LEFT_OPEN = 64;
+/** A plate with the gap under it. On a phone its keys go below the words. */
+const PLATE = { wide: 68, stacked: 116 };
+/** Half of the crosshair, with its coordinates. */
+const SIGHT = 60;
+
+/**
+ * How much of the screen the desk takes: a fifth or so, with room for three rows of keys. Making and
+ * changing things needs more, and gets it only for as long as it takes.
+ */
+function deskHeights(screen: number, stacked: boolean) {
+  const most = screen - LEFT_OPEN;
+  const [open, tall] = stacked
+    ? [clamp(screen * 0.3, 240, 280), 404]
+    : [clamp(screen * 0.19, 204, 248), clamp(screen * 0.28, 300, 360)];
+  return { open: Math.round(Math.min(open, most)), tall: Math.round(Math.min(tall, most)) };
+}
+
 /** The part of the desk that stands out into the view. */
 const LIP = 24;
 
@@ -135,7 +162,7 @@ const TOUR: TourStep[] = [
   {
     target: '[data-tour="stations"]',
     title: 'Stations',
-    body: 'Each key puts a different station on the main screen: finding places, factions, the display and the ship itself.',
+    body: 'Each key puts a different station on the main screen: finding places, factions, what is shown, and the menu.',
   },
   {
     target: '[data-tour="screen"]',
@@ -146,6 +173,11 @@ const TOUR: TourStep[] = [
     target: '[data-tour="helm"]',
     title: 'Helm',
     body: 'Zoom, see the whole galaxy, or approach whatever you have targeted.',
+  },
+  {
+    target: '[data-tour="fold"]',
+    title: 'Fold it away',
+    body: 'Lowers the desk for a full view of the galaxy. The same key brings it back, and this device remembers how you left it.',
   },
 ];
 
@@ -165,6 +197,26 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
     admin && isEditingFactions() ? 'factions' : resolved ? 'target' : 'navigate',
   );
   const [armed, setArmed] = useState(false);
+  const [managing, setManaging] = useState(isEditingFactions);
+
+  // Folded or not is up to whoever sits here. Asking for something on the desk, or the tour of it,
+  // opens it for as long as that takes. Without a map there is nothing to make room for.
+  const low = useIsLow();
+  const chosen = useGalaxyUIStore((s) => s.deskFolded);
+  const [called, setCalled] = useState<'search' | 'details' | null>(null);
+  const folded = (chosen ?? low) && !called && !tour && load !== 'failed';
+  const desk = useRef<HTMLElement>(null);
+  const handle = useRef<HTMLButtonElement>(null);
+  const toggleDesk = () => {
+    setCalled(null);
+    useGalaxyUIStore.getState().setDeskFolded(!folded);
+  };
+  const openDetails = () => {
+    setStation('target');
+    setCalled('details');
+    // Once it is there. The key that was pressed leaves with its plate.
+    window.setTimeout(() => desk.current?.querySelector('h2')?.focus({ preventScroll: true }));
+  };
 
   // Locking on to something brings its readout up. Losing it falls back to navigation.
   const [seen, setSeen] = useState(key);
@@ -186,10 +238,42 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
     cancelPlacing({ inSight: true });
   };
 
-  useInsets(
-    { left: 0, right: 0, top: phone ? 60 : 56, bottom: (phone ? 404 : DESK) - LIP, lip: LIP },
-    false,
-  );
+  const active: Station = station === 'build' && !admin ? 'navigate' : station;
+  const working =
+    load === 'ready' &&
+    !placement &&
+    admin &&
+    (active === 'build' ||
+      (active === 'target' && armed && Boolean(resolved)) ||
+      (active === 'factions' && managing));
+  const stacked = phone && !low;
+  // On a low screen the plate lies on the edge itself.
+  const plate = stacked ? PLATE.stacked : PLATE.wide;
+  const strip = useSaving() !== null && (admin || lost) ? plate : 0;
+  const standing = closeUp || placement ? strip + (folded && !low ? plate : 0) : 0;
+  const { open, tall } = deskHeights(useScreenHeight(), stacked);
+  const covered = (folded ? FOLDED : working ? tall : open) + standing;
+  useInsets({ left: 0, right: 0, top: phone ? 60 : 56, bottom: covered - LIP, lip: LIP }, false);
+  // The galaxy stays where it is while the desk goes up or down, as it does for everything else.
+  // What is being looked at up close, or would end up behind the desk, moves over with it.
+  const placing = placement !== null;
+  const was = useRef({ folded, placing });
+  useLayoutEffect(() => {
+    const before = was.current;
+    was.current = { folded, placing };
+    if (before.folded === folded && before.placing === placing) return;
+    const edge = window.innerHeight - covered;
+    const spot = !placing && !folded && resolved && screenSpots.get(markerIdOf(resolved));
+    const hides = placing ? middlePixel().y + SIGHT > edge : spot && spot.y > edge;
+    if (hides || (closeUp && before.folded !== folded)) reframeInPlace();
+  }, [folded, closeUp, placing, resolved, covered]);
+  // The keyboard does not stay behind in what has just been put away.
+  useLayoutEffect(() => {
+    const at = document.activeElement;
+    if (!folded || !desk.current?.contains(at) || !at?.closest('[inert]')) return;
+    const next = desk.current.querySelector<HTMLElement>('.con-plate [data-next]');
+    (next ?? handle.current)?.focus({ preventScroll: true });
+  }, [folded]);
 
   useMapHandlers({
     dragMarkers: false,
@@ -207,6 +291,7 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
     onSearch: () => {
       setUiHidden(false);
       go('navigate');
+      if (folded) setCalled('search');
       requestAnimationFrame(() =>
         document.querySelector<HTMLInputElement>('.con-find input')?.focus(),
       );
@@ -216,6 +301,7 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
       else if (placement) stopPlacing();
       else if (useGalaxyUIStore.getState().searchQuery) setQuery('');
       else if (armed && station === 'target') setArmed(false);
+      else if (called) setCalled(null);
       else if (closeUp) backToMap();
       else clearSelection();
     },
@@ -229,21 +315,23 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
     ...(admin
       ? [{ id: 'build' as const, label: 'Build', icon: <Hammer aria-hidden="true" /> }]
       : []),
-    { id: 'ship', label: 'Ship', icon: <Ship aria-hidden="true" /> },
+    { id: 'menu', label: 'Menu', icon: <Menu aria-hidden="true" /> },
   ];
-  const active: Station = station === 'build' && !admin ? 'navigate' : station;
-
   const readout = () => {
     if (load !== 'ready') return <NoSignal load={load} onRetry={onRetry} />;
-    if (placement) return <Placing placement={placement} onCancel={stopPlacing} />;
+    if (placement) {
+      return <Placing placement={placement} onCancel={stopPlacing} folded={folded} />;
+    }
     if (active === 'target' && resolved) {
       return <Target resolved={resolved} armed={armed && admin} onArm={setArmed} />;
     }
-    if (active === 'factions') return <Factions admin={admin} />;
-    if (active === 'display') return <Display admin={admin} />;
+    if (active === 'factions') {
+      return <Factions admin={admin} managing={managing} onManage={setManaging} />;
+    }
+    if (active === 'display') return <Display />;
     if (active === 'build') return <Build />;
-    if (active === 'ship') return <ShipSystems admin={admin} onTour={() => onTour(true)} />;
-    return <Navigate />;
+    if (active === 'menu') return <ShipMenu admin={admin} onTour={() => onTour(true)} />;
+    return <Navigate onPick={() => called === 'search' && setCalled(null)} />;
   };
   const readoutKey =
     load !== 'ready'
@@ -258,18 +346,52 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
     return (
       <button type="button" className="con-key con-show" onClick={() => setUiHidden(false)}>
         <Eye aria-hidden="true" />
-        Show the desk
+        Show the controls
       </button>
     );
   }
   return (
     <>
-      <div className="con-vignette" aria-hidden="true" />
+      <div className="con-vignette" data-folded={folded ? '' : undefined} aria-hidden="true" />
       <ArrivalTitle resolved={resolved} />
       {placement && <CentreSight />}
-      <section className="con-desk" aria-label="Control desk">
-        <Crown admin={admin} />
-        <nav className="con-stations" aria-label="Stations" data-tour="stations">
+      <section
+        ref={desk}
+        className="con-desk"
+        aria-label="Control desk"
+        data-folded={folded ? '' : undefined}
+        data-tall={working ? '' : undefined}
+        style={{
+          ['--open' as string]: `${open}px`,
+          ['--tall' as string]: `${tall}px`,
+          ['--folded' as string]: `${FOLDED}px`,
+        }}
+        // Asked for by keyboard, many times a day, so it is simply there.
+        data-instant={called === 'search' ? '' : undefined}
+      >
+        <Crown admin={admin} folded={folded}>
+          {load !== 'failed' && (
+            <button
+              ref={handle}
+              type="button"
+              className="con-key con-fold"
+              data-tour="fold"
+              aria-expanded={!folded}
+              aria-label={folded ? 'Open desk' : 'Fold away'}
+              onClick={toggleDesk}
+            >
+              {folded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+              {folded ? (
+                'Open desk'
+              ) : (
+                <span>
+                  Fold<i> away</i>
+                </span>
+              )}
+            </button>
+          )}
+        </Crown>
+        <nav className="con-stations" aria-label="Stations" data-tour="stations" inert={folded}>
           {keys.map((k) => (
             <button
               key={k.id}
@@ -284,10 +406,10 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
             </button>
           ))}
         </nav>
-        <div className="con-screen" data-tour="screen">
+        <div className="con-screen" data-tour="screen" inert={folded}>
           <Projection id={readoutKey}>{readout()}</Projection>
         </div>
-        <div className="con-helm" data-tour="helm" role="group" aria-label="Helm">
+        <div className="con-helm" data-tour="helm" role="group" aria-label="Helm" inert={folded}>
           <button
             type="button"
             className="con-key con-approach"
@@ -298,18 +420,34 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
             {closeUp ? <ArrowLeft aria-hidden="true" /> : <Rocket aria-hidden="true" />}
             {closeUp ? 'Back to map' : 'Approach'}
           </button>
-          <button type="button" className="con-key" aria-label="Zoom in" onClick={zoomIn}>
-            <Plus aria-hidden="true" />
+          <button type="button" className="con-key con-zoom" onClick={zoomIn}>
+            <ZoomIn aria-hidden="true" />
+            Zoom in
           </button>
-          <button type="button" className="con-key" aria-label="Zoom out" onClick={zoomOut}>
-            <Minus aria-hidden="true" />
+          <button type="button" className="con-key con-zoom" onClick={zoomOut}>
+            <ZoomOut aria-hidden="true" />
+            Zoom out
           </button>
           <button type="button" className="con-key con-wide" onClick={showWholeGalaxy}>
-            <Radar aria-hidden="true" />
+            <GalaxyIcon />
             Whole galaxy
           </button>
         </div>
-        {(admin || lost) && load === 'ready' && <Commit />}
+        <div className="con-plates">
+          <AnimatePresence>
+            {folded && load === 'ready' && placement && (
+              <Plate key="placing" className="con-plate">
+                <PlacingPlate placement={placement} onCancel={stopPlacing} />
+              </Plate>
+            )}
+            {folded && load === 'ready' && !placement && resolved && (
+              <Plate key="target" className="con-plate">
+                <TargetPlate resolved={resolved} closeUp={closeUp} onDetails={openDetails} />
+              </Plate>
+            )}
+          </AnimatePresence>
+          {(admin || lost) && load === 'ready' && <Commit />}
+        </div>
       </section>
       {tour && load === 'ready' && <Tour steps={TOUR} onClose={() => onTour(false)} />}
     </>
@@ -319,7 +457,15 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
 /* ── Above the desk ──────────────────────────────────────── */
 
 /** The raised middle of the desk: what this is, and what year it shows. */
-function Crown({ admin }: { admin: boolean }) {
+function Crown({
+  admin,
+  folded,
+  children,
+}: {
+  admin: boolean;
+  folded: boolean;
+  children: ReactNode;
+}) {
   const year = useGalaxyDataStore((s) => s.currentYear);
   const setYear = useGalaxyDataStore((s) => s.setCurrentYear);
   const view = useViewName();
@@ -328,13 +474,15 @@ function Crown({ admin }: { admin: boolean }) {
       <b>{TITLE}</b>
       <span>{view}</span>
       <span className="con-year">
-        {admin ? (
+        <span>Year</span>
+        {admin && !folded ? (
           <Stepper label="Year" value={year} min={-99999} onChange={setYear} />
         ) : (
           <b>{year}</b>
         )}
-        ATC
+        <span>ATC</span>
       </span>
+      {children}
     </header>
   );
 }
@@ -467,24 +615,94 @@ function Column({
   );
 }
 
+/* ── On the edge of the desk ─────────────────────────────── */
+
+/** A strip of metal standing on the desk. It rises out of the edge and goes with the desk. */
+function Plate({ children, ...rest }: HTMLMotionProps<'div'>) {
+  const reduce = useReducedMotion();
+  return (
+    <motion.div
+      initial={{ opacity: 0, transform: `translateY(${reduce ? 0 : 12}px)` }}
+      animate={{ opacity: 1, transform: 'translateY(0px)' }}
+      exit={{ opacity: 0, transition: { duration: 0.12 } }}
+      transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+      {...rest}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
+/** What is targeted while the desk is folded, and the way to all there is to know about it. */
+function TargetPlate({
+  resolved,
+  closeUp,
+  onDetails,
+}: {
+  resolved: Resolved;
+  closeUp: boolean;
+  onDetails: () => void;
+}) {
+  const faction = useFaction(factionOf(resolved));
+  return (
+    <>
+      <p role="status">
+        <b>{nameOf(resolved)}</b>
+        <small>
+          <Dot color={faction.barColor} /> {faction.label}
+        </small>
+      </p>
+      <button type="button" className="con-key" onClick={closeUp ? backToMap : flyToSelection}>
+        {closeUp ? <ArrowLeft aria-hidden="true" /> : <Rocket aria-hidden="true" />}
+        {closeUp ? 'Back to map' : 'Approach'}
+      </button>
+      <button type="button" className="con-key" data-next="" onClick={onDetails}>
+        <ChevronUp aria-hidden="true" />
+        Details
+      </button>
+    </>
+  );
+}
+
+function PlacingPlate({ placement, onCancel }: { placement: Placement; onCancel: () => void }) {
+  return (
+    <>
+      <p role="status">
+        <b>Position {placedName(placement)}</b>
+        <small>Drag the map until the crosshair is where you want it.</small>
+      </p>
+      <button
+        type="button"
+        className="con-key"
+        data-lit=""
+        data-next=""
+        autoFocus
+        data-autofocus
+        onClick={() => void setDown()}
+      >
+        <Crosshair aria-hidden="true" />
+        Set it down here
+      </button>
+      <button type="button" className="con-key" onClick={onCancel}>
+        Cancel
+      </button>
+    </>
+  );
+}
+
 /* ── Saving ──────────────────────────────────────────────── */
 
 /** A strip clipped to the front edge of the desk while there is unsaved work. */
 function Commit() {
   const saving = useSaving();
-  const reduce = useReducedMotion();
   return (
     <AnimatePresence>
       {saving && (
-        <motion.div
+        <Plate
           className="con-commit"
           {...finishTypingFirst}
           data-tone={saving.tone}
           role={saving.tone === 'warn' || saving.tone === 'bad' ? 'alert' : 'status'}
-          initial={{ opacity: 0, transform: `translate(-50%, ${reduce ? 0 : 12}px)` }}
-          animate={{ opacity: 1, transform: 'translate(-50%, 0px)' }}
-          exit={{ opacity: 0, transition: { duration: 0.12 } }}
-          transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
         >
           <i aria-hidden="true" />
           <p>
@@ -508,7 +726,7 @@ function Commit() {
               {action.label}
             </button>
           ))}
-        </motion.div>
+        </Plate>
       )}
     </AnimatePresence>
   );
@@ -530,7 +748,7 @@ function NoSignal({ load, onRetry }: { load: LoadState; onRetry: () => void }) {
 
 /* ── Stations ────────────────────────────────────────────── */
 
-function Navigate() {
+function Navigate({ onPick }: { onPick: () => void }) {
   const query = useGalaxyUIStore((s) => s.searchQuery);
   const setQuery = useGalaxyUIStore((s) => s.setSearchQuery);
   const systems = useGalaxyDataStore((s) => s.systems);
@@ -582,6 +800,7 @@ function Navigate() {
             onSelect={() => {
               setQuery('');
               choose(hit.selection, true);
+              onPick();
             }}
           >
             <Dot color={factions.find((f) => f.id === hit.faction)?.barColor ?? '#808080'} />
@@ -596,8 +815,15 @@ function Navigate() {
   );
 }
 
-function Factions({ admin }: { admin: boolean }) {
-  const [managing, setManaging] = useState(isEditingFactions);
+function Factions({
+  admin,
+  managing,
+  onManage,
+}: {
+  admin: boolean;
+  managing: boolean;
+  onManage: (on: boolean) => void;
+}) {
   const stats = useFactionStats();
   const filters = useGalaxyUIStore((s) => s.factionFilters);
   const { toggleFactionFilter, showOnlyFaction, showAllFactions } = useGalaxyUIStore.getState();
@@ -607,7 +833,7 @@ function Factions({ admin }: { admin: boolean }) {
         <Column>
           <PanelHeading focusKey="manage">Manage factions</PanelHeading>
           <p>Edit a name or colour, add a faction, or delete one you made.</p>
-          <button type="button" className="con-key" onClick={() => setManaging(false)}>
+          <button type="button" className="con-key" onClick={() => onManage(false)}>
             <ArrowLeft aria-hidden="true" />
             Done
           </button>
@@ -660,7 +886,7 @@ function Factions({ admin }: { admin: boolean }) {
           Show all
         </button>
         {admin && (
-          <button type="button" className="con-key" onClick={() => setManaging(true)}>
+          <button type="button" className="con-key" onClick={() => onManage(true)}>
             Manage
           </button>
         )}
@@ -669,7 +895,7 @@ function Factions({ admin }: { admin: boolean }) {
   );
 }
 
-function Display({ admin }: { admin: boolean }) {
+function Display() {
   const ui = useGalaxyUIStore();
   const { setUiHidden } = ui;
   const layers: Array<[string, string, boolean, () => void]> = [
@@ -706,8 +932,8 @@ function Display({ admin }: { admin: boolean }) {
           <button type="button" className="con-toggle" onClick={() => setUiHidden(true)}>
             <EyeOff aria-hidden="true" />
             <span>
-              Hide the desk
-              <small>Press H to bring it back</small>
+              Hide everything
+              <small>Only the map. Press H to bring it back</small>
             </span>
           </button>
         </li>
@@ -715,16 +941,12 @@ function Display({ admin }: { admin: boolean }) {
       <div className="con-note">
         <h3>Map style</h3>
         <LookPicker />
-        <p>
-          The year is on the raised part of the desk
-          {admin ? ', where you can change it' : ''}.
-        </p>
       </div>
     </div>
   );
 }
 
-function ShipSystems({ admin, onTour }: { admin: boolean; onTour: () => void }) {
+function ShipMenu({ admin, onTour }: { admin: boolean; onTour: () => void }) {
   const account = useAccount();
   return (
     <div className="con-switchboard">
@@ -902,19 +1124,30 @@ function Build() {
   );
 }
 
-function Placing({ placement, onCancel }: { placement: Placement; onCancel: () => void }) {
-  const name = placement.kind === 'move' ? placement.name : placement.draft.name;
+const placedName = (placement: Placement) =>
+  placement.kind === 'move' ? placement.name : placement.draft.name;
+
+function Placing({
+  placement,
+  onCancel,
+  folded,
+}: {
+  placement: Placement;
+  onCancel: () => void;
+  /** Then the plate on the desk asks the same, and gets the keyboard. */
+  folded: boolean;
+}) {
   return (
     <div className="con-notice" role="status">
-      <h2 className="p-heading">Position {name}</h2>
+      <h2 className="p-heading">Position {placedName(placement)}</h2>
       <p>Drag the map, or use the arrow keys, until the crosshair is where you want it.</p>
       <div className="con-row">
         <button
           type="button"
           className="con-key con-tall"
           data-lit=""
-          autoFocus
-          data-autofocus
+          autoFocus={!folded}
+          data-autofocus={folded ? undefined : ''}
           onClick={() => void setDown()}
         >
           <Crosshair aria-hidden="true" />
@@ -942,17 +1175,16 @@ function Target({
   const { isAdmin: admin } = useRole();
   const faction = useFaction(factionOf(resolved));
   const kind = kindLabel(resolved);
-  const alert = resolved.kind === 'planet' ? planetAlert(resolved.planet) : null;
   return (
     <Columns scrollKey={`${idOf(resolved)}${armed}`}>
       <Column>
         <PanelHeading focusKey={idOf(resolved)}>{nameOf(resolved)}</PanelHeading>
         <p className="con-id">
           <Dot color={faction.barColor} />
-          <span>{faction.label}</span>
+          <span>
+            {faction.label}, {kind.charAt(0).toLowerCase() + kind.slice(1)}
+          </span>
         </p>
-        <p>{kind}</p>
-        {alert && <p className="con-alert">{alert}</p>}
         {resolved.kind === 'planet' && resolved.system.planets.length > 1 && (
           <button
             type="button"
@@ -1047,12 +1279,14 @@ function ReadColumns({ resolved }: { resolved: Resolved }) {
     );
   }
   const { planet, system } = resolved;
+  const alert = planetAlert(planet);
   return (
     <>
       <Column title="Who controls it">
         <ControlBars planet={planet} />
       </Column>
       <Column title="The world" wide>
+        {alert && <p className="con-alert">{alert}</p>}
         <Facts facts={planetFacts(planet, system)} />
       </Column>
       <Column title="Planetary record" wide>

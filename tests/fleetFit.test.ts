@@ -10,10 +10,12 @@ import { MOST_ESCORTS } from '@/utils/fleetComposition';
 const types = shipCatalog.map((ship) => ship.modelType);
 /** The screen, and what each look covers of its top, bottom and right. */
 const screens = {
-  'Console, small phone': [320, 568, 60, 380, 0, 24],
-  'Console, phone': [390, 844, 60, 380, 0, 24],
-  'Console, phone on its side': [844, 390, 56, 294, 0, 24],
-  'Console, desktop': [1440, 900, 56, 294, 0, 24],
+  'Console, small phone': [320, 568, 60, 216, 0, 24],
+  'Console, phone': [390, 844, 60, 229, 0, 24],
+  'Console, phone on its side': [844, 390, 56, 180, 0, 24],
+  'Console, desktop': [1440, 900, 56, 180, 0, 24],
+  'Console, tablet': [834, 1112, 56, 187, 0, 24],
+  'Console, large tablet': [1024, 1366, 56, 224, 0, 24],
   'Modern, small phone': [320, 568, 70, 295, 0, 0],
   'Modern, phone': [390, 844, 70, 439, 0, 0],
   'Modern, small phone on its side': [568, 320, 70, 166, 0, 0],

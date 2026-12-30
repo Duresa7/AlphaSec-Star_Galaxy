@@ -20,7 +20,8 @@ function placeCard(box: DOMRect | null) {
   if (box.left - GAP - width > 0) return { left: box.left - GAP - width, top: clampY(box.top) };
   const middle = clampX(box.left + box.width / 2 - width / 2);
   if (box.top > CARD.h + GAP * 2) return { left: middle, top: box.top - CARD.h - GAP };
-  return { left: middle, top: clampY(box.bottom + GAP) };
+  // No room on any side: at the far end of the screen it covers the least.
+  return { left: middle, top: box.top + box.bottom > h ? GAP : clampY(box.bottom + GAP) };
 }
 
 /** Points at each control in turn. Steps whose control is not on screen are left out. */
@@ -98,9 +99,11 @@ function TourCard({ available, onClose }: { available: TourStep[]; onClose: () =
           <span>
             {index + 1} of {available.length}
           </span>
-          <button type="button" className="p-button" onClick={onClose}>
-            {last ? 'Close' : 'Skip'}
-          </button>
+          {!last && (
+            <button type="button" className="p-button" onClick={onClose}>
+              Skip
+            </button>
+          )}
           {index > 0 && (
             <button type="button" className="p-button" onClick={() => setIndex(index - 1)}>
               Back

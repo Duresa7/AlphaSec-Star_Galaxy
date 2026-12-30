@@ -7,6 +7,8 @@
   position: fixed;
   inset: 0;
   overflow: hidden;
+  /* What stands below the edge must not scroll into view when something in it is chosen. */
+  overflow: clip;
   background: var(--p-bg);
 }
 
@@ -708,6 +710,39 @@ select.p-input {
   transition-duration: 320ms;
 }
 
+/* The name of a control that is only an icon. */
+.p-tip {
+  position: fixed;
+  inset: auto;
+  z-index: 90;
+  width: max-content;
+  max-width: 240px;
+  margin: 0;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: #fff;
+  background: #35373d;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.97);
+}
+
+.p-tip[data-open] {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 125ms var(--p-ease),
+    transform 125ms var(--p-ease);
+}
+
+.p-tip[data-instant] {
+  transition: none;
+}
+
 .p-stale {
   position: absolute;
   z-index: 55;
@@ -821,6 +856,9 @@ select.p-input {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .p-tip {
+    transform: none;
+  }
   .p-toast,
   .p-tour-light,
   .p-switch-track span {

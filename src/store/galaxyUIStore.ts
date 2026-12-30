@@ -11,6 +11,17 @@ function rememberedLook(): MapLook {
   }
 }
 
+const DESK_STORAGE_KEY = 'map_desk';
+
+function rememberedDesk(): boolean | null {
+  try {
+    const desk = window.localStorage.getItem(DESK_STORAGE_KEY);
+    return desk === 'folded' ? true : desk === 'open' ? false : null;
+  } catch {
+    return null;
+  }
+}
+
 export const useGalaxyUIStore = create<GalaxyUIStore>((set, get) => ({
   showFleets: true,
   showLabels: true,
@@ -58,6 +69,16 @@ export const useGalaxyUIStore = create<GalaxyUIStore>((set, get) => ({
       // Private windows can refuse storage. The look still changes for this visit.
     }
     set({ look });
+  },
+
+  deskFolded: rememberedDesk(),
+  setDeskFolded: (deskFolded) => {
+    try {
+      window.localStorage.setItem(DESK_STORAGE_KEY, deskFolded ? 'folded' : 'open');
+    } catch {
+      // The desk still folds for this visit.
+    }
+    set({ deskFolded });
   },
 
   uiHidden: false,

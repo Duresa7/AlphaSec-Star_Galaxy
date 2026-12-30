@@ -9,6 +9,8 @@ import { clamp } from '@/utils/math';
  */
 
 export const MAP_FOV = 60;
+/** How briskly the picture slides to its new middle, and what is in it changes size along with it. */
+export const FRAMING_SPEED = 7;
 const HALF_VIEW = Math.tan((MAP_FOV * Math.PI) / 360);
 
 /** Pixels along each edge of the screen that an interface covers. */
@@ -35,6 +37,8 @@ export const mapView = {
   insets: NONE,
   /** What it covered when the view was last framed. */
   framed: NONE,
+  /** The view was framed anew around something already in sight, which eases to its new size. */
+  easing: false,
   /** Asks for the opening view at once, without a move. Cleared when it has been taken. */
   startOver: true,
   /** Where the middle of the view is drawn, in pixels from the middle of the screen. */
@@ -53,6 +57,13 @@ export const landing: { point: { x: number; z: number } | null } = { point: null
  */
 export function reframe() {
   mapView.framed = mapView.insets;
+  mapView.easing = false;
+}
+
+/** The same for an interface that made or took room itself, around what stays in sight. */
+export function reframeInPlace() {
+  mapView.framed = mapView.insets;
+  mapView.easing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 /** Shows the opening view, framed for everything that has loaded and the look around it. */
