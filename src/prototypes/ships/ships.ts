@@ -1,11 +1,29 @@
-import interdictor from './models/interdictor_cruiser.glb?url';
-import hutt from './models/hutt_cartel_cruiser.glb?url';
-import republicFrigate from './models/republic_frigate.glb?url';
-import sithDreadnought from './models/sith_dreadnought.glb?url';
-import terminus from './models/terminus_destroyer.glb?url';
-import thranta from './models/thranta_corvette.glb?url';
-import valor from './models/valor_cruiser.glb?url';
+import harrowerFull from './models/full/sith_dreadnought.glb?url';
+import harrowerLight from './models/light/sith_dreadnought.glb?url';
+import harrowerStill from './models/stills/sith_dreadnought.webp';
+import hutt from './models/earlier/hutt_cartel_cruiser.glb?url';
+import huttStill from './models/stills/hutt_cartel_cruiser.webp';
+import interdictor from './models/shape/interdictor_cruiser.glb?url';
+import interdictorStill from './models/stills/interdictor_cruiser.webp';
+import republicFrigate from './models/shape/republic_frigate.glb?url';
+import republicFrigateStill from './models/stills/republic_frigate.webp';
+import terminus from './models/shape/terminus_destroyer.glb?url';
+import terminusStill from './models/stills/terminus_destroyer.webp';
+import thranta from './models/shape/thranta_corvette.glb?url';
+import thrantaStill from './models/stills/thranta_corvette.webp';
+import valor from './models/shape/valor_cruiser.glb?url';
+import valorStill from './models/stills/valor_cruiser.webp';
 import stats from './models/stats.json';
+
+export type Version = 'full' | 'light';
+/** finished: detail, paint and effects. shape: plain grey form. earlier: first round. */
+export type Stage = 'finished' | 'shape' | 'earlier';
+
+interface ShipFile {
+  url: string;
+  triangles: number;
+  megabytes: number;
+}
 
 export interface ReviewShip {
   id: string;
@@ -13,37 +31,66 @@ export interface ReviewShip {
   shipClass: string;
   side: string;
   note: string;
-  model: string;
+  stage: Stage;
+  /** Unfinished ships have one file, used for both versions. */
+  files: Record<Version, ShipFile>;
+  /** Picture for the fleet card, from the same camera as the live preview. */
+  still: string;
   /** The file the site uses today. Only the four rebuilt ships have one. */
   currentModel?: string;
-  triangles: number;
-  megabytes: number;
 }
 
-const size = (file: keyof typeof stats) => ({
-  triangles: stats[file].triangles,
-  megabytes: stats[file].bytes / 1048576,
+const file = (url: string, key: keyof typeof stats): ShipFile => ({
+  url,
+  triangles: stats[key].triangles,
+  megabytes: stats[key].bytes / 1048576,
 });
+const single = (url: string, key: keyof typeof stats) => {
+  const one = file(url, key);
+  return { full: one, light: one };
+};
+
+export const STAGE_NOTE: Record<Stage, string | null> = {
+  finished: null,
+  shape: 'Shape only. Detail and paint come after the Dreadnought is approved.',
+  earlier: 'Earlier version, before the extra detail.',
+};
 
 export const REVIEW_SHIPS: ReviewShip[] = [
+  {
+    id: 'sith-dreadnought',
+    name: 'Sith Dreadnought',
+    shipClass: 'Harrower-class dreadnought',
+    side: 'Sith Empire',
+    note: 'Broad forked hull, twin hangars at the end of the slot, triangular drives.',
+    stage: 'finished',
+    files: {
+      full: file(harrowerFull, 'full/sith_dreadnought'),
+      light: file(harrowerLight, 'light/sith_dreadnought'),
+    },
+    still: harrowerStill,
+    currentModel: '/models/ships/sith_dreadnought.glb',
+  },
   {
     id: 'republic-frigate',
     name: 'Republic Frigate',
     shipClass: 'Hammerhead-class frigate',
     side: 'Galactic Republic',
-    note: 'Tall hammer bow, segmented spine and three large engine pods.',
-    model: republicFrigate,
+    note: 'Tall hammer bow, long low body and flattened engine pods on swept arms.',
+    stage: 'shape',
+    files: single(republicFrigate, 'shape/republic_frigate'),
+    still: republicFrigateStill,
     currentModel: '/models/ships/republic_frigate.glb',
-    ...size('republic_frigate'),
   },
   {
     id: 'thranta-corvette',
     name: 'Thranta-class Corvette',
     shipClass: 'Corvette',
     side: 'Galactic Republic',
-    note: 'New ship. Swept bow with disc hubs and ten engines in an X.',
-    model: thranta,
-    ...size('thranta_corvette'),
+    note: 'New ship. Arrow bow, slim neck, upright tower and ten engines.',
+    stage: 'shape',
+    files: single(thranta, 'shape/thranta_corvette'),
+    still: thrantaStill,
   },
   {
     id: 'valor-cruiser',
@@ -51,38 +98,31 @@ export const REVIEW_SHIPS: ReviewShip[] = [
     shipClass: 'Cruiser',
     side: 'Galactic Republic',
     note: 'Two armour shells over open decks, with the engines slung below.',
-    model: valor,
+    stage: 'shape',
+    files: single(valor, 'shape/valor_cruiser'),
+    still: valorStill,
     currentModel: '/models/ships/valor_class_cruiser.glb',
-    ...size('valor_cruiser'),
-  },
-  {
-    id: 'sith-dreadnought',
-    name: 'Sith Dreadnought',
-    shipClass: 'Harrower-class dreadnought',
-    side: 'Sith Empire',
-    note: 'Forked bow with twin hangars, gun batteries and swept command arms.',
-    model: sithDreadnought,
-    currentModel: '/models/ships/sith_dreadnought.glb',
-    ...size('sith_dreadnought'),
   },
   {
     id: 'terminus-destroyer',
     name: 'Terminus-class Destroyer',
     shipClass: 'Destroyer',
     side: 'Sith Empire',
-    note: 'Long narrow blade with two raked command towers and a swept tail.',
-    model: terminus,
+    note: 'Squared split bow, raked stalks, deep keel and swept tail.',
+    stage: 'shape',
+    files: single(terminus, 'shape/terminus_destroyer'),
+    still: terminusStill,
     currentModel: '/models/ships/terminus_destroyer.glb',
-    ...size('terminus_destroyer'),
   },
   {
     id: 'interdictor-cruiser',
     name: 'Interdictor-class Cruiser',
     shipClass: 'Cruiser',
     side: 'Sith Empire',
-    note: 'New ship. Curved beak hull with parted jaws and a tall command fin.',
-    model: interdictor,
-    ...size('interdictor_cruiser'),
+    note: 'New ship. Long curved upper hull over a thin lower jaw, with a raked tower.',
+    stage: 'shape',
+    files: single(interdictor, 'shape/interdictor_cruiser'),
+    still: interdictorStill,
   },
   {
     id: 'hutt-cartel-cruiser',
@@ -90,7 +130,8 @@ export const REVIEW_SHIPS: ReviewShip[] = [
     shipClass: 'Cruiser, original design',
     side: 'Hutt Cartel',
     note: 'New ship. Armoured grub hull, tusks round a lit cargo bay, palace towers on top.',
-    model: hutt,
-    ...size('hutt_cartel_cruiser'),
+    stage: 'earlier',
+    files: single(hutt, 'earlier/hutt_cartel_cruiser'),
+    still: huttStill,
   },
 ];

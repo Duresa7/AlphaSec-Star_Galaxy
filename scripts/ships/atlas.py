@@ -72,15 +72,15 @@ SCHEMES = {
         seed=11,
     ),
     "sith": dict(
-        base=(0.60, 0.61, 0.64),
-        second=(0.43, 0.44, 0.47),
+        base=(0.82, 0.835, 0.86),
+        second=(0.56, 0.575, 0.60),
         accent=(0.60, 0.085, 0.10),
-        under=(0.42, 0.42, 0.45),
+        under=(0.52, 0.53, 0.56),
         metal=(0.78, 0.79, 0.82),
         mech=(0.30, 0.31, 0.335),
-        grime=(0.19, 0.185, 0.195),
+        grime=(0.30, 0.31, 0.335),
         window=(0.82, 0.93, 1.0),
-        window2=(1.0, 0.20, 0.14),
+        window2=(0.50, 0.80, 1.0),
         engine=(1.0, 0.36, 0.13),
         hangar=(0.70, 0.88, 1.0),
         seed=23,
@@ -698,6 +698,50 @@ def draw_region(name, index, fine=False):
     )
 
 
+def draw_paint(name):
+    """Seamless weathered paint for the large plates, with no border and no grid.
+
+    Seams are short broken hairlines, so repeats do not read as tiles. Soot runs
+    along V, which the plates point fore and aft.
+    """
+    s = SCHEMES[name]
+    rng = np.random.default_rng(s["seed"] * 100 + 77)
+    t = Tile(SIZE, SIZE, rng)
+    n = t.w
+    k = n / 4096
+    for _ in range(9):  # draw a few marks, then slide the sheet round
+        for _ in range(3):  # large partial seams
+            w, h = rng.uniform(300, 1500, 2) * k
+            x, y = rng.uniform(20, n - 20 - w), rng.uniform(20, n - 20 - h)
+            sides = [(x, y, x + w, y + 3), (x, y, x + 3, y + h), (x + w - 3, y, x + w, y + h), (x, y + h - 3, x + w, y + h)]
+            for i in rng.permutation(4)[: int(rng.integers(1, 4))]:
+                t.rect(*sides[i], z=("+", -2.2), line=0.8)
+            if rng.random() < 0.5:
+                t.rect(x, y, x + w, y + h, val=("*", rng.uniform(0.94, 1.04)))
+        for _ in range(3):  # access covers
+            w, h = rng.uniform(50, 190, 2) * k
+            x, y = rng.uniform(20, n - 20 - w), rng.uniform(20, n - 20 - h)
+            t.groove(x, y, x + w, y + h, w=2, d=2.0)
+            t.rect(x + 3, y + 3, x + w - 3, y + h - 3, val=("*", rng.uniform(0.92, 1.05)))
+            if rng.random() < 0.4:
+                for y2 in np.arange(y + 12, y + h - 10, 11):
+                    t.rect(x + 9, y2, x + w - 9, y2 + 5, z=("+", -2.5), line=0.6)
+        for _ in range(2):  # rivet rows
+            x, y, m = rng.uniform(20, n * 0.6), rng.uniform(20, n - 30), int(rng.integers(8, 34))
+            for i in range(m):
+                t.rect(x + i * 17, y, x + i * 17 + 4, y + 4, z=("+", 1.3))
+        for _ in range(5):  # scratches and glancing hits
+            x, y, l = rng.uniform(20, n - 60), rng.uniform(20, n * 0.8), rng.uniform(30, 260) * k
+            t.rect(x, y, x + 2, y + l, val=("*", 1.16), z=("+", -0.5))
+        dx, dy = (int(v) for v in rng.integers(0, n, 2))
+        for f in ("z", "val", "line"):
+            setattr(t, f, np.roll(getattr(t, f), (dy, dx), (0, 1)))
+    c, z, r, m, o, _ = shade(t, s, wear=0.7)
+    c, z, r, m, o = (down(a) for a in (c, z, r, m, o))
+    nrm = normal_from(blur(z, 0.7), 0.5)
+    return {"base": c, "normal": nrm * 0.5 + 0.5, "orm": down(np.stack([o, r, m], -1), 2)}
+
+
 def assemble(parts):
     maps = [np.zeros((SIZE, SIZE, 3), np.float32) for _ in range(4)]
     for (x, y, w, h), part in zip(REGIONS.values(), parts):
@@ -734,12 +778,15 @@ def main(out, names):
         jobs = {n: [pool.submit(draw_region, n, i) for i in range(len(REGIONS))] for n in names}
         keys = list(REGIONS)
         fine = {n: {i: pool.submit(draw_region, n, i, True) for i, k in enumerate(keys) if k in FINE_TILES} for n in names}
+        sheets = {n: pool.submit(draw_paint, n) for n in names}
         for n, fs in jobs.items():
             parts = [f.result() for f in fs]
             sharp = [fine[n][i].result() if i in fine[n] else q for i, q in enumerate(parts)]
             for label, group in ((n, parts), (f"{n}_full", sharp)):
                 for k, img in assemble(group).items():
                     writers.submit(write_png, os.path.join(out, f"{label}_{k}.png"), img)
+            for k, img in sheets[n].result().items():
+                writers.submit(write_png, os.path.join(out, f"{n}_paint_{k}.png"), img)
             print("atlas", n, flush=True)
 
 

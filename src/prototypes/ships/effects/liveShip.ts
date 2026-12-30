@@ -85,13 +85,18 @@ export function createLiveShip(scene: THREE.Object3D, quality: 'full' | 'light')
       geometry.deleteAttribute('uv1');
     }
     let material: THREE.Material = source;
-    if (source.name === 'hull') material = patchHull(source, uniforms);
-    else if (source.name === 'windows') material = createWindowMaterial(uniforms);
+    if (source.name === 'hull') material = patchHull(source, uniforms, false);
+    else if (source.name === 'plates') {
+      material = patchHull(source, uniforms, true);
+      for (const map of [source.map, source.normalMap]) if (map) map.anisotropy = 8;
+    } else if (source.name === 'windows') material = createWindowMaterial(uniforms);
     else if (source.name === 'engine_glow') material = throat = source.clone();
     if (material !== source) owned.push(material);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = source.name;
     mesh.matrixAutoUpdate = false;
+    // Armour first: it hides most of the machinery, which then costs nothing.
+    if (source.name === 'plates') mesh.renderOrder = -1;
     mesh.matrix.copy(node.matrixWorld);
     object.add(mesh);
     if (source.name === 'exhaust') still.push(mesh);
@@ -107,7 +112,7 @@ export function createLiveShip(scene: THREE.Object3D, quality: 'full' | 'light')
     live.push(lamps);
     owned.push(lamps.geometry, lamps.material as THREE.Material);
   }
-  object.add(...live);
+  if (live.length) object.add(...live);
 
   const seed = points.engines.length + points.lamps.length * 0.37;
   const glow = throat?.emissiveIntensity ?? 1;
@@ -116,7 +121,8 @@ export function createLiveShip(scene: THREE.Object3D, quality: 'full' | 'light')
     on = value;
     uniforms.uLive.value = value ? 1 : 0;
     for (const part of live) part.visible = value;
-    for (const part of still) part.visible = !value;
+    // Models without engine points keep their still exhaust.
+    for (const part of still) part.visible = !value || !points.engines.length;
   };
   setEffects(true);
 

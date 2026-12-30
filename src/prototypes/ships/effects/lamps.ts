@@ -191,6 +191,9 @@ export function createLamps(lamps: LampPoint[], engines: EnginePoint[], look: Sh
       blending: THREE.CustomBlending,
       blendSrc: THREE.OneFactor,
       blendDst: THREE.OneMinusSrcColorFactor,
+      // Leave the canvas transparent where a flame or lamp only adds light.
+      blendSrcAlpha: THREE.ZeroFactor,
+      blendDstAlpha: THREE.OneFactor,
       uniforms: {
         uTime: clock.uTime,
         uMotion: clock.motion,

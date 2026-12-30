@@ -8,12 +8,27 @@ export interface SurfaceUniforms {
   uLive: { value: number };
 }
 
+const ATLAS_LIGHTS = /* glsl */ `
+  vec2 at = vEmissiveMapUv;
+  // Painted hangar interiors breathe with the bay lights.
+  if (at.x > 0.5 && at.x < 0.75 && at.y > 0.5 && at.y < 0.625) totalEmissiveRadiance *= uBay;
+  // Painted window rows, used by the light version: rooms drift in brightness.
+  if (at.y > 0.75 && at.y < 0.8125 && uMotion * uLive > 0.0) {
+    float room = floor(at.x * 41.0) + floor(at.y * 64.0) * 57.0;
+    float s = fract(sin(room * 12.9898) * 43758.5453);
+    totalEmissiveRadiance *= 0.86 + 0.22 * sin(uTime * (0.10 + 0.23 * s) + s * 40.0);
+  }`;
+
 /**
  * Adds two baked light layers to the hull: what the thrusters and the hangar bays
  * would throw onto each vertex, shadows included. The colour and flicker are live,
  * so the glow on the hull follows the flame at no extra cost per engine.
  */
-export function patchHull(material: THREE.MeshStandardMaterial, uniforms: SurfaceUniforms) {
+export function patchHull(
+  material: THREE.MeshStandardMaterial,
+  uniforms: SurfaceUniforms,
+  painted: boolean,
+) {
   const own = material.clone();
   own.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, { uTime: clock.uTime, uMotion: clock.motion });
@@ -36,21 +51,13 @@ export function patchHull(material: THREE.MeshStandardMaterial, uniforms: Surfac
         '#include <emissivemap_fragment>',
         /* glsl */ `#include <emissivemap_fragment>
         {
-          vec2 at = vEmissiveMapUv;
-          // Painted hangar interiors breathe with the bay lights.
-          if (at.x > 0.5 && at.x < 0.75 && at.y > 0.5 && at.y < 0.625) totalEmissiveRadiance *= uBay;
-          // Painted window rows, used by the light version: rooms drift in brightness.
-          if (at.y > 0.75 && at.y < 0.8125 && uMotion * uLive > 0.0) {
-            float room = floor(at.x * 41.0) + floor(at.y * 64.0) * 57.0;
-            float s = fract(sin(room * 12.9898) * 43758.5453);
-            totalEmissiveRadiance *= 0.86 + 0.22 * sin(uTime * (0.10 + 0.23 * s) + s * 40.0);
-          }
+${painted ? '' : ATLAS_LIGHTS}
           totalEmissiveRadiance += diffuseColor.rgb
             * (uEngineLight * pow(vGlow.x, 1.5) + uBayLight * vGlow.y * uBay);
         }`,
       );
   };
-  own.customProgramCacheKey = () => 'live-hull';
+  own.customProgramCacheKey = () => (painted ? 'live-plates' : 'live-hull');
   return own;
 }
 
@@ -76,7 +83,10 @@ const WINDOW_VERTEX = /* glsl */ `
     vec3 tint = color.rgb / max(max(color.r, max(color.g, color.b)), 1e-4);
     float power = lit > 0.5 ? 0.45 + 0.55 * hash(vec2(seed, 1.0)) : 0.03;
     float live = uMotion * uLive;
-    if (live > 0.0) {
+    // Fully lit panes are strip lights in a hangar or a bridge, and never switch off.
+    bool strip = lit > 0.97;
+    if (strip) power = 1.25;
+    if (live > 0.0 && !strip) {
       // Every pane has its own long shift. When it ends, a few rooms change state.
       float shift = 38.0 + 97.0 * hash(vec2(seed, 2.0));
       float clockAt = uTime / shift + hash(vec2(seed, 3.0));
@@ -92,7 +102,7 @@ const WINDOW_VERTEX = /* glsl */ `
       power *= 1.0 - bad * 0.7 * step(0.6, fract(sin(floor(uTime * 7.0) * 12.9 + seed) * 4375.5));
     }
     vRoom = vec4(tint * power, seed);
-    vPane = vec2(max(aGlow.y * 4.0, 0.3), power);
+    vPane = vec2(strip ? -1.0 : max(aGlow.y * 4.0, 0.3), power);
     gl_Position = projectionMatrix * at;
   }
 `;
@@ -110,7 +120,8 @@ const WINDOW_FRAGMENT = /* glsl */ `
     vec3 px = dFdx(vView), py = dFdy(vView);
     float size = max(length(dx), length(dy));
     float shade = 0.62;
-    if (size < 0.22) {
+    if (vPane.x < 0.0) shade = 1.0;
+    else if (size < 0.22) {
       vec3 T = normalize(px * dy.y - py * dx.y) * sign(dx.x * dy.y - dy.x * dx.y);
       vec3 B = normalize(py * dx.x - px * dy.x) * sign(dx.x * dy.y - dy.x * dx.y);
       vec3 N = cross(T, B);

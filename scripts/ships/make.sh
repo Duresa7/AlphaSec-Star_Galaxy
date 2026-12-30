@@ -12,9 +12,13 @@ BLENDER="${BLENDER:-/c/Program Files/Blender Foundation/Blender 5.3/blender.exe}
 read -ra details <<<"${DETAIL:-plain}"
 modules=("$@")
 [ ${#modules[@]} -gt 0 ] || modules=(hammerhead thranta valor harrower terminus interdictor hutt)
-if [ ! -f .cache/atlas/hutt_full_base.png ] || [ atlas.py -nt .cache/atlas/hutt_full_base.png ]; then
-  python atlas.py .cache/atlas &
-fi
+# only the paint schemes that these ships wear
+schemes=$(for m in "${modules[@]}"; do sed -nE 's/.*Ship\("[a-z_]+", "([a-z]+)".*/\1/p' "fleet/$m.py"; done | sort -u)
+for c in $schemes; do
+  if [ ! -f ".cache/atlas/${c}_paint_base.png" ] || [ atlas.py -nt ".cache/atlas/${c}_paint_base.png" ]; then
+    python atlas.py .cache/atlas "$c" &
+  fi
+done
 for d in "${details[@]}"; do
   raw=".cache/raw/$d"
   rm -rf "$raw"

@@ -74,6 +74,33 @@ globalThis.frame = async (v) => {
   return renderer.domElement.toDataURL('image/jpeg', 0.94);
 };
 
+/** Megabytes of textures and geometry the ships hold on the graphics chip. */
+function graphicsMemory(ships) {
+  const textures = new Set();
+  const buffers = new Set();
+  let texture = 0;
+  let geometry = 0;
+  const add = (map) => {
+    if (!map?.isTexture || textures.has(map.source)) return;
+    textures.add(map.source);
+    const { width, height, depth } = map.image;
+    texture += depth ? width * height * depth : (width * height * 4 * 4) / 3;
+  };
+  for (const { object } of ships)
+    object.traverse((node) => {
+      if (!node.isMesh) return;
+      for (const value of Object.values(node.material)) add(value);
+      for (const item of Object.values(node.material.uniforms ?? {})) add(item.value);
+      for (const item of [node.geometry.index, ...Object.values(node.geometry.attributes)]) {
+        const array = item?.data?.array ?? item?.array;
+        if (!array || buffers.has(array)) continue;
+        buffers.add(array);
+        geometry += array.byteLength;
+      }
+    });
+  return { textureMB: Math.round(texture / 1048576), geometryMB: Math.round(geometry / 1048576) };
+}
+
 /** Lead ship and two escorts, drawn flat out for a few seconds. Times are in milliseconds. */
 globalThis.measure = async (v, seconds) => {
   await globalThis.ready;
@@ -115,6 +142,17 @@ globalThis.measure = async (v, seconds) => {
       gl.deleteQuery(query);
     }
   };
+  // Whole frames one after another, each waited for, so nothing is hidden in a queue.
+  const pixel = new Uint8Array(4);
+  const whole = [];
+  for (let i = 0; i < 90; i++) {
+    const before = globalThis.performance.now();
+    advanceClock(1 / 60, false);
+    for (const ship of live) ship.update();
+    renderer.render(scene, cam);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    if (i > 15) whole.push(globalThis.performance.now() - before);
+  }
   const start = globalThis.performance.now();
   let frames = 0;
   while (globalThis.performance.now() - start < seconds * 1000) {
@@ -139,6 +177,8 @@ globalThis.measure = async (v, seconds) => {
   const result = {
     chip: gl.getParameter(info.UNMASKED_RENDERER_WEBGL),
     fps: +((frames * 1000) / (globalThis.performance.now() - start)).toFixed(1),
+    wholeFrame: at(whole, 0.5),
+    wholeWorst5: at(whole, 0.95),
     gpuMedian: at(gpu, 0.5),
     gpuWorst5: at(gpu, 0.95),
     cpuMedian: at(cpu, 0.5),
@@ -146,9 +186,46 @@ globalThis.measure = async (v, seconds) => {
     triangles: renderer.info.render.triangles,
     heapMB: Math.round((globalThis.performance.memory?.usedJSHeapSize ?? 0) / 1048576),
   };
+  Object.assign(result, graphicsMemory(live));
   for (const ship of live) {
     scene.remove(ship.object);
     ship.dispose();
   }
   return result;
+};
+
+/** One fleet card: transparent, twice the card's size, exactly as LivePreview starts. */
+globalThis.card = async (url) => {
+  await globalThis.ready;
+  const own = new THREE.WebGLRenderer({
+    antialias: true,
+    alpha: true,
+    preserveDrawingBuffer: true,
+  });
+  own.toneMapping = THREE.ACESFilmicToneMapping;
+  own.setSize(680, 316);
+  const stage = new THREE.Scene();
+  const hdr = await new HDRLoader().loadAsync('/scripts/ships/.cache/night.hdr');
+  stage.environment = new THREE.PMREMGenerator(own).fromEquirectangular(hdr).texture;
+  const key = new THREE.DirectionalLight('#ffffff', 1.2);
+  key.position.set(5, 5, 5);
+  const point = new THREE.PointLight('#4DD0E1', 0.4);
+  point.position.set(-3, 2, -3);
+  const ship = createLiveShip((await loader.loadAsync(url)).scene, 'light');
+  const holder = new THREE.Group();
+  holder.scale.setScalar(2);
+  holder.rotation.y = -Math.PI / 5;
+  holder.add(ship.object);
+  stage.add(new THREE.AmbientLight('#ffffff', 0.6), key, point, holder);
+  const cam = new THREE.PerspectiveCamera(32, 680 / 316, 0.1, 100);
+  cam.position.set(1.5, 0.9, 2.2);
+  cam.lookAt(0, 0, 0);
+  clock.time = 3;
+  clock.uHalfHeight.value = 158;
+  advanceClock(0, false);
+  ship.update();
+  own.render(stage, cam);
+  const data = own.domElement.toDataURL('image/png');
+  own.dispose();
+  return data;
 };

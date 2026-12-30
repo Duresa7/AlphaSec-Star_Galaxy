@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
-import { useGLTF } from '@react-three/drei';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { ShipPreviewGrid } from './ShipPreviewGrid';
 import { createSharedView } from './sharedView';
 import { LoadingNote, ShipStage, type LightingMode } from './ShipStage';
-import { REVIEW_SHIPS } from './ships';
-
-for (const ship of REVIEW_SHIPS) useGLTF.preload(ship.model);
+import { REVIEW_SHIPS, STAGE_NOTE, type Version } from './ships';
 
 // The fleet builder defines these on its overlay, so the real cards need them here too.
 const MODAL_TOKENS = {
@@ -62,6 +59,10 @@ export function ShipReviewPage() {
   const lighting: LightingMode = params.get('light') === 'proposed' ? 'proposed' : 'fleet';
   const comparing = params.get('compare') === '1' && Boolean(ship.currentModel);
   const escorts = params.get('escorts') === '1';
+  const effects = params.get('effects') !== 'off';
+  const version: Version = params.get('version') === 'light' ? 'light' : 'full';
+  const file = ship.files[version];
+  const stageNote = STAGE_NOTE[ship.stage];
 
   const update = useCallback(
     (changes: Record<string, string | null>) =>
@@ -114,6 +115,26 @@ export function ShipReviewPage() {
           ]}
           onChange={(value) => update({ page: value === 'ship' ? null : value })}
         />
+        <Choice
+          label="Effects"
+          value={effects ? 'on' : 'off'}
+          options={[
+            { value: 'on', label: 'Effects on' },
+            { value: 'off', label: 'Effects off' },
+          ]}
+          onChange={(value) => update({ effects: value === 'on' ? null : value })}
+        />
+        {page === 'ship' && ship.stage === 'finished' && (
+          <Choice
+            label="Version"
+            value={version}
+            options={[
+              { value: 'full', label: 'Full version' },
+              { value: 'light', label: 'Light version' },
+            ]}
+            onChange={(value) => update({ version: value === 'full' ? null : value })}
+          />
+        )}
         {page === 'ship' && (
           <Choice
             label="Lighting"
@@ -130,9 +151,10 @@ export function ShipReviewPage() {
       {page === 'previews' ? (
         <div className="min-h-0 flex-1 overflow-y-auto" style={MODAL_TOKENS}>
           <p className="mx-auto w-full max-w-[1060px] px-4 pt-6 pb-4 text-sm text-white/70">
-            All seven at the size, angle and lighting the fleet builder uses.
+            All seven at the size, angle and lighting the fleet builder uses. Point at a card to
+            bring it to life.
           </p>
-          <ShipPreviewGrid onPick={(id) => update({ ship: id, page: null })} />
+          <ShipPreviewGrid effects={effects} onPick={(id) => update({ ship: id, page: null })} />
         </div>
       ) : (
         <>
@@ -140,7 +162,9 @@ export function ShipReviewPage() {
             <div className="relative min-w-0 flex-1">
               <ShipStage
                 {...stage}
-                url={ship.model}
+                ship={ship}
+                version={version}
+                effects={effects}
                 label={`${ship.name}, new model`}
                 escorts={escorts && !comparing}
               />
@@ -150,9 +174,8 @@ export function ShipReviewPage() {
               <div className="relative min-w-0 flex-1 border-l border-white/15">
                 <ShipStage
                   {...stage}
-                  url={ship.currentModel}
+                  ship={ship.currentModel}
                   label={`${ship.name}, current model`}
-                  centred
                 />
                 <p className="absolute top-4 right-4 text-sm font-medium">On the site today</p>
               </div>
@@ -168,8 +191,9 @@ export function ShipReviewPage() {
               {!comparing && (
                 <>
                   <p className="mt-2 text-sm text-white/70">{ship.note}</p>
+                  {stageNote && <p className="mt-2 text-sm text-[#ffe08a]">{stageNote}</p>}
                   <p className="mt-2 text-sm text-white/70 tabular-nums">
-                    {ship.triangles.toLocaleString('en-GB')} triangles, {ship.megabytes.toFixed(2)}{' '}
+                    {file.triangles.toLocaleString('en-GB')} triangles, {file.megabytes.toFixed(2)}{' '}
                     MB
                   </p>
                 </>

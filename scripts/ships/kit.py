@@ -30,7 +30,7 @@ ACCENT = ("A0", "A1")
 SECOND = ("S0", "S1")
 MECH = ("G0", "G1")
 
-HULL, GLOW, PLUME, PANE = 0, 1, 2, 3
+HULL, GLOW, PLUME, PANE, PLATE = 0, 1, 2, 3, 4
 
 # How much geometry to build. build.py sets this before a ship is made.
 #   plain  hull as painted, plus live window panes and effect points
@@ -1167,6 +1167,11 @@ class Ship:
                 bx = (k - (barrels - 1) / 2) * w * 0.62 / max(barrels - 1, 1)
                 a = V(bx, r * 0.45, z0 + h * 0.55)
                 d = V(0, math.cos(e), math.sin(e))
+                if self.full and s < 0.8:  # secondary guns: sleeve, barrel and muzzle
+                    self.tube(a, a + d * r * 1.1, 0.0017 * s, 0.0014 * s, n=7, tint=0.8)
+                    self.tube(a + d * r * 1.1, a + d * r * 2.75, 0.00095 * s, n=6, tint=0.65)
+                    self.tube(a + d * r * 2.7, a + d * r * 3.0, 0.0014 * s, n=6, cap0=True, tint=0.5)
+                    continue
                 if not self.full:
                     self.tube(a, a + d * r * 1.1, 0.0015 * s, n=6, tint=0.7)
                     self.tube(a + d * r * 1.1, a + d * r * 3.0, 0.00085 * s, n=5, tint=0.55)
@@ -1178,7 +1183,11 @@ class Ship:
                 self.tube(a + d * r * 1.45, a + d * r * 2.75, 0.00085 * s, 0.00075 * s, n=9, tint=0.65)
                 self.tube(a + d * r * 2.72, a + d * r * 3.02, 0.0012 * s, n=9, cap0=True, tint=0.5)
                 self.tube(a + V(0.0021 * s, 0, 0.0007 * s), a + V(0.0021 * s, 0, 0.0007 * s) + d * r * 1.1, 0.0004 * s, n=5, tint=0.9)
-            if self.full:
+            if self.full and s < 0.8:
+                for sx in (-1, 1):
+                    self.box((sx * w * 0.47, -r * 0.30, z0), (w * 0.10, r * 1.1, h * 0.72), tiles, taper=0.25)
+                self.box((-w * 0.2, -r * 0.35, z0 + h * 0.95), (w * 0.16, r * 0.4, h * 0.22), "METAL", tint=0.6)
+            elif self.full:
                 for sx in (-1, 1):
                     self.box((sx * w * 0.47, -r * 0.30, z0), (w * 0.10, r * 1.1, h * 0.72), tiles, taper=0.25)
                     self.tube((sx * w * 0.36, -r * 0.1, z0 + h * 0.86), (sx * w * 0.52, -r * 0.1, z0 + h * 0.86), r * 0.13, n=9, tint=0.7)
@@ -1392,7 +1401,7 @@ class Ship:
         bays = [a for a in points if a["kind"] == "bay"]
 
         P, N, U, C, G = [], [], [], [], []
-        idx = {HULL: [], GLOW: [], PLUME: []}
+        idx = {HULL: [], GLOW: [], PLUME: [], PLATE: []}
         base = 0
         for p, uv, n, mat, tint, ao in self._refined(c, k, engines, bays):
             fn = newell(p)
@@ -1416,11 +1425,11 @@ class Ship:
             U.append(uv)
             C.append(np.broadcast_to(np.asarray(tint, float), (len(p),)))
             cen = p.mean(0)
-            G.append(np.concatenate([p + (cen - p) * 0.06, np.full((len(p), 1), 1.0 if ao else 0.0)], 1))
+            G.append(np.concatenate([p + (cen - p) * 0.06, np.full((len(p), 1), float(ao))], 1))
             base += len(p)
         P, N, U, C, G = map(np.concatenate, (P, N, U, C, G))
 
-        bvh = BVHTree.FromPolygons([Vector(p) for p in P], [tuple(int(i) for i in t) for t in idx[HULL] + idx[GLOW]])
+        bvh = BVHTree.FromPolygons([Vector(p) for p in P], [tuple(int(i) for i in t) for t in idx[HULL] + idx[GLOW] + idx[PLATE]])
         occ = self._occlusion(bvh, P, N, G, ao_rays, ao_dist)
         glow = np.stack([self._engine_light(bvh, P, N, G, engines), self._bay_light(bvh, P, N, G, bays)], 1)
         # broad, soft discolouration so big hulls do not look freshly sprayed
@@ -1432,7 +1441,7 @@ class Ship:
         self._write(path, P, N, U, col, C, glow, idx, panes, points)
         count = {x: sum(1 for a in points if a["kind"] == x) for x in ("engine", "light", "bay")}
         self.frame = [round(float(x), 6) for x in (*c, k)]
-        return dict(name=self.name, scheme=self.scheme, frame=self.frame, detail=self.detail, triangles=sum(tris.values()) + 2 * len(panes), hull=tris[HULL], windows=len(panes), points=count, size=[round(float(x), 3) for x in (hi - lo) * k])
+        return dict(name=self.name, scheme=self.scheme, frame=self.frame, detail=self.detail, triangles=sum(tris.values()) + 2 * len(panes), hull=tris[HULL] + tris[PLATE], windows=len(panes), points=count, size=[round(float(x), 3) for x in (hi - lo) * k])
 
     def _navigation_lamps(self, allp):
         """Port, starboard, stern and masthead lamps at the hull's own extremes."""
@@ -1461,7 +1470,7 @@ class Ship:
             close |= (np.linalg.norm(mid - s, axis=1) < reach + spread * 1.2) & (spread > size * 0.55)
         for z, (raw, uv, n, mat, tint, ao) in enumerate(self.faces):
             p = allp[first[z] : first[z] + sizes[z]]
-            if mat != HULL or not close[z]:
+            if mat not in (HULL, PLATE) or not close[z]:
                 yield p, uv, n, mat, tint, ao
                 continue
             edge = max(np.linalg.norm(p - np.roll(p, 1, 0), axis=1))
@@ -1543,7 +1552,9 @@ class Ship:
         loc = np.stack([r * np.cos(ph), r * np.sin(ph), np.sqrt(1 - u1)], 1)
         out = np.ones(len(P))
         cache = {}
-        key = np.round(np.concatenate([G[:, :3] * 2500, N * 8], 1)).astype(int)
+        # both halves of a ship are shaded alike, so one lookup serves port and starboard
+        flip = np.where(G[:, :1] < 0, V(-1, 1, 1), 1.0)
+        key = np.round(np.concatenate([G[:, :3] * flip * 2500, N * flip * 8], 1)).astype(int)
         for i in range(len(P)):
             if G[i, 3] == 0:
                 continue
@@ -1555,7 +1566,8 @@ class Ship:
             s = unit(np.cross(n, (0, 0, 1) if abs(n[2]) < 0.9 else (1, 0, 0)))
             t = np.cross(n, s)
             D = loc @ np.stack([s, t, n])
-            o = Vector(G[i, :3] + n * 0.0007)
+            # broad plates look past their own small fittings
+            o = Vector(G[i, :3] + n * (0.0007 if G[i, 3] < 1.5 else 0.0034))
             h = 0.0
             for d in D:
                 q = bvh.ray_cast(o, Vector(d), dist)[3]
@@ -1585,7 +1597,7 @@ class Ship:
             return len(acc) - 1
 
         mats = []
-        for m, name in ((HULL, "hull"), (GLOW, "engine_glow"), (PLUME, "exhaust")):
+        for m, name in ((HULL, "hull"), (PLATE, "plates"), (GLOW, "engine_glow"), (PLUME, "exhaust")):
             t = np.array(idx[m], np.int64)
             if not len(t):
                 continue
@@ -1596,7 +1608,7 @@ class Ship:
             )
             if m != PLUME:
                 attr["TEXCOORD_0"] = push(U[used].astype(np.float32), 34962, 5126, "VEC2")
-            if m == HULL:
+            if m in (HULL, PLATE):
                 v = col[used][:, None]
                 attr["COLOR_0"] = push(np.repeat(v, 3, 1).astype(np.float32), 34962, 5126, "VEC3")
                 attr["TEXCOORD_1"] = push(glow[used].astype(np.float32), 34962, 5126, "VEC2")

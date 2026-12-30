@@ -1,6 +1,12 @@
-import { Suspense, useEffect, useMemo, useRef, type RefObject } from 'react';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Environment, OrbitControls, useGLTF, useProgress } from '@react-three/drei';
+import { Suspense, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { Canvas, invalidate, useFrame, useThree } from '@react-three/fiber';
+import {
+  Environment,
+  OrbitControls,
+  PerformanceMonitor,
+  useGLTF,
+  useProgress,
+} from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
 import { ProceduralSkybox } from '@/components/three/ProceduralSkybox';
@@ -11,9 +17,12 @@ import {
   HEMISPHERE_LIGHT,
   POINT_LIGHTS,
 } from '@/config/lightingConfig';
+import { EffectClock, LiveShipModel } from './LiveShipModel';
 import { LoadBoundary } from './LoadBoundary';
 import { PROPOSED_LIGHTING } from './proposedLighting';
 import type { SharedView } from './sharedView';
+import type { ReviewShip, Version } from './ships';
+import { useOnScreen, useStillLights } from './useStageState';
 
 export type LightingMode = 'fleet' | 'proposed';
 
@@ -65,7 +74,8 @@ function ProposedLights() {
   );
 }
 
-function ShipModel({ url, centred }: { url: string; centred: boolean }) {
+/** The model the site uses today, for the comparison. */
+function CurrentModel({ url }: { url: string }) {
   const { scene } = useGLTF(url);
   const { object, offset } = useMemo(() => {
     const clone = scene.clone();
@@ -73,7 +83,7 @@ function ShipModel({ url, centred }: { url: string; centred: boolean }) {
     return { object: clone, offset: centre.negate() };
   }, [scene]);
   return (
-    <group position={centred ? offset : [0, 0, 0]}>
+    <group position={offset}>
       <primitive object={object} />
     </group>
   );
@@ -103,70 +113,100 @@ function CameraRig({
 }
 
 interface ShipStageProps {
-  url: string;
+  /** A ship from the review, or the address of a model the site uses today. */
+  ship: ReviewShip | string;
   label: string;
   lighting: LightingMode;
   view: SharedView;
+  version?: Version;
+  effects?: boolean;
   escorts?: boolean;
-  centred?: boolean;
   onSkyError?: () => void;
 }
 
 export function ShipStage({
-  url,
+  ship,
   label,
   lighting,
   view,
+  version = 'full',
+  effects = true,
   escorts = false,
-  centred = false,
   onSkyError,
 }: ShipStageProps) {
   const controls = useRef<OrbitControlsImpl>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const awake = useOnScreen(box);
+  const still = useStillLights();
+  // Slow graphics chips get fewer pixels instead of a jerky picture.
+  const [sharpness, setSharpness] = useState(1);
+  const url = typeof ship === 'string' ? ship : ship.files[version].url;
   return (
-    <Canvas
-      aria-label={label}
-      camera={{ position: view.position.toArray(), fov: 60, near: 0.1, far: 2000 }}
-      gl={{
-        antialias: true,
-        toneMapping: THREE.ACESFilmicToneMapping,
-        toneMappingExposure: 1,
-      }}
-    >
-      <color attach="background" args={[BACKGROUND_COLOR]} />
-      {lighting === 'fleet' ? <FleetViewLights onSkyError={onSkyError} /> : <ProposedLights />}
-      <ProceduralSkybox />
-      <LoadBoundary key={url}>
-        <Suspense fallback={null}>
-          <group scale={SHIP_SCALE} rotation={SHIP_ROTATION}>
-            <ShipModel url={url} centred={centred} />
-          </group>
-          {escorts &&
-            ESCORTS.map((position) => (
-              <group
-                key={position.join()}
-                position={position}
-                scale={SHIP_SCALE * 0.4}
-                rotation={SHIP_ROTATION}
-              >
-                <ShipModel url={url} centred={centred} />
-              </group>
-            ))}
-        </Suspense>
-      </LoadBoundary>
-      <CameraRig view={view} controls={controls} />
-      <OrbitControls
-        ref={controls}
-        enablePan={false}
-        minDistance={1.6}
-        maxDistance={40}
-        rotateSpeed={0.6}
-        onChange={(event) => {
-          if (!event) return;
-          view.position.copy(event.target.object.position);
-          view.target.copy(event.target.target);
+    <div ref={box} className="absolute inset-0">
+      <Canvas
+        aria-label={label}
+        // With reduced motion a frame is drawn only when the view changes.
+        frameloop={awake ? (still ? 'demand' : 'always') : 'never'}
+        dpr={Math.min(window.devicePixelRatio, 2) * sharpness}
+        camera={{ position: view.position.toArray(), fov: 60, near: 0.1, far: 2000 }}
+        gl={{
+          antialias: true,
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1,
         }}
-      />
-    </Canvas>
+      >
+        <color attach="background" args={[BACKGROUND_COLOR]} />
+        {lighting === 'fleet' ? <FleetViewLights onSkyError={onSkyError} /> : <ProposedLights />}
+        {!still && (
+          <PerformanceMonitor
+            bounds={() => [40, 55]}
+            onDecline={() => setSharpness((now) => Math.max(0.6, now - 0.15))}
+            onIncline={() => setSharpness((now) => Math.min(1, now + 0.15))}
+            flipflops={3}
+          />
+        )}
+        {typeof ship !== 'string' && <EffectClock still={still} />}
+        <ProceduralSkybox />
+        <LoadBoundary key={url}>
+          <Suspense fallback={null}>
+            <group scale={SHIP_SCALE} rotation={SHIP_ROTATION}>
+              {typeof ship === 'string' ? (
+                <CurrentModel url={url} />
+              ) : (
+                <LiveShipModel key={url} url={url} quality={version} effects={effects} />
+              )}
+            </group>
+            {escorts &&
+              typeof ship !== 'string' &&
+              ESCORTS.map((position) => (
+                <group
+                  key={position.join()}
+                  position={position}
+                  scale={SHIP_SCALE * 0.4}
+                  rotation={SHIP_ROTATION}
+                >
+                  <LiveShipModel url={ship.files.light.url} quality="light" effects={effects} />
+                </group>
+              ))}
+          </Suspense>
+        </LoadBoundary>
+        <CameraRig view={view} controls={controls} />
+        <OrbitControls
+          ref={controls}
+          enablePan={false}
+          enableDamping={!still}
+          minDistance={1.6}
+          maxDistance={40}
+          rotateSpeed={0.6}
+          onChange={(event) => {
+            if (!event) return;
+            view.position.copy(event.target.object.position);
+            view.target.copy(event.target.target);
+            invalidate(); // the other half of a comparison follows
+          }}
+        />
+      </Canvas>
+    </div>
   );
 }
 

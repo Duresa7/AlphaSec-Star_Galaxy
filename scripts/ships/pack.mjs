@@ -15,12 +15,14 @@ import {
   KHRMaterialsEmissiveStrength,
   KHRMaterialsUnlit,
   KHRMeshQuantization,
+  KHRTextureTransform,
 } from '@gltf-transform/extensions';
-import { quantize, reorder, weld } from '@gltf-transform/functions';
+import { prune, quantize, reorder, weld } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import sharp from 'sharp';
 
 const [rawDir, atlasDir, outDir, ...only] = process.argv.slice(2);
+const CLAY = process.env.CLAY === '1'; // plain grey shapes, no paint
 const WEBP = {
   base: { quality: 84, effort: 5, smartSubsample: true },
   normal: { quality: 86, effort: 5, smartSubsample: true },
@@ -34,7 +36,27 @@ await mkdir(outDir, { recursive: true });
 
 // The light version is drawn small, so half size textures are enough.
 const LIGHT = { base: 1024, normal: 1024, orm: 512, emissive: 512 };
+const PAINT_SCALE = 4; // plating.py stores a quarter of the repeat, so it fits 0..1
+// Paint for the large plates. It repeats, so it needs no space for tiles.
+const PAINT = { base: 82, normal: 84, orm: 76 };
 const maps = {};
+function paint(scheme, detail) {
+  maps[`${scheme}/paint/${detail}`] ??= Promise.all(
+    Object.entries(PAINT).map(async ([kind, quality]) => {
+      const size = (kind === 'orm' ? 1024 : 2048) / (detail === 'light' ? 4 : 1);
+      const image = sharp(path.join(atlasDir, `${scheme}_paint_${kind}.png`));
+      return [
+        kind,
+        await image
+          .resize(size, size, { kernel: 'lanczos3' })
+          .webp({ quality, effort: 5, smartSubsample: true })
+          .toBuffer(),
+      ];
+    }),
+  ).then(Object.fromEntries);
+  return maps[`${scheme}/paint/${detail}`];
+}
+
 function atlas(scheme, detail) {
   const set = detail === 'full' ? `${scheme}_full` : scheme;
   maps[`${set}/${detail}`] ??= Promise.all(
@@ -59,6 +81,7 @@ async function pack(name) {
       KHRMaterialsEmissiveStrength,
       KHRMaterialsUnlit,
       KHRMeshQuantization,
+      KHRTextureTransform,
     ])
     .registerDependencies({
       'meshopt.encoder': MeshoptEncoder,
@@ -67,6 +90,7 @@ async function pack(name) {
   const info = JSON.parse(await readFile(path.join(rawDir, `${name}.json`), 'utf8'));
   const doc = await io.read(path.join(rawDir, `${name}.glb`));
   doc.setLogger(new Logger(Logger.Verbosity.WARN));
+  if (CLAY) return clay(doc, io, info, name);
   const images = await atlas(info.scheme, info.detail);
   const texture = (kind) =>
     doc.createTexture(`${info.scheme}_${kind}`).setImage(images[kind]).setMimeType('image/webp');
@@ -75,6 +99,7 @@ async function pack(name) {
   const unlit = doc.createExtension(KHRMaterialsUnlit);
   doc.createExtension(EXTTextureWebP).setRequired(true);
   const emissive = texture('emissive');
+  const transform = doc.createExtension(KHRTextureTransform);
   const { engine } = doc.getRoot().listNodes()[0].getExtras();
 
   for (const material of doc.getRoot().listMaterials()) {
@@ -93,6 +118,31 @@ async function pack(name) {
         .setExtension(
           'KHR_materials_emissive_strength',
           strength.createEmissiveStrength().setEmissiveStrength(1.6),
+        );
+    } else if (material.getName() === 'plates') {
+      const set = await paint(info.scheme, info.detail);
+      const map = (kind) =>
+        doc.createTexture(`paint_${kind}`).setImage(set[kind]).setMimeType('image/webp');
+      const [base, orm] = [map('base'), map('orm')];
+      material
+        .setBaseColorTexture(base)
+        .setNormalTexture(map('normal'))
+        .setMetallicRoughnessTexture(orm)
+        .setOcclusionTexture(orm)
+        .setEmissiveTexture(base)
+        .setEmissiveFactor([0.05, 0.05, 0.05])
+        .setMetallicFactor(1)
+        .setRoughnessFactor(1);
+      for (const slot of [
+        material.getBaseColorTextureInfo(),
+        material.getNormalTextureInfo(),
+        material.getMetallicRoughnessTextureInfo(),
+        material.getOcclusionTextureInfo(),
+        material.getEmissiveTextureInfo(),
+      ])
+        slot.setExtension(
+          'KHR_texture_transform',
+          transform.createTransform().setScale([PAINT_SCALE, PAINT_SCALE]),
         );
     } else if (material.getName() === 'engine_glow') {
       material
@@ -137,7 +187,7 @@ async function pack(name) {
     quantize({
       quantizePosition: info.detail === 'full' ? 16 : 14,
       quantizeNormal: 8,
-      quantizeTexcoord: info.detail === 'full' ? 14 : 12,
+      quantizeTexcoord: info.detail === 'full' ? 16 : 14,
       quantizeColor: 8,
     }),
   );
@@ -145,6 +195,44 @@ async function pack(name) {
     .createExtension(EXTMeshoptCompression)
     .setRequired(true)
     .setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.FILTER });
+  return save(doc, io, info, name);
+}
+
+/** Grey shapes keep their engines and lamps, so the live effects work on them too. */
+async function clay(doc, io, info, name) {
+  const { engine } = doc.getRoot().listNodes()[0].getExtras();
+  const strength = doc.createExtension(KHRMaterialsEmissiveStrength);
+  const grey = doc.createMaterial('plates').setBaseColorFactor([0.42, 0.44, 0.47, 1]);
+  grey.setMetallicFactor(0).setRoughnessFactor(0.75).setEmissiveFactor([0.012, 0.012, 0.013]);
+  for (const mesh of doc.getRoot().listMeshes())
+    for (const part of mesh.listPrimitives()) {
+      const material = part.getMaterial();
+      part.setAttribute('TEXCOORD_0', null);
+      if (material.getName() === 'hull') part.setMaterial(grey);
+      else
+        material
+          .setBaseColorFactor([0, 0, 0, 1])
+          .setEmissiveFactor(engine)
+          .setAlphaMode(material.getName() === 'exhaust' ? 'BLEND' : 'OPAQUE')
+          .setExtension(
+            'KHR_materials_emissive_strength',
+            strength.createEmissiveStrength().setEmissiveStrength(1.4),
+          );
+    }
+  await doc.transform(
+    prune({ keepLeaves: true }),
+    weld(),
+    reorder({ encoder: MeshoptEncoder, target: 'size' }),
+    quantize({ quantizePosition: 14, quantizeNormal: 8, quantizeTexcoord: 12, quantizeColor: 8 }),
+  );
+  doc
+    .createExtension(EXTMeshoptCompression)
+    .setRequired(true)
+    .setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.FILTER });
+  return save(doc, io, info, name);
+}
+
+async function save(doc, io, info, name) {
   const out = await io.writeBinary(doc);
   await writeFile(path.join(outDir, `${name}.glb`), out);
   let vertices = 0;

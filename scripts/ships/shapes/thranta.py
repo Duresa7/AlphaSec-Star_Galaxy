@@ -53,7 +53,7 @@ def build():
     s.tube((0, y - 0.018, -0.116), (0, y + 0.082, -0.116), 0.003, n=8, cap0=True)
 
     # -- engine section: two large central drives inside an X of four deep housings
-    solid(s, [[(-hw, yy, -h), (hw, yy, -h), (hw, yy, h), (-hw, yy, h)] for yy, hw, h in ((-0.110, 0.050, 0.032), (-0.180, 0.080, 0.036), (-0.350, 0.080, 0.036), (-0.372, 0.066, 0.026))], tint=0.85)
+    solid(s, [[(-hw, yy, -h), (hw, yy, -h), (hw, yy, h), (-hw, yy, h)] for yy, hw, h in ((-0.110, 0.050, 0.034), (-0.180, 0.084, 0.042), (-0.395, 0.084, 0.042), (-0.415, 0.070, 0.030))], tint=0.85)
     with s.mirrored():
         s.tube((0.052, -0.230, 0.002), (0.052, -0.420, 0.002), 0.036, 0.038, n=26, tiles="P0", cap1=False)
         s.engine((0.052, -0.442, 0.002), 0.0285, 0.040, n=28, hole=0.42, power=1.2)
@@ -86,6 +86,10 @@ def build():
             for e in (-0.021, 0.021):
                 p = c + u * e - n * 0.002 + V(0, -0.489, 0)
                 s.engine(p, 0.0150, 0.026, n=22, hole=0.46, plume=0.8, power=0.85)
+            # broad angled web that ties the housing to the common body and the tower
+            root, tip = (V(0.018, 0, 0.026 * sg), V(0.074, 0, 0.012 * sg)), (c - u * 0.034 - n * 0.020, c + u * 0.030 - n * 0.020)
+            solid(s, [[root[0] + V(0, -0.125, 0), root[1] + V(0, -0.165, 0), root[1] + V(0, -0.410, 0), root[0] + V(0, -0.400, 0)],
+                      [tip[0] + V(0, -0.215, 0), tip[1] + V(0, -0.240, 0), tip[1] + V(0, -0.425, 0), tip[0] + V(0, -0.425, 0)]], tint=0.8)
             # swept webs back to the tower
             for e in (-0.024, 0.024):
                 a0 = c + u * e * 0.5 + n * -0.010 + V(0, -0.232, 0)

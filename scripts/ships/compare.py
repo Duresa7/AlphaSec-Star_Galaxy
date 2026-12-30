@@ -17,7 +17,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "../.."))
-REFS, OUT, RAW, TMP = (os.path.join(ROOT, p) for p in ("output/ships/references", "output/ships/shapes", "scripts/ships/.cache/raw/shapes", "scripts/ships/.cache/shapes"))
+REFS, OUT, RAW, TMP = (os.path.join(ROOT, p) for p in ("output/ships/references", os.environ.get("OUT", "output/ships/shapes-latest"), os.environ.get("RAW", "scripts/ships/.cache/raw/shapes"), "scripts/ships/.cache/shapes"))
 
 
 def basis(az, el, roll):
@@ -38,7 +38,7 @@ def jobs(path, names):
     out = []
     for name, ship in views(names).items():
         frame = json.load(open(f"{RAW}/{ship['model']}.json"))["frame"]
-        base = dict(ship=ship["model"], frame=frame)
+        base = dict(ship=ship["model"], frame=frame, url=f"/{os.path.relpath(RAW, ROOT)}/{ship['model']}.glb".replace(os.sep, "/"))
         for v in ship["views"]:
             az, el, roll, ld, tx, ty, fov = v["cam"]
             r, u, b = basis(az, el, roll)
@@ -82,7 +82,7 @@ def sheet(names):
             rows.append((v, cells))
         S = Image.new("RGB", (3 * (W + 10), 60 + sum(c[0].height + 44 for _, c in rows)), (18, 19, 24))
         d = ImageDraw.Draw(S)
-        for i, t in enumerate(("Reference", "New shape, same camera", "New outline over the reference")):
+        for i, t in enumerate(("Reference", "Ours, same camera", "Our outline over the reference")):
             d.text((i * (W + 10) + 10, 16), t, fill="white", font=font)
         y = 60
         for v, cells in rows:

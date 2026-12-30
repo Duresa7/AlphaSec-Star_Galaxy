@@ -85,6 +85,7 @@ const FRAGMENT = /* glsl */ `
   uniform vec4 uShape; // width, spread, turbulence, brightness
   uniform vec4 uJet; // core width, core length, knots, knot spacing
   uniform float uFill;
+  uniform float uReach;
   flat varying vec2 vWide;
   flat varying vec4 vCoreA;
   flat varying vec4 vCoreB;
@@ -93,6 +94,8 @@ const FRAGMENT = /* glsl */ `
   flat varying vec4 vEngine;
   flat varying float vInside;
   flat varying float vPower;
+
+  float mouthOnly(float z, float mouth) { return z < 0.0 ? mouth : 1.0; }
 
   float edgeDistance(vec2 p, vec2 a, vec2 b) {
     vec2 e = b - a, v = p - a;
@@ -117,6 +120,9 @@ const FRAGMENT = /* glsl */ `
 
   vec3 flame(vec3 p, float mouth) {
     float rho = across(p.xy);
+    // Outside the ragged edge only a faint halo is left, so skip the noise lookups.
+    if (rho > uShape.x * (1.0 + max(uShape.y, 0.0) * max(p.z, 0.0)) * (1.35 + 0.5 * uShape.z))
+      return uEdge * exp(-rho * rho * 1.3) * exp(-max(p.z, 0.0) * 0.8) * 0.10 * mouthOnly(p.z, mouth);
     float z = p.z;
     // Behind the lip the gas is confined by the bell.
     float bell = mix(0.92, 0.76, clamp(-z / vEngine.x, 0.0, 1.0));
@@ -156,6 +162,20 @@ const FRAGMENT = /* glsl */ `
                  + uEdge * (halo + body * (1.0 - body) * 0.9));
   }
 
+#ifdef SHAPED
+  void clipSide(vec2 a, vec2 b, float turn, float margin, vec3 ray, inout float near, inout float far) {
+    vec2 e = b - a;
+    float len = length(e);
+    if (len < 1e-4) return;
+    vec2 inward = vec2(-e.y, e.x) * turn / len;
+    float start = dot(vEye.xy - a, inward) + margin;
+    float rate = dot(ray.xy, inward);
+    if (abs(rate) < 1e-5) { if (start < 0.0) far = -1.0; return; }
+    float t = -start / rate;
+    if (rate > 0.0) near = max(near, t); else far = min(far, t);
+  }
+#endif
+
   void main() {
     if (gl_FrontFacing == (vInside > 0.5)) discard;
     vec3 ray = normalize(vPoint - vEye);
@@ -170,7 +190,16 @@ const FRAGMENT = /* glsl */ `
     vec3 b = (high - vEye) * inv;
     float near = max(max(min(a.x, b.x), min(a.y, b.y)), min(a.z, b.z));
     float far = min(min(max(a.x, b.x), max(a.y, b.y)), max(a.z, b.z));
-  #ifndef SHAPED
+  #ifdef SHAPED
+    // Keep to the outlet's own prism, so no steps are spent in the empty corners.
+    vec2 c0 = vCoreA.xy, c1 = vCoreA.zw, c2 = vCoreB.xy;
+    float turn = (c1.x - c0.x) * (c2.y - c1.y) - (c1.y - c0.y) * (c2.x - c1.x) < 0.0 ? -1.0 : 1.0;
+    float margin = vCoreB.z + uReach;
+    clipSide(c0, c1, turn, margin, ray, near, far);
+    clipSide(c1, c2, turn, margin, ray, near, far);
+    clipSide(c2, c0, turn, margin, ray, near, far);
+    if (far <= max(near, 0.0)) discard;
+  #else
     // A round jet never reaches the corners of its box.
     float qa = dot(ray.xy, ray.xy);
     float qb = dot(vEye.xy, ray.xy);
@@ -216,7 +245,7 @@ export function createFlames(engines: EnginePoint[], look: FlameLook, steps: num
   const material = new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
-    defines: shaped ? { STEPS: steps, SHAPED: '' } : { STEPS: steps },
+    defines: shaped ? { STEPS: Math.ceil(steps * 0.67), SHAPED: '' } : { STEPS: steps },
     side: THREE.DoubleSide,
     transparent: true,
     depthWrite: false,
@@ -225,6 +254,9 @@ export function createFlames(engines: EnginePoint[], look: FlameLook, steps: num
     blending: THREE.CustomBlending,
     blendSrc: THREE.OneFactor,
     blendDst: THREE.OneMinusSrcColorFactor,
+    // Leave the canvas transparent where a flame or lamp only adds light.
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.OneFactor,
     uniforms: {
       uNoise: { value: noiseTexture() },
       uTime: clock.uTime,
@@ -233,6 +265,7 @@ export function createFlames(engines: EnginePoint[], look: FlameLook, steps: num
       uFlicker: { value: look.flicker },
       uWide: { value: wide },
       uFill: { value: look.fill },
+      uReach: { value: wide - 1 },
       uCore: { value: new THREE.Vector3(...look.core) },
       uBody: { value: new THREE.Vector3(...look.body) },
       uEdge: { value: new THREE.Vector3(...look.edge) },
