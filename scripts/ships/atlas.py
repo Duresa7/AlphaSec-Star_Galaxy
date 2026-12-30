@@ -186,6 +186,25 @@ SCHEMES["valor"] = {
     "coat": dict(blocks=(60, 50, 300, 0.93, 1.04), dashes=(50, 160, 700, 2, 3, 0.84, 1.04), across=(50, 160, 700, 2, 3, 0.84, 1.04), seams=6, covers=4, rivets=0, scratches=5, soot=0.45, wear=0.6, worn=-0.10, fade=0.02),
 }
 
+SCHEMES["terminus"] = {
+    **SCHEMES["sith"],
+    # flat gunmetal in broad mismatched rectangles, with paler armour round the bridge
+    "base": (0.715, 0.725, 0.73),
+    "second": (0.46, 0.475, 0.49),
+    "accent": (0.87, 0.875, 0.865),
+    "accent2": (0.56, 0.575, 0.59),
+    "metal": (0.68, 0.70, 0.72),
+    "mech": (0.27, 0.28, 0.30),
+    "grime": (0.25, 0.25, 0.25),
+    "sheen": 0.08,
+    "window": (0.90, 0.97, 1.0),
+    "window2": (0.36, 0.72, 1.0),
+    "engine": (0.52, 0.78, 1.0),
+    "seed": 79,
+    "style": dict(blocks=(40, 200, 800, 0.925, 1.05), across=(16, 60, 260, 4, 8, 0.86, 1.05), seams=7, covers=5, rivets=0, scratches=4, soot=0.32, wear=0.5),
+    "coat": dict(blocks=(26, 200, 800, 0.94, 1.04), across=(12, 60, 260, 4, 8, 0.88, 1.04), seams=5, covers=3, rivets=0, scratches=4, soot=0.30, wear=0.55, worn=-0.05, fade=0.02),
+}
+
 
 # --------------------------------------------------------------------------
 # helpers

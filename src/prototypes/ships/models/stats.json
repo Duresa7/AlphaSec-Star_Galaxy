@@ -15,6 +15,10 @@
     "triangles": 115942,
     "bytes": 3818416
   },
+  "full/terminus_destroyer": {
+    "triangles": 92940,
+    "bytes": 3503684
+  },
   "full/thranta_corvette": {
     "triangles": 124432,
     "bytes": 4421864
@@ -39,6 +43,10 @@
     "triangles": 24364,
     "bytes": 931748
   },
+  "light/terminus_destroyer": {
+    "triangles": 17003,
+    "bytes": 755360
+  },
   "light/thranta_corvette": {
     "triangles": 24990,
     "bytes": 964292
@@ -46,9 +54,5 @@
   "light/valor_cruiser": {
     "triangles": 24941,
     "bytes": 952220
-  },
-  "shape/terminus_destroyer": {
-    "triangles": 10112,
-    "bytes": 124976
   }
 }

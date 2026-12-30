@@ -70,7 +70,9 @@ class Face:
         self.n = newell(p)
         self.o = p[0]
         v = V(along) - self.n * self.n.dot(V(along))
-        self.v = unit(v if np.linalg.norm(v) > 0.1 else V(1, 0, 0) - self.n * self.n[0])
+        if np.linalg.norm(v) <= 0.1:  # `along` points out of the face, so take another direction
+            v = V(1, 0, 0) - self.n * self.n[0] if abs(self.n[0]) < 0.99 else V(0, 0, 1) - self.n * self.n[2]
+        self.v = unit(v)
         self.u = np.cross(self.v, self.n)
         self.poly = clean(self.flat(p))
         self.pieces = [self.poly]

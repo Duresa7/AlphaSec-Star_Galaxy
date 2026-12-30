@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { ShipPreviewGrid } from './ShipPreviewGrid';
 import { createSharedView } from './sharedView';
 import { LoadingNote, ShipStage, type LightingMode } from './ShipStage';
-import { REVIEW_SHIPS, STAGE_NOTE, type Version } from './ships';
+import { REVIEW_SHIPS, type Version } from './ships';
 
 // The fleet builder defines these on its overlay, so the real cards need them here too.
 const MODAL_TOKENS = {
@@ -62,7 +62,6 @@ export function ShipReviewPage() {
   const effects = params.get('effects') !== 'off';
   const version: Version = params.get('version') === 'light' ? 'light' : 'full';
   const file = ship.files[version];
-  const stageNote = STAGE_NOTE[ship.stage];
 
   const update = useCallback(
     (changes: Record<string, string | null>) =>
@@ -124,7 +123,7 @@ export function ShipReviewPage() {
           ]}
           onChange={(value) => update({ effects: value === 'on' ? null : value })}
         />
-        {page === 'ship' && ship.stage === 'finished' && (
+        {page === 'ship' && (
           <Choice
             label="Version"
             value={version}
@@ -191,7 +190,6 @@ export function ShipReviewPage() {
               {!comparing && (
                 <>
                   <p className="mt-2 text-sm text-white/70">{ship.note}</p>
-                  {stageNote && <p className="mt-2 text-sm text-[#ffe08a]">{stageNote}</p>}
                   <p className="mt-2 text-sm text-white/70 tabular-nums">
                     {file.triangles.toLocaleString('en-GB')} triangles, {file.megabytes.toFixed(2)}{' '}
                     MB

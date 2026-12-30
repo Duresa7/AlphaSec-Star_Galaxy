@@ -3,7 +3,6 @@
 //   node stills.mjs [ship ...]   reads src/prototypes/ships/models, writes models/stills
 import { Buffer } from 'node:buffer';
 import console from 'node:console';
-import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
@@ -41,18 +40,15 @@ try {
   await page.waitForFunction(() => globalThis.card);
   await mkdir(path.join(models, 'stills'), { recursive: true });
   for (const ship of ships) {
-    const stage = ['light', 'shape', 'earlier'].find((s) =>
-      existsSync(path.join(models, s, `${ship}.glb`)),
-    );
     const data = await page.evaluate(
       (url) => globalThis.card(url),
-      `/src/prototypes/ships/models/${stage}/${ship}.glb`,
+      `/src/prototypes/ships/models/light/${ship}.glb`,
     );
     await sharp(Buffer.from(data.split(',')[1], 'base64'))
       .webp({ quality: 84, alphaQuality: 90 })
       .toBuffer()
       .then((image) => writeFile(path.join(models, 'stills', `${ship}.webp`), image));
-    console.log(stage, ship);
+    console.log(ship);
   }
 } finally {
   await browser.close();

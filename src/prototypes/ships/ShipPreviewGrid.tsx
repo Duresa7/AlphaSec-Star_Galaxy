@@ -3,7 +3,7 @@ import { Canvas, useFrame } from '@react-three/fiber';
 import { Environment, OrbitControls } from '@react-three/drei';
 import { LiveShip } from '@/components/three/liveShip/LiveShip';
 import { LoadBoundary } from './LoadBoundary';
-import { REVIEW_SHIPS, STAGE_NOTE, type ReviewShip } from './ships';
+import { REVIEW_SHIPS, type ReviewShip } from './ships';
 import { useOnScreen, useStillLights } from './useStageState';
 
 /** Reports the first frame that has the ship in it. */
@@ -133,7 +133,7 @@ export function ShipPreviewGrid({ effects, onPick }: ShipPreviewGridProps) {
               </div>
               <div className="fleet-ship-card-info">
                 <h2 className="fleet-ship-card-name">{ship.name}</h2>
-                <p className="fleet-ship-card-desc">{STAGE_NOTE[ship.stage] ?? ship.note}</p>
+                <p className="fleet-ship-card-desc">{ship.note}</p>
                 <button
                   type="button"
                   className="fleet-ship-add-btn"

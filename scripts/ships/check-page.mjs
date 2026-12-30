@@ -86,10 +86,7 @@ const checks = {
     await shot(page, 'dreadnought');
     const stage = await page.locator('canvas').boundingBox();
     assert.ok(stage.width > 1500 && stage.height > 600, 'the ship fills the page');
-    assert.ok(
-      !models.some((u) => /models\/(light|shape|earlier)\//.test(u)),
-      'only the open ship loads',
-    );
+    assert.ok(!models.some((u) => /models\/light\//.test(u)), 'only the open ship loads');
     await button(page, 'Effects off').click();
     await shot(page, 'dreadnought-effects-off');
     await button(page, 'Effects on').click();
