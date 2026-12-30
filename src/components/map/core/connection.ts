@@ -23,7 +23,7 @@ const step = (delays: number[], tries: number) => delays[Math.min(tries, delays.
 
 /** How long a session still lasts. Not even a wrong clock can make that longer than it was given. */
 const left = ({ expires_at, expires_in }: Session) =>
-  expires_at ? Math.min(expires_at * 1000 - Date.now(), expires_in * 1000) : Infinity;
+  expires_at ? Math.min(expires_at * 1000 - Date.now(), (expires_in || Infinity) * 1000) : Infinity;
 
 /**
  * Keeps the live channel open and catches up whenever messages may have been missed: between

@@ -74,7 +74,7 @@ create trigger check_fleet_faction before insert or update of faction on public.
   for each row execute function app_private.check_map_factions();
 
 -- What a faction holds of a planet, as the map counts it: anything but a number above zero is none.
-create function app_private.share_of(planet jsonb, faction text)
+create or replace function app_private.share_of(planet jsonb, faction text)
 returns numeric language sql immutable set search_path = '' as $$
   select case
     when planet->'factionControl'->>faction ~ '^\s*[0-9]+(\.[0-9]+)?\s*$'

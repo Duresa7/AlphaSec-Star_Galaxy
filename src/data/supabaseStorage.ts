@@ -877,7 +877,7 @@ export async function upsertFaction(faction: FactionConfig, userId: string): Pro
   );
   const { data, error } = await query.select('id');
   if (error) {
-    logger.error('Failed to add faction:', error);
+    logger.error('Failed to upsert faction:', error);
     throw error;
   }
   return data.length === 0;
