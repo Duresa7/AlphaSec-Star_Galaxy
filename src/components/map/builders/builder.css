@@ -266,3 +266,74 @@
     gap: 6px 10px;
   }
 }
+
+/* ── Whose it is ── the builder in the colour of the faction it is for. */
+.map-builder.up {
+  --p-panel-solid: oklch(from var(--tone) 0.17 min(c, 0.03) h);
+  --p-field: oklch(from var(--tone) 0.12 min(c, 0.02) h);
+}
+
+.map-builder.up :is(.p-heading, h3) {
+  font-family: var(--up-head);
+  font-weight: 600;
+}
+
+.map-builder.up .b-section h3 {
+  color: var(--tone-text);
+}
+
+.map-builder .b-ships li {
+  transition: background-color 140ms ease;
+}
+
+.map-builder .b-ships li[data-lit] {
+  background: var(--tone-wash);
+}
+
+/* Modern: two screens in the case of a datapad. */
+.mod .map-builder.up {
+  gap: 14px;
+  padding: 14px;
+  border-radius: var(--round);
+  background: var(--case);
+  box-shadow:
+    inset 0 1px 0 var(--case-edge),
+    inset 0 -3px 8px rgba(0, 0, 0, 0.45),
+    0 24px 80px rgba(0, 0, 0, 0.7);
+}
+
+.mod .map-builder[data-make='sith'] {
+  clip-path: polygon(
+    34px 0,
+    100% 0,
+    100% calc(100% - 34px),
+    calc(100% - 34px) 100%,
+    0 100%,
+    0 34px
+  );
+}
+
+.mod .map-builder[data-make='hutt'] {
+  border-radius: 34px;
+}
+
+.mod .map-builder > :is(.b-stage, .b-side) {
+  overflow: hidden;
+  border-radius: calc(var(--key-round) + 6px);
+  background:
+    linear-gradient(oklch(from var(--tone) 0.27 min(c, 0.035) h / 0.8), transparent 50%),
+    var(--glass);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.75);
+}
+
+.mod .map-builder .p-button {
+  border-radius: var(--key-round);
+}
+
+@media (max-width: 760px) {
+  .mod .map-builder.up {
+    gap: 8px;
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+    clip-path: none;
+  }
+}

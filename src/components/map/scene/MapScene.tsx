@@ -31,8 +31,9 @@ import { useFactionStore } from '@/store/factionStore';
 import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { cancelMarkerMove, commitMarkerMove, previewMarkerMove } from '../core/actions';
-import { isCloseUp, useCloseUp, useResolved } from '../core/selection';
+import { choose, isCloseUp, useCloseUp, useResolved } from '../core/selection';
 import { markerMatches } from '../core/search';
+import { closeUpTargets } from '../upclose/targets';
 import { Backdrop, Lights } from './Backdrop';
 import { CloseUp } from './CloseUp';
 import { WarmUp } from './WarmUp';
@@ -450,6 +451,12 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
     const p = press.current;
     if (!p) {
       if (e.pointerType === 'touch') return;
+      if (closeUp) {
+        const key = closeUpTargets.at(at.x, at.y);
+        closeUpTargets.point(key, 'view');
+        surface.current!.dataset.over = key ? 'marker' : '';
+        return;
+      }
       const over = placing ? null : markerAt(markers, at.x, at.y);
       setHovered(over?.id ?? null);
       surface.current!.dataset.over = !over
@@ -498,7 +505,11 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
       if (mapHandlers.current.placing === 'pin') landing.point = ground(p.x, p.y);
       return;
     }
-    if (p.marker) pick(p.marker);
+    if (p.marker) return pick(p.marker);
+    const target = closeUp && closeUpTargets.at(p.x, p.y);
+    if (target && resolved?.kind === 'system') {
+      choose({ kind: 'system', id: resolved.system.id, planetId: target });
+    } else if (target) closeUpTargets.pick(target, 'view');
     else mapHandlers.current.onEmptyClick();
   };
 
@@ -559,7 +570,10 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
-      onPointerLeave={() => setHovered(null)}
+      onPointerLeave={() => {
+        setHovered(null);
+        closeUpTargets.point(null);
+      }}
       onKeyDown={onKeyDown}
       onContextMenu={(e) => {
         e.preventDefault();

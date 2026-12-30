@@ -11,6 +11,7 @@ import {
 import { ModelBoundary } from '@/components/three/models';
 import { PLANET_PRESETS } from '@/config/planetPresets';
 import { getPlanetModelPath } from '@/utils/planetModels';
+import { createTableMaterial } from '../upclose/tableMaterial';
 
 /** Any planet with a model of its own. They are all drawn the same way. */
 const MODEL_PLANET = 'tatooine-prime';
@@ -65,6 +66,16 @@ function DrawnPlanet() {
   return null;
 }
 
+let table: THREE.Mesh | undefined;
+const buildTable = () =>
+  (table ??= new THREE.Mesh(new THREE.CircleGeometry(1, 8), createTableMaterial()));
+
+/** Under ships it is drawn straight to the screen, and under planets into the buffer. */
+function Table({ bloomed }: { bloomed: boolean }) {
+  usePrepared(buildTable, bloomed);
+  return null;
+}
+
 function Model({ path, bloomed }: { path: string; bloomed: boolean }) {
   const { scene } = useGLTF(path);
   const build = useCallback(() => scene.clone(), [scene]);
@@ -76,6 +87,8 @@ export function WarmUp() {
   return (
     <>
       <DrawnPlanet />
+      <Table bloomed />
+      <Table bloomed={false} />
       <ModelBoundary files={[getPlanetModelPath(MODEL_PLANET)]}>
         <Suspense fallback={null}>
           <Model path={getPlanetModelPath(MODEL_PLANET)} bloomed />

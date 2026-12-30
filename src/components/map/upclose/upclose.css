@@ -1,0 +1,284 @@
+/* What is seen up close, in both looks and in the builders. One colour comes in: --tone, the
+   faction's own. Everything else is mixed from it, so that any colour a faction can have stays
+   readable: light parts are never darker than a floor, and dark parts never brighter. */
+
+.up {
+  --tone-text: oklch(from var(--tone, #aab) 0.9 min(c, 0.07) h);
+  --tone-line: oklch(from var(--tone, #aab) max(l, 0.72) c h);
+  --tone-dim: oklch(from var(--tone, #aab) max(l, 0.66) c h / 0.36);
+  --tone-wash: oklch(from var(--tone, #aab) 0.6 min(c, 0.085) h / 0.2);
+  --tone-quiet: oklch(from var(--tone, #aab) 0.8 min(c, 0.03) h);
+  --up-ink: #f6f7fa;
+  --up-head: 'Oxanium', 'Inter', sans-serif;
+
+  --p-accent: var(--tone-line);
+  --p-accent-hover: var(--tone-text);
+  --p-accent-text: var(--tone-text);
+  --p-on-accent: #0c0d11;
+  --p-focus: #ffd98a;
+  --p-muted: var(--tone-quiet);
+  --p-line-strong: var(--tone-dim);
+  --p-switch-off: oklch(from var(--tone, #aab) 0.5 min(c, 0.04) h / 0.45);
+  --p-raised: var(--tone-wash);
+}
+
+/* ── Over the picture ── */
+.map-look > .up-over {
+  position: absolute;
+  z-index: 8;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* The far edges take a little of the side's colour. The ships in the middle keep theirs. */
+.up-tint {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(
+    ellipse 78% 82% at 45% 48%,
+    transparent 62%,
+    oklch(from var(--tone) 0.4 min(c, 0.13) h / 0.17)
+  );
+  transition: opacity 400ms var(--p-ease);
+}
+
+.up-tint[data-open] {
+  opacity: 1;
+}
+
+.up-lines {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Small pieces that are only ever moved, turned and stretched, so nothing is painted again. */
+.up-lines i {
+  position: absolute;
+  top: 0;
+  left: 0;
+  opacity: 0;
+  transform-origin: 0 50%;
+  will-change: transform;
+}
+
+.up-lines .up-line {
+  width: 100px;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--tone-line);
+}
+
+.up-lines .up-end,
+.up-lines .up-start {
+  width: 8px;
+  height: 8px;
+  margin: -4px;
+  background: var(--tone-line);
+  transform-origin: center;
+}
+
+.up-lines .up-end {
+  border: 2px solid var(--tone-line);
+  background: #06070b;
+}
+
+.up-lines .up-bracket {
+  width: 20px;
+  height: 20px;
+  border: solid var(--tone-text);
+  border-width: 2px 0 0 2px;
+  transform-origin: 0 0;
+}
+
+.up-lines .up-bracket[data-small] {
+  width: 10px;
+  height: 10px;
+}
+
+.up-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 3px 8px;
+  font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
+  color: var(--up-ink);
+  background: rgba(4, 5, 9, 0.82);
+}
+
+/* ── Shared pieces ── */
+.up-strength {
+  display: grid;
+  gap: 7px;
+  width: 100%;
+  font-weight: 550;
+}
+
+.up-strength > div {
+  display: flex;
+  gap: 4px;
+}
+
+.up-strength i {
+  flex: 1;
+  height: 14px;
+  border-radius: var(--up-segment, 3px);
+  background: var(--p-switch-off);
+}
+
+.up-strength i[data-on] {
+  background: var(--tone-line);
+}
+
+.up-picture {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 18 / 11;
+  border-radius: calc(var(--key-round, 6px) / 2 + 2px);
+  background: radial-gradient(
+    closest-side,
+    oklch(from var(--tone) 0.5 min(c, 0.08) h / 0.4),
+    oklch(from var(--tone) 0.25 min(c, 0.05) h / 0.35)
+  );
+}
+
+.up-picture img {
+  width: 100%;
+  height: auto;
+}
+
+.map-root .up-class {
+  width: 58%;
+  height: auto;
+  fill: oklch(from var(--tone, #aab) 0.8 min(c, 0.05) h);
+}
+
+.map-root .up-sign {
+  width: 24px;
+  height: 24px;
+}
+
+.up-entry {
+  text-align: left;
+  transition: background-color 140ms ease;
+}
+
+.up-entry b,
+.up-share b {
+  font-family: var(--up-head);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--tone-text);
+}
+
+.up .up-entry b[data-unknown] {
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.up-entry small {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--tone-quiet);
+}
+
+.up-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.up-shares {
+  display: grid;
+  gap: 8px;
+}
+
+.up-share {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 10px;
+  width: calc(100% + 16px);
+  min-height: 38px;
+  margin: 0 -8px;
+  padding: 3px 8px;
+  text-align: left;
+  transition: background-color 140ms ease;
+}
+
+.up-share > span {
+  overflow-wrap: anywhere;
+}
+
+.up-share b {
+  font-size: 18px;
+}
+
+/* What the line starts from. */
+:is(.up-entry, .up-share)[data-lit] {
+  background: var(--tone-wash);
+  box-shadow: inset 3px 0 0 var(--tone-line);
+}
+
+.up-edge {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: fit-content;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 6px 12px;
+  font-size: 14.5px;
+  font-weight: 550;
+  line-height: 1.25;
+  color: var(--up-ink);
+  background: rgba(4, 5, 9, 0.86);
+  box-shadow: inset 0 2px 0 var(--tone-line);
+}
+
+.up-edge small {
+  flex: none;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--tone-quiet);
+}
+
+.up-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 0 14px;
+  border-radius: var(--key-round, 6px);
+  font-weight: 550;
+  white-space: nowrap;
+  color: var(--up-ink);
+  background: var(--tone-wash);
+  transition:
+    background-color 140ms ease,
+    transform 140ms var(--p-ease);
+}
+
+.up-key:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .up-key:hover {
+    background: oklch(from var(--tone) 0.55 min(c, 0.1) h / 0.5);
+  }
+  button:is(.up-entry, .up-share):hover {
+    background: var(--tone-wash);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .up-key,
+  .pad-keys button {
+    transition: background-color 140ms ease;
+  }
+}

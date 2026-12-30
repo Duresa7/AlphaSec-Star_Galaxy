@@ -1,4 +1,4 @@
-import { lazy, Suspense, useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { stepSpring } from '@/components/three/cameraRig';
@@ -7,11 +7,9 @@ import { crossfadeFrom } from '@/components/three/viewCrossfade';
 import type { Fleet, StarSystem } from '@/types';
 import { escortModels } from '@/utils/fleetComposition';
 import type { Resolved } from '../core/selection';
+import { FleetTable, PlanetTable, SystemTable } from '../upclose/Tables';
 import { fitFleet, FLEET_DISTANCE, FLEET_SCALE, FLEET_TURN } from './fleetFit';
 import { framedView, FRAMING_SPEED, mapView, radiusFilling } from './mapView';
-
-// Prototype: tells the ship views where the ships are, and draws a table under them.
-const Table3D = import.meta.env.DEV ? lazy(() => import('../prototype/Table3D')) : null;
 
 /** Where the camera ends up, as set by its framing of a place. */
 const ARRIVAL = { azimuth: 0.46, system: 24.5 };
@@ -37,6 +35,9 @@ function useFitted() {
   return { ref, fit };
 }
 
+/** Makes room below a planet for the table it stands on. */
+const RAISED = 0.35;
+
 const CENTRE = { x: 0, y: 0, z: 0 };
 
 /** Sizes its content to the screen once, so it stays put when the interface around it changes. */
@@ -57,16 +58,21 @@ function Sized({
 function SystemUpClose({ system }: { system: StarSystem }) {
   const middle = (system.planets.length - 1) / 2;
   const radius = 1 / Math.max(1, system.planets.length * 0.8);
+  const places = system.planets.map((_, i) => (i - middle) * radius * 2.9);
   return (
     <group rotation={[0, ARRIVAL.azimuth, 0]}>
       {system.planets.map((planet, i) => (
-        <group key={planet.id} position={[(i - middle) * radius * 2.9, 0, 0]}>
+        <group key={planet.id} position={[places[i], 0, 0]}>
           <PlanetUpClose planet={planet} radius={radius} />
         </group>
       ))}
+      <SystemTable system={system} radius={radius} places={places} />
     </group>
   );
 }
+
+/** Turns the sign on the table upright for whoever arrives. */
+const SIGN_TURN = FLEET_TURN - ARRIVAL.azimuth;
 
 /** The share of the free area a lead ship is sized by. */
 const FLEET_SHARE = 0.5;
@@ -84,7 +90,7 @@ function FleetUpClose({ fleet }: { fleet: Fleet }) {
     const key = [lead, ...escorts, ...Object.values(view.sight), view.pixelsPerUnit].join();
     if (fitted.current.key !== key) {
       const radius = radiusFilling(FLEET_SHARE, FLEET_DISTANCE);
-      fitted.current = { key, ...fitFleet({ lead, escorts, radius, ...view }) };
+      fitted.current = { key, ...fitFleet({ lead, escorts, radius, ...view, table: true }) };
     }
     fit(fitted.current.scale, fitted.current.position, dt);
   });
@@ -92,11 +98,7 @@ function FleetUpClose({ fleet }: { fleet: Fleet }) {
     <group ref={ref}>
       <group rotation={[0, FLEET_TURN, 0]} scale={FLEET_SCALE}>
         <Formation lead={lead} escorts={escorts} />
-        {Table3D && (
-          <Suspense fallback={null}>
-            <Table3D fleet={fleet} lead={lead} escorts={escorts} />
-          </Suspense>
-        )}
+        <FleetTable faction={fleet.faction} lead={lead} escorts={escorts} spin={SIGN_TURN} />
       </group>
     </group>
   );
@@ -123,7 +125,12 @@ export function CloseUp({ resolved }: { resolved: Resolved }) {
     <group position={resolved.system.position}>
       <Sized share={0.48} distance={ARRIVAL.system}>
         {resolved.kind === 'planet' ? (
-          <PlanetUpClose planet={resolved.planet} radius={1} />
+          <group position-y={RAISED}>
+            <PlanetUpClose planet={resolved.planet} radius={1} />
+            <group rotation={[0, ARRIVAL.azimuth, 0]}>
+              <PlanetTable planet={resolved.planet} />
+            </group>
+          </group>
         ) : (
           <SystemUpClose system={resolved.system} />
         )}

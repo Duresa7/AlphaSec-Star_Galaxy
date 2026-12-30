@@ -4,6 +4,7 @@ import type {
   FleetDraft,
   FleetShipEntry,
   OpenBuilder,
+  Planet,
   PlanetAppearance,
   PlanetDraft,
 } from '@/types';
@@ -42,6 +43,11 @@ import {
 } from '../core/fields';
 import { passFocus } from '../core/focus';
 import { count } from '../core/text';
+import { shipLabel } from '../upclose/roster';
+import { TargetLines } from '../upclose/TargetLines';
+import { pointsAt, stageTargets, useMark } from '../upclose/targets';
+import { useDress } from '../upclose/tone';
+import '../upclose/upclose.css';
 import { LivePreviews, ShipPreview } from './ShipPreview';
 import { FleetStage, PlanetStage } from './Stage';
 import './builder.css';
@@ -74,6 +80,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 function Frame({
   title,
+  faction,
   stage,
   caption,
   done,
@@ -82,8 +89,11 @@ function Frame({
   changed,
   gone,
   children,
+  over,
 }: {
   title: string;
+  /** Whose it is. The builder takes on its colour, and in Modern the case of its datapad. */
+  faction: string;
   stage: ReactNode;
   caption: ReactNode;
   done: string;
@@ -93,10 +103,18 @@ function Frame({
   changed: boolean;
   gone: string | null;
   children: ReactNode;
+  /** What lies over the stage and the choices. */
+  over?: ReactNode;
 }) {
+  const dress = useDress(faction);
   const usable = ready && !gone;
   return (
-    <Dialog label={title} className="map-builder" onClose={() => closeBuilder(changed)}>
+    <Dialog
+      label={title}
+      className="up map-builder"
+      onClose={() => closeBuilder(changed)}
+      {...dress}
+    >
       <div className="b-stage">
         {stage}
         <div className="b-caption">{caption}</div>
@@ -116,7 +134,9 @@ function Frame({
             <X aria-hidden="true" />
           </IconButton>
         </header>
-        <div className="b-choices">{children}</div>
+        <div className="b-choices" data-window="">
+          {children}
+        </div>
         <footer>
           {gone ? (
             <p className="p-error" role="alert">
@@ -133,18 +153,37 @@ function Frame({
           </button>
         </footer>
       </form>
+      {over}
     </Dialog>
   );
 }
 
-function PlanetBuilder({ draft, editing, changed, gone, onChange }: BuilderProps<PlanetDraft>) {
+function PlanetBuilder({
+  draft,
+  editing,
+  changed,
+  gone,
+  control,
+  onChange,
+}: BuilderProps<PlanetDraft> & {
+  /** Who holds how much of it, once it is on the map. */
+  control?: Planet['factionControl'];
+}) {
   const factionColor = useFactionStore((s) => s.getFactionMarkerColor);
   const look = draft.appearance;
   const set = (patch: Partial<PlanetAppearance>) => onChange({ appearance: { ...look, ...patch } });
   return (
     <Frame
       title={editing ? `Design ${draft.name}` : 'New planet'}
-      stage={<PlanetStage appearance={look} name={draft.name} />}
+      faction={draft.faction}
+      stage={
+        <PlanetStage
+          appearance={look}
+          name={draft.name}
+          faction={draft.faction}
+          control={control}
+        />
+      }
       caption={
         <>
           <span>Drag to turn it, scroll to come closer</span>
@@ -376,6 +415,8 @@ function FleetBuilder({
   const setShip = (entry: FleetShipEntry, next: FleetShipEntry | null, contested?: boolean) =>
     update({ composition: replaceShip(composition, entry, next) }, contested);
   const escorts = useMemo(() => escortModels(composition, modelType), [composition, modelType]);
+  const flying = new Set([modelType, ...escorts]);
+  const lit = useMark(stageTargets).key ?? modelType;
   // An older list can hold the same ship twice. The second one is listed below, not left out.
   const inCatalog = shipCatalog.map((ship) => composition.find((e) => e.catalogId === ship.id));
   const own = composition.filter((e) => !inCatalog.includes(e));
@@ -383,7 +424,16 @@ function FleetBuilder({
   return (
     <Frame
       title={editing ? `Fit out ${draft.name || 'this fleet'}` : 'New fleet'}
-      stage={<FleetStage lead={modelType} escorts={escorts} name={draft.name} />}
+      faction={faction}
+      stage={<FleetStage lead={modelType} escorts={escorts} name={draft.name} faction={faction} />}
+      over={
+        <TargetLines
+          targets={stageTargets}
+          rest={modelType}
+          on
+          nameOf={(key) => shipLabel(draft, key)}
+        />
+      }
       caption={
         <>
           <span>Drag to turn it, scroll to come closer</span>
@@ -424,7 +474,13 @@ function FleetBuilder({
             {shipCatalog.map((ship, i) => {
               const entry = inCatalog[i];
               return (
-                <li key={ship.id} data-row={ship.id} data-in={entry ? '' : undefined}>
+                <li
+                  key={ship.id}
+                  data-row={ship.id}
+                  data-in={entry ? '' : undefined}
+                  data-lit={entry && lit === ship.modelType ? '' : undefined}
+                  {...pointsAt(stageTargets, flying.has(ship.modelType) ? ship.modelType : null)}
+                >
                   <ShipPreview ship={ship} />
                   <div>
                     <h4>{ship.name}</h4>
@@ -528,6 +584,7 @@ export default function Builder({ builder }: { builder: OpenBuilder }) {
       <PlanetBuilder
         {...props}
         draft={builder.draft}
+        control={planet?.factionControl}
         onChange={(patch) => setBuilder({ ...builder, draft: { ...builder.draft, ...patch } })}
       />
     );

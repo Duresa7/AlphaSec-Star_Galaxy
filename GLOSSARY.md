@@ -19,6 +19,17 @@ _Avoid_: FLT
 **Planet View**, **System View**, **Fleet View**:
 The close-up opened from the galaxy map, named after what is open. System View is for a system that differs from its planets, with no planet picked yet.
 
+**Holotable**:
+The glowing table under whatever is open in a close-up, with the **Faction Icon** in its middle. Under a planet its outer ring is shared out between the factions that control it.
+_Avoid_: disc, platform
+
+**Datapad**:
+The panel beside a close-up in the Modern look, in a case that shows which faction made it. In the Console look the desk takes its place.
+_Avoid_: side panel, inspector (that is the plain panel on the galaxy map)
+
+**Lead Ship**:
+The large ship in front when a fleet is open. While nothing else is pointed out, brackets mark it and a line leads to it.
+
 **Faction Icon**:
 The sign shown beside a faction's name, in the faction's colour. A Star Wars emblem or a general sign, picked when the faction is made or edited. A faction without one has the icon it comes with. Markers keep their shapes.
 _Avoid_: logo, badge

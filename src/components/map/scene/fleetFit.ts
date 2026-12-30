@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { ShipModelType } from '@/types';
-import { formationCorners } from '@/utils/formation';
+import { formationCorners, TABLE } from '@/utils/formation';
 import type { Sight } from './mapView';
 
 /** Where the camera ends up at a fleet, from its framing of the place, and roughly which way that is. */
@@ -17,6 +17,15 @@ const RIGHT = new THREE.Vector3().crossVectors(FORWARD, new THREE.Vector3(0, 1, 
 const UP = new THREE.Vector3().crossVectors(RIGHT, FORWARD);
 const UPRIGHT = new THREE.Vector3(0, 1, 0);
 
+/** The nearest edge of the table under the ships. */
+const RIM = [-0.5, 0, 0.5].map((turn) => {
+  const angle = AZIMUTH + turn;
+  const { radius, y } = TABLE;
+  return new THREE.Vector3(Math.sin(angle) * radius, y, Math.cos(angle) * radius).multiplyScalar(
+    FLEET_SCALE,
+  );
+});
+
 /** Pixels between the outermost ship and the edge, or less where there is little room. */
 const MARGIN = 12;
 const ROUNDS = 6;
@@ -25,6 +34,9 @@ const ROUNDS = 6;
  * Fits a whole formation into the part of the screen nothing covers. Where there is room, nothing
  * changes. Where there is not, it first moves over and then shrinks, as little as it takes. The
  * camera flies as it always does.
+ *
+ * With a table under them, the ships also move up, as far as there is room above them, until the
+ * nearest edge of it can be seen.
  */
 export function fitFleet({
   lead,
@@ -32,6 +44,7 @@ export function fitFleet({
   radius,
   sight,
   pixelsPerUnit,
+  table = false,
 }: {
   lead: ShipModelType;
   escorts: ShipModelType[];
@@ -40,6 +53,7 @@ export function fitFleet({
   sight: Sight;
   /** How many pixels a unit takes up at a distance of one. */
   pixelsPerUnit: number;
+  table?: boolean;
 }) {
   const corners = formationCorners(lead, escorts).map((corner) => {
     const point = new THREE.Vector3(...corner);
@@ -50,10 +64,10 @@ export function fitFleet({
   let scale = radius;
 
   /** From where to where it reaches, in pixels from the middle. */
-  const extent = (axis: THREE.Vector3) => {
+  const extent = (axis: THREE.Vector3, points = corners) => {
     let least = Infinity;
     let most = -Infinity;
-    for (const corner of corners) {
+    for (const corner of points) {
       point.copy(corner).multiplyScalar(scale).add(position);
       const at = (point.dot(axis) * pixelsPerUnit) / (FLEET_DISTANCE + point.dot(FORWARD));
       least = Math.min(least, at);
@@ -69,7 +83,15 @@ export function fitFleet({
     across.most <= sight.right &&
     along.least >= sight.down &&
     along.most <= sight.up;
-  if (whole) return { scale, position };
+  const raise = () => {
+    if (!table) return { scale, position };
+    const hidden = sight.down - extent(UP, RIM).least;
+    const free = sight.up - MARGIN - extent(UP).most;
+    const by = Math.max(0, Math.min(hidden, free));
+    position.addScaledVector(UP, (by * FLEET_DISTANCE) / pixelsPerUnit);
+    return { scale, position };
+  };
+  if (whole) return raise();
 
   const within = (from: number, to: number) => {
     const margin = Math.min(MARGIN, (to - from) / 10);
@@ -88,5 +110,5 @@ export function fitFleet({
       position.addScaledVector(axis, (-over * FLEET_DISTANCE) / pixelsPerUnit);
     }
   }
-  return { scale, position };
+  return raise();
 }

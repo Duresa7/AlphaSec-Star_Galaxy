@@ -1052,6 +1052,13 @@ select.p-input {
   }
 }
 
+/* On a screen this low it would lie over what it names, which the panel names too. */
+@media (max-height: 480px) {
+  .map-arrival {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .map-arrival {
     transform: none;

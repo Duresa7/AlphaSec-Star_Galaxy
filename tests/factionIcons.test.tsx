@@ -394,7 +394,7 @@ describe.each(['modern', 'console'] as const)('choosing an icon in %s', (look) =
 describe('where icons are shown', () => {
   it.each(['modern', 'console'] as const)('stands beside every name in %s', async (look) => {
     const { container } = show(look);
-    const near = (text: RegExp) => screen.getAllByText(text)[0].closest('p, li, .mod-faction');
+    const near = (text: RegExp) => screen.getAllByText(text)[0].closest('p, li, button');
     act(() => choose({ kind: 'system', id: 'sys' }, true));
     await waitFor(() => expect(drawn(near(/^Hutt Cartel/))).toBe('hutt'));
     // A share of a faction that is gone says so, and does not pass for another.

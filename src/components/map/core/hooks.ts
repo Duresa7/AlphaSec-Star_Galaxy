@@ -7,11 +7,13 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { useIsPresent } from 'framer-motion';
+import type { Planet } from '@/types';
 import { useRole } from '@/hooks/useRole';
 import { UNKNOWN_ICON } from '@/data/factionIcons';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
+import { sharesOf } from '@/utils/factionControl';
 import { mapView, reframe, type Insets } from '../scene/mapView';
 import { undo } from './actions';
 import { unknownFaction } from './text';
@@ -38,6 +40,7 @@ const onResize = (notify: () => void) => {
 };
 
 export const useScreenHeight = () => useSyncExternalStore(onResize, () => window.innerHeight);
+export const useScreenWidth = () => useSyncExternalStore(onResize, () => window.innerWidth);
 
 /** Too low for the map and a full set of controls, such as a phone held sideways. */
 export const useIsLow = () => useMedia('(max-height: 480px)');
@@ -105,6 +108,20 @@ export function useFaction(id: string) {
       icon: UNKNOWN_ICON.id,
     }
   );
+}
+
+/** Everyone with a share of a planet, including factions that are no longer in the list. */
+export function useHolders(planet: Pick<Planet, 'faction' | 'factionControl'>) {
+  const factions = useFactionStore((s) => s.factions);
+  return sharesOf(planet).map(([id, share]) => {
+    const at = factions.findIndex((f) => f.id === id);
+    const { label, barColor, icon } = factions[at] ?? {
+      label: unknownFaction(id),
+      barColor: UNKNOWN_COLOR,
+      icon: UNKNOWN_ICON.id,
+    };
+    return { id, share, label, icon, barColor, order: at < 0 ? factions.length : at };
+  });
 }
 
 export function useFactionStats() {

@@ -17,6 +17,9 @@ export const WING: Array<[number, number, number]> = [
   [-0.4, -1, -3.9],
 ];
 
+/** The table under them: just wide enough for a full wing, and clear of the lowest ship. */
+export const TABLE = { radius: 5.3, y: -2.7 };
+
 /** How far each ship reaches to a side and up, for a length of one. Its nose points along +Z. */
 const REACH: Record<ShipModelType, [number, number]> = {
   republic: [0.22, 0.3],

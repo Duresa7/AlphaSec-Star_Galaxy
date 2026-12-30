@@ -3,7 +3,6 @@ import { Plus, X } from 'lucide-react';
 import type { Fleet, FleetShipEntry, Planet, StarSystem } from '@/types';
 import { PLANET_PRESETS, presetForPlanetType } from '@/config/planetPresets';
 import { CUSTOM_SHIP_CLASSES } from '@/constants/ships';
-import { UNKNOWN_ICON } from '@/data/factionIcons';
 import { shipCatalog, shipName } from '@/data/shipCatalog';
 import { useFactionStore } from '@/store/factionStore';
 import {
@@ -14,7 +13,7 @@ import {
   CUSTOM_SHIP_QUANTITY_MIN,
   replaceShip,
 } from '@/utils/fleetComposition';
-import { largestShare, sharesOf, SMALLEST_SHARE } from '@/utils/factionControl';
+import { largestShare, SMALLEST_SHARE } from '@/utils/factionControl';
 import { capitalizeFirst } from '@/utils/format';
 import { hasPlanetModel } from '@/utils/planetModels';
 import { fleetMarkerSize, systemMarkerColor, systemMarkerSize } from '../scene/markers';
@@ -36,6 +35,7 @@ import {
   TextField,
 } from './fields';
 import { passFocus } from './focus';
+import { useHolders } from './hooks';
 import type { Resolved } from './selection';
 import { count, splitList, unknownFaction, writtenRecord } from './text';
 
@@ -57,20 +57,6 @@ export function Facts({ facts }: { facts: Fact[] }) {
 }
 
 /* ── Who controls a planet ───────────────────────────────── */
-
-/** Everyone with a share of a planet, including factions that are no longer in the list. */
-function useHolders(planet: Planet) {
-  const factions = useFactionStore((s) => s.factions);
-  return sharesOf(planet).map(([id, share]) => {
-    const at = factions.findIndex((f) => f.id === id);
-    const { label, barColor, icon } = factions[at] ?? {
-      label: unknownFaction(id),
-      barColor: '#808080',
-      icon: UNKNOWN_ICON.id,
-    };
-    return { id, share, label, icon, barColor, order: at < 0 ? factions.length : at };
-  });
-}
 
 export function ControlBars({ planet }: { planet: Planet }) {
   const rows = useHolders(planet);
@@ -557,7 +543,7 @@ export function ShipRows({
   return (
     <ul ref={list} className="p-ships">
       {entries.map((entry, i) => (
-        <li key={keys[i]}>
+        <li key={keys[i]} data-spot={entry.modelType ?? undefined}>
           <span>
             {nameOfShip(entry)}
             <small>{entry.shipClass}</small>

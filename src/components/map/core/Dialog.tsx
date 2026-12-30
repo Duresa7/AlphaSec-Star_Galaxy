@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion, useReducedMotion, type HTMLMotionProps } from 'framer-motion';
 
 const EASE = [0.23, 1, 0.32, 1] as const;
 
@@ -43,6 +43,7 @@ export function Dialog({
   onClose,
   closeBeside = false,
   children,
+  ...rest
 }: {
   label: string;
   className: string;
@@ -50,7 +51,7 @@ export function Dialog({
   /** Whether a click beside the panel closes it, as Escape always does. */
   closeBeside?: boolean;
   children: ReactNode;
-}) {
+} & Pick<HTMLMotionProps<'dialog'>, 'style'>) {
   const ref = useRef<HTMLDialogElement>(null);
   const reduce = useReducedMotion();
   // In the layout phase, because a dialog that has left the page cannot be closed properly.
@@ -83,6 +84,7 @@ export function Dialog({
       animate={{ opacity: 1, transform: reduce ? 'none' : 'translateY(0px) scale(1)' }}
       exit={{ opacity: 0, transition: { duration: 0.14, ease: EASE } }}
       transition={{ duration: 0.26, ease: EASE }}
+      {...rest}
     >
       {children}
     </motion.dialog>

@@ -1,0 +1,548 @@
+/* One screen in a case that shows who made it. The builders are set in the same case. */
+
+[data-make] {
+  /* A field unit with no side: what the unknown and the unaligned carry. */
+  --case: linear-gradient(155deg, #7b7f87, #4b4f57 42%, #34373d);
+  --case-edge: rgba(255, 255, 255, 0.42);
+  --case-ink: rgba(255, 255, 255, 0.62);
+  --glass: #0c0f15;
+  --round: 18px;
+  --key-round: 7px;
+}
+
+/* Ivory and rounded, as on a Republic cruiser. */
+[data-make='republic'] {
+  --case: linear-gradient(155deg, #e2d8c4, #b3a58a 40%, #83755d);
+  --case-edge: rgba(255, 255, 255, 0.7);
+  --case-ink: #2b2417;
+  --glass: #0b1220;
+  --round: 34px;
+  --key-round: 14px;
+}
+
+/* Black, with its corners cut off. */
+[data-make='sith'] {
+  --case: linear-gradient(155deg, #3a3b41, #17181c 45%, #0c0d10);
+  --case-edge: rgba(255, 90, 100, 0.55);
+  --case-ink: rgba(255, 255, 255, 0.45);
+  --glass: #0d0709;
+  --round: 2px;
+  --key-round: 1px;
+}
+
+/* Brass that has been through many hands. */
+[data-make='hutt'] {
+  --case: linear-gradient(155deg, #b58a4a, #775524 45%, #4a3414);
+  --case-edge: rgba(255, 220, 150, 0.55);
+  --case-ink: #1d1505;
+  --glass: #0f0f08;
+  --round: 26px 26px 54px 54px;
+  --key-round: 20px;
+}
+
+/* Made by the faction itself: steel with a shoulder painted in its own colour. */
+[data-make='own'] {
+  --steel: oklch(from var(--tone) 0.4 min(c, 0.03) h);
+  --case:
+    linear-gradient(
+        115deg,
+        transparent 46px,
+        oklch(from var(--tone) clamp(0.45, l, 0.8) c h) 46px 74px,
+        transparent 74px 82px,
+        oklch(from var(--tone) clamp(0.45, l, 0.8) c h) 82px 88px,
+        transparent 88px
+      )
+      top left / 100% 46px no-repeat,
+    linear-gradient(155deg, oklch(from var(--steel) 0.5 c h), var(--steel) 45%, #24272d);
+  --case-edge: rgba(255, 255, 255, 0.3);
+  --case-ink: rgba(255, 255, 255, 0.55);
+  --round: 10px 26px;
+  --key-round: 4px;
+}
+
+/* Fought over: a warning along the top. */
+[data-make='contested'] {
+  --case:
+    repeating-linear-gradient(
+        -55deg,
+        oklch(from var(--tone) clamp(0.6, l, 0.8) c h) 0 11px,
+        #15161a 11px 22px
+      )
+      top / 100% 7px no-repeat,
+    linear-gradient(155deg, #55565c, #303136 45%, #212227);
+  --case-edge: transparent;
+  --round: 6px;
+  --key-round: 3px;
+}
+
+.pad {
+  color: var(--up-ink);
+}
+
+.mod aside.pad {
+  position: absolute;
+  z-index: 15;
+  top: 16px;
+  right: 16px;
+  bottom: 92px;
+  display: flex;
+  flex-direction: column;
+  max-height: 800px;
+  padding: 10px 14px 12px;
+  border-radius: var(--round);
+  background: var(--case);
+  box-shadow:
+    inset 0 1px 0 var(--case-edge),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.45),
+    0 22px 60px rgba(0, 0, 0, 0.55);
+}
+
+.mod aside.pad[data-make='sith'] {
+  clip-path: polygon(
+    26px 0,
+    100% 0,
+    100% calc(100% - 26px),
+    calc(100% - 26px) 100%,
+    0 100%,
+    0 26px
+  );
+}
+
+.pad-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 34px;
+  padding: 0 14px 8px;
+}
+
+.pad-top .pad-letters {
+  width: 82px;
+  height: 7.5px;
+  overflow: visible;
+}
+
+.pad-letters path {
+  fill: none;
+  stroke: var(--case-ink);
+  stroke-width: 1.7;
+  opacity: 0.7;
+}
+
+/* On a light case a sign in the faction's colour would not be seen. */
+:is([data-make='republic'], [data-make='hutt'], [data-make='neutral']) .pad-top .up-sign {
+  color: var(--case-ink);
+}
+
+[data-make='neutral'] .pad-top .up-sign {
+  color: #15171b;
+}
+
+/* On the painted shoulder. */
+[data-make='own'] .pad-top .up-sign {
+  margin-left: 62px;
+}
+
+.pad-top i {
+  width: 34px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--tone-line);
+}
+
+.pad-screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+  padding: 12px 20px 22px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  border-radius: calc(var(--key-round) + 2px);
+  background:
+    linear-gradient(oklch(from var(--tone) 0.28 min(c, 0.032) h / 0.8), transparent 45%),
+    var(--glass);
+  box-shadow:
+    0 0 0 2px rgba(0, 0, 0, 0.75),
+    inset 0 0 40px rgba(0, 0, 0, 0.4);
+}
+
+.pad-screen > * {
+  flex: none;
+}
+
+.pad-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 -10px;
+}
+
+.pad-bar > span {
+  flex: 1;
+  color: var(--tone-quiet);
+}
+
+.pad-bar > .p-icon {
+  margin-left: auto;
+}
+
+.pad-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 8px;
+}
+
+.pad-name,
+.pad .p-heading {
+  font-family: var(--up-head);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.08;
+  letter-spacing: 0;
+  text-wrap: balance;
+}
+
+.pad-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15.5px;
+  text-align: left;
+  color: var(--tone-text);
+}
+
+.pad-value,
+.pad .mod-text.pad-value {
+  font-size: 16.5px;
+  font-weight: 550;
+  line-height: 1.3;
+  text-align: left;
+}
+
+/* What can be changed is underlined with dots, so nobody has to guess. */
+.pad .mod-inline:not(.mod-record),
+.pad-choice > span {
+  text-decoration: underline dotted oklch(from var(--tone) max(l, 0.66) c h / 0.6);
+  text-underline-offset: 5px;
+}
+
+.pad-choice {
+  padding: 3px 7px;
+  margin: -3px -7px;
+  border-radius: 6px;
+  transition: background-color 140ms ease;
+}
+
+.pad-choosing {
+  width: 100%;
+}
+
+.pad-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+.pad-row {
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 5px;
+}
+
+.pad h3 {
+  font-family: var(--up-head);
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--tone-quiet);
+}
+
+/* The lead ship, and the picture the line to it comes from. */
+.pad-lead {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  margin: 0 -8px;
+  padding: 8px;
+}
+
+.pad-lead[data-lit] {
+  background: linear-gradient(90deg, var(--tone-wash), transparent);
+  box-shadow: inset 3px 0 0 var(--tone-line);
+}
+
+.pad-lead small {
+  color: var(--tone-quiet);
+}
+
+.pad-few {
+  display: grid;
+  gap: 12px;
+}
+
+.pad-few h3 {
+  color: var(--up-ink);
+}
+
+.pad-few h3 b {
+  margin-right: 3px;
+  font-size: 22px;
+  font-weight: 500;
+  color: var(--tone-text);
+}
+
+.pad-few ul {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 -6px;
+}
+
+.pad-few .up-entry {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+  font-size: 13.5px;
+  line-height: 1.25;
+}
+
+.pad-few .up-entry[data-lit] {
+  box-shadow: inset 0 3px 0 var(--tone-line);
+}
+
+.pad-few .up-entry b {
+  font-size: 22px;
+  line-height: 1.1;
+}
+
+.pad-ships {
+  display: grid;
+  gap: 4px;
+  margin: 0 -8px;
+}
+
+.pad-ships .up-entry {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 6px 8px;
+  line-height: 1.25;
+}
+
+.pad-ships .up-entry b {
+  order: 1;
+  font-size: 22px;
+}
+
+.pad .mod-by {
+  gap: 4px 14px;
+}
+
+.pad .mod-by .mod-inline {
+  text-decoration-color: oklch(from var(--tone) max(l, 0.66) c h / 0.6);
+}
+
+.pad .p-chip {
+  border-radius: 4px;
+}
+
+.pad .p-button {
+  border-radius: var(--key-round);
+}
+
+.pad-planets {
+  display: grid;
+  gap: 4px;
+}
+
+.pad-planets button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: calc(100% + 16px);
+  min-height: 46px;
+  margin: 0 -8px;
+  padding: 4px 10px;
+  text-align: left;
+  background: var(--tone-wash);
+}
+
+.pad-planets button[data-lit] {
+  box-shadow: inset 3px 0 0 var(--tone-line);
+}
+
+.pad-planets small {
+  flex: none;
+  color: var(--tone-quiet);
+}
+
+.pad-actions {
+  display: grid;
+  gap: 16px;
+}
+
+.pad-actions > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pad-actions > div:first-child > * {
+  flex: 1;
+}
+
+.pad .pad-delete {
+  color: #ffb3ac;
+}
+
+/* Keys set into the case. The one of the page that is open is lit. */
+.pad-keys {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  padding: 12px 6px 0;
+}
+
+.pad-keys button {
+  flex: 1;
+  min-height: 42px;
+  padding: 0 6px;
+  border-radius: var(--key-round);
+  font-weight: 600;
+  color: #f1f2f5;
+  background: linear-gradient(#41454e, #24272d);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 2px 0 rgba(0, 0, 0, 0.55);
+  transition: transform 90ms ease-out;
+}
+
+.pad-keys button:active,
+.pad-keys button[aria-selected='true'] {
+  transform: translateY(1px);
+}
+
+.pad-keys button[aria-selected='true'] {
+  color: #0c0d11;
+  background: var(--tone-line);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pad-choice:hover,
+  .pad .mod-inline:hover,
+  .pad-planets button:hover {
+    background: oklch(from var(--tone) 0.55 min(c, 0.1) h / 0.5);
+  }
+}
+
+/* ── Phone ── the same pad, up from the bottom edge. */
+.map-look > :is(.pad-hold, .pad-tag) {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.pad-hold {
+  z-index: 20;
+}
+
+.pad-tag {
+  z-index: 9;
+}
+
+.pad-tag > div {
+  position: absolute;
+  left: 16px;
+}
+
+.pad-hold > .pad {
+  pointer-events: auto;
+}
+
+.mod-sheet.pad {
+  padding: 0 10px calc(10px + env(safe-area-inset-bottom));
+  border-radius: 22px 22px 0 0;
+  background: var(--case);
+}
+
+[data-make='sith'] > .mod-sheet.pad {
+  border-radius: 0;
+}
+
+.mod-sheet.pad::after {
+  background: #15171b;
+}
+
+.mod-sheet.pad .p-sheet-handle {
+  height: 20px;
+}
+
+.mod-sheet.pad .p-sheet-handle span {
+  background: var(--case-ink);
+}
+
+.mod-sheet .pad-top {
+  height: 28px;
+  padding: 0 10px 6px;
+}
+
+.mod-sheet :is(.pad-name, .p-heading) {
+  font-size: 25px;
+}
+
+/* A screen this low has room for what matters and nothing else. */
+@media (max-height: 480px) {
+  .pad-top {
+    display: none;
+  }
+  .mod aside.pad {
+    top: 8px;
+    bottom: 80px;
+    padding: 8px 10px 10px;
+  }
+  .pad-screen {
+    gap: 12px;
+    padding: 6px 16px 14px;
+  }
+  .pad-keys {
+    padding-top: 8px;
+  }
+  .pad-keys button {
+    min-height: 38px;
+  }
+  .pad .pad-name {
+    font-size: 21px;
+  }
+  .pad-head {
+    gap: 4px;
+  }
+  .pad-bar .up-key {
+    min-height: 36px;
+  }
+  .pad-page:has(> .pad-lead) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 16px;
+  }
+  .pad-page:has(> .pad-lead) > :not(.pad-row) {
+    grid-column: 1 / -1;
+  }
+  .pad-page > .pad-lead {
+    grid-template-columns: 92px minmax(0, 1fr);
+    margin-block: 0;
+    padding-block: 4px;
+  }
+}

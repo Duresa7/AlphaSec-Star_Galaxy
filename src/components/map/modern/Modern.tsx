@@ -1,14 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Link } from 'react-router';
 import * as Popover from '@radix-ui/react-popover';
@@ -136,15 +126,14 @@ import {
 import { Sheet } from '../core/Sheet';
 import { count, writtenRecord } from '../core/text';
 import { Tour, type TourStep } from '../core/Tour';
-import { useDraft } from '../core/useDraft';
 import { useMapHandlers } from '../scene/handlers';
 import { frameListeners, mapView, middleSpot } from '../scene/mapView';
 import { LANDING_SPOT, screenSpots, type Marker } from '../scene/markers';
-import { stagedInsets, useDirection } from '../prototype/direction';
+import { UpClose } from '../upclose/UpClose';
+import { Datapad } from './Datapad';
+import { Chips, Fold, Inline, LongText } from './inline';
+import { usePadWidth } from './padWidth';
 import './modern.css';
-
-// Prototype: three directions for the ship view. See prototype/README.md.
-const ShipView = import.meta.env.DEV ? lazy(() => import('../prototype/ShipView')) : null;
 
 /*
  * Modern: the map is the interface. One small bar finds or does anything by typing, and everything
@@ -177,6 +166,9 @@ const TOUR: TourStep[] = [
     body: 'Start here, or right-click the map exactly where a planet or fleet belongs.',
   },
 ];
+
+/** Above the sheet of a phone, for the name of the ship that is pointed out. */
+const TAG_ROOM = 44;
 
 type Panel = 'none' | 'inspector' | 'factions';
 
@@ -231,17 +223,18 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
   const height = window.innerHeight;
   const heights = tallPanel ? [Math.round(height * 0.52), height - 84] : [250];
   const beside = !phone && inspecting && (closeUp || covered);
-  const direction = useDirection();
-  const staged =
-    ShipView && direction !== 'today' && closeUp && inspecting && resolved?.kind !== 'system'
-      ? direction
-      : null;
+  // Up close it is all on a datapad. On the map the plain panel leaves the galaxy its room.
+  const pad = closeUp && inspecting;
+  const padWidth = usePadWidth();
   useInsets(
     phone
-      ? { left: 0, right: 0, top: 70, bottom: closeUp ? heights[0] : 90 }
-      : staged
-        ? stagedInsets(staged)
-        : { left: 0, right: beside ? 432 : 0, top: 64, bottom: 90 },
+      ? {
+          left: 0,
+          right: 0,
+          top: 70,
+          bottom: closeUp ? heights[0] + (resolved?.kind === 'system' ? 0 : TAG_ROOM) : 90,
+        }
+      : { left: 0, right: pad ? padWidth + 32 : beside ? 432 : 0, top: 64, bottom: 90 },
     !closeUp,
   );
 
@@ -296,16 +289,14 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
     startPlacing(newThing(kind), point ?? middleSpot());
   };
 
-  const inspector = inspecting && resolved && (
-    <Inspector
-      resolved={resolved}
-      onBack={() => {
-        setPanel('none');
-        backToMap();
-      }}
-      onClose={closeDetails}
-    />
-  );
+  const leaving = {
+    onBack: () => {
+      setPanel('none');
+      backToMap();
+    },
+    onClose: closeDetails,
+  };
+  const inspector = inspecting && resolved && <Inspector resolved={resolved} {...leaving} />;
   const factionsPanel = managing && (
     <>
       <PanelTop onClose={() => setPanel(closeUp ? 'inspector' : 'none')}>
@@ -332,42 +323,37 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
         Main site
       </Link>
       <MapTitle shown={!closeUp} />
-      {(!staged || staged === 'datapad') && <ArrivalTitle resolved={resolved} />}
-      {ShipView && load === 'ready' && (
-        <Suspense fallback={null}>
-          <ShipView
-            staged={staged}
-            resolved={resolved}
-            sheet={phone ? { heights, snap, onSnap: setSnap } : null}
-            onBack={() => {
-              setPanel('none');
-              backToMap();
-            }}
-            onClose={closeDetails}
-          />
-        </Suspense>
-      )}
+      <ArrivalTitle resolved={resolved} />
+      {closeUp && resolved && load === 'ready' && <UpClose resolved={resolved} />}
       {load !== 'ready' ? (
         <LoadCard load={load} onRetry={onRetry} />
       ) : (
         <>
           {phone ? (
-            (card || (tallPanel && !staged)) && (
-              <Sheet
-                key={card ? 'card' : 'panel'}
-                className="mod-sheet"
-                label="Details"
-                heights={heights}
-                snap={Math.min(snap, heights.length - 1)}
-                onSnap={setSnap}
-                onDismiss={closeDetails}
-              >
-                {card && resolved ? (
-                  <QuickLook resolved={resolved} onOpen={() => setPanel('inspector')} />
-                ) : (
-                  inspector || factionsPanel
-                )}
-              </Sheet>
+            pad && resolved ? (
+              <Datapad
+                resolved={resolved}
+                sheet={{ heights, snap, onSnap: setSnap }}
+                {...leaving}
+              />
+            ) : (
+              (card || tallPanel) && (
+                <Sheet
+                  key={card ? 'card' : 'panel'}
+                  className="mod-sheet"
+                  label="Details"
+                  heights={heights}
+                  snap={Math.min(snap, heights.length - 1)}
+                  onSnap={setSnap}
+                  onDismiss={closeDetails}
+                >
+                  {card && resolved ? (
+                    <QuickLook resolved={resolved} onOpen={() => setPanel('inspector')} />
+                  ) : (
+                    inspector || factionsPanel
+                  )}
+                </Sheet>
+              )
             )
           ) : (
             <>
@@ -377,8 +363,10 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
                 </Pinned>
               )}
               <AnimatePresence initial={false}>
-                {tallPanel && !staged && (
-                  <SidePanel key="side">{inspector || factionsPanel}</SidePanel>
+                {pad && resolved ? (
+                  <Datapad key="pad" resolved={resolved} width={padWidth} {...leaving} />
+                ) : (
+                  tallPanel && <SidePanel key="side">{inspector || factionsPanel}</SidePanel>
                 )}
               </AnimatePresence>
             </>
@@ -1454,6 +1442,7 @@ function PanelTop({
   );
 }
 
+/** Everything about something on the map. Up close the datapad takes over. */
 function Inspector({
   resolved,
   onBack,
@@ -1464,7 +1453,6 @@ function Inspector({
   onClose: () => void;
 }) {
   const { isAdmin: admin } = useRole();
-  const closeUp = useCloseUp();
   const body = useRef<HTMLDivElement>(null);
   const id = idOf(resolved);
   const whole = wholeSystem(resolved);
@@ -1485,9 +1473,9 @@ function Inspector({
           <SystemPanel system={resolved.system} />
         )}
         <div className="mod-row">
-          <button type="button" className="p-button" onClick={closeUp ? backToMap : flyToSelection}>
+          <button type="button" className="p-button" onClick={flyToSelection}>
             <Maximize2 aria-hidden="true" />
-            {closeUp ? 'See it on the map' : 'Fly there'}
+            Fly there
           </button>
           {admin && (
             <button type="button" className="p-button" onClick={() => startMoving(resolved)}>
@@ -1507,161 +1495,7 @@ function Inspector({
   );
 }
 
-function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, value: string, on: boolean) {
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el || !on) return;
-    el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight}px`;
-  }, [ref, value, on]);
-}
-
-/**
- * Text that turns into its own editor where it stands. Enter or clicking away keeps the change,
- * Escape puts the old words back.
- */
-export function Inline({ editable, ...rest }: InlineProps & { editable: boolean }) {
-  const { value, placeholder, className = '' } = rest;
-  if (editable) return <InlineEdit {...rest} />;
-  return (
-    <div className={`mod-text ${className}`} data-empty={value ? undefined : ''}>
-      {value || placeholder}
-    </div>
-  );
-}
-
-interface InlineProps {
-  label: string;
-  value: string;
-  onChange: (v: string, contested?: boolean) => void;
-  placeholder: string;
-  className?: string;
-  long?: boolean;
-  maxLength?: number;
-}
-
-function InlineEdit({
-  label,
-  value,
-  onChange,
-  placeholder,
-  className = '',
-  long,
-  maxLength,
-}: InlineProps) {
-  const [editing, setEditing] = useState(false);
-  const draft = useDraft(value, onChange);
-  const area = useRef<HTMLTextAreaElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const returning = useRef(false);
-  useAutoGrow(area, draft.value, editing);
-  useEffect(() => {
-    if (!editing) {
-      if (returning.current) button.current?.focus();
-      returning.current = false;
-      return;
-    }
-    area.current?.focus();
-    area.current?.select();
-  }, [editing]);
-
-  const finish = (keep: boolean) => {
-    if (keep) draft.onBlur();
-    else draft.drop();
-    setEditing(false);
-  };
-  if (!editing) {
-    return (
-      <button
-        ref={button}
-        type="button"
-        className={`mod-text mod-inline ${className}`}
-        data-empty={value ? undefined : ''}
-        aria-label={`${label}: ${value || 'empty'}. Edit`}
-        onClick={() => setEditing(true)}
-      >
-        {value || placeholder}
-      </button>
-    );
-  }
-  return (
-    <textarea
-      ref={area}
-      className={`mod-text mod-editing ${className}`}
-      aria-label={label}
-      rows={1}
-      value={draft.value}
-      maxLength={maxLength}
-      placeholder={placeholder}
-      onChange={(e) => draft.onChange(long ? e.target.value : e.target.value.replace(/\n/g, ' '))}
-      onBlur={() => finish(true)}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' || (e.key === 'Enter' && !(long && e.shiftKey))) {
-          e.preventDefault();
-          e.stopPropagation();
-          returning.current = true;
-          finish(e.key === 'Enter');
-        }
-      }}
-    />
-  );
-}
-
-function LongText(props: {
-  label: string;
-  value: string;
-  onChange: (v: string, contested?: boolean) => void;
-  placeholder: string;
-  editable: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const tall = props.value.length > 420;
-  return (
-    <div className="mod-stack mod-long">
-      <Inline {...props} long className={`mod-record${tall && !open ? ' mod-clamp' : ''}`} />
-      {tall && (
-        <button type="button" className="p-link" onClick={() => setOpen(!open)}>
-          {open ? 'Show less' : 'Read all of it'}
-        </button>
-      )}
-    </div>
-  );
-}
-
-/** A block that shows a tidy summary and opens its controls in the same spot. */
-function Fold({
-  title,
-  editable,
-  summary,
-  children,
-}: {
-  title: string;
-  editable: boolean;
-  summary: ReactNode;
-  children: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <section className="mod-block">
-      <header>
-        <h3>{title}</h3>
-        {editable && (
-          <button
-            type="button"
-            className="p-link"
-            aria-label={open ? `Finish editing ${title}` : `Edit ${title}`}
-            onClick={() => setOpen(!open)}
-          >
-            {open ? 'Done' : 'Edit'}
-          </button>
-        )}
-      </header>
-      {open && editable ? children : summary}
-    </section>
-  );
-}
-
-export function PlanetPanel({
+function PlanetPanel({
   planet,
   system,
   admin,
@@ -1744,26 +1578,6 @@ export function PlanetPanel({
         </section>
       )}
     </>
-  );
-}
-
-function Chips({ items }: { items: string[] }) {
-  const [open, setOpen] = useState(false);
-  if (!items.length) return <p className="p-empty">None recorded.</p>;
-  const shown = open ? items : items.slice(0, 8);
-  return (
-    <div className="mod-chips">
-      {shown.map((t, i) => (
-        <span key={`${i}-${t}`} className="p-chip">
-          {t}
-        </span>
-      ))}
-      {items.length > 8 && (
-        <button type="button" className="p-link" onClick={() => setOpen(!open)}>
-          {open ? 'Show fewer' : `${items.length - 8} more`}
-        </button>
-      )}
-    </div>
   );
 }
 

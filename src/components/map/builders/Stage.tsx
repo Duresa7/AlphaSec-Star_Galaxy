@@ -10,7 +10,7 @@ import {
 import { Canvas, useThree, type Dpr } from '@react-three/fiber';
 import { OrbitControls, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import type { PlanetAppearance, ShipModelType } from '@/types';
+import type { Planet, PlanetAppearance, ShipModelType } from '@/types';
 import { Formation, ModelBoundary } from '@/components/three/models';
 import { LetGo } from '@/components/three/LetGo';
 import { useSharpness } from '@/components/three/sharpness';
@@ -20,6 +20,8 @@ import { ProceduralPlanet } from '@/components/three/ProceduralPlanet';
 import { crossfadeFrom } from '@/components/three/viewCrossfade';
 import { firstFiles } from '@/data/shipCatalog';
 import { Lights } from '../scene/Backdrop';
+import { FleetTable, PlanetTable } from '../upclose/Tables';
+import { stageTargets } from '../upclose/targets';
 
 function Stage({
   label,
@@ -39,7 +41,7 @@ function Stage({
   return (
     <div className="b-canvas" role="img" aria-label={label}>
       <Canvas
-        camera={{ position: [0, distance * 0.19, distance], fov: 34 }}
+        camera={{ position: [0, distance * 0.27, distance], fov: 34 }}
         dpr={dpr}
         gl={{ alpha: true, preserveDrawingBuffer: true, toneMapping: THREE.ACESFilmicToneMapping }}
       >
@@ -62,12 +64,25 @@ function Dissolve({ on }: { on: string }) {
   return null;
 }
 
-export function PlanetStage({ appearance, name }: { appearance: PlanetAppearance; name: string }) {
+export function PlanetStage({
+  appearance,
+  name,
+  faction,
+  control,
+}: {
+  appearance: PlanetAppearance;
+  name: string;
+  faction: string;
+  control?: Planet['factionControl'];
+}) {
   const { renderStyle, surface, seed } = appearance;
   return (
     <Stage label={`Preview of ${name || 'the new planet'}`} distance={5} near={2.4} far={8}>
       <Dissolve on={`${renderStyle} ${surface} ${seed}`} />
-      <ProceduralPlanet appearance={appearance} />
+      <group position-y={0.36} scale={0.82}>
+        <ProceduralPlanet appearance={appearance} />
+        <PlanetTable planet={{ faction, factionControl: control }} targets={stageTargets} />
+      </group>
       <PlanetEffects />
     </Stage>
   );
@@ -79,8 +94,17 @@ function Loaded({ files, children }: { files: string[]; children: ReactNode }) {
   return children;
 }
 
+interface Fleet {
+  lead: ShipModelType;
+  escorts: ShipModelType[];
+  faction: string;
+}
+
+/** Turned three quarters, as on the map. */
+const TURN = Math.PI + 0.75;
+
 /** Keeps the last formation on stage until the next one has loaded. */
-function Ships({ lead, escorts }: { lead: ShipModelType; escorts: ShipModelType[] }) {
+function Ships({ lead, escorts, faction }: Fleet) {
   const wanted = `${lead} ${escorts.join(' ')}`;
   const [shown, setShown] = useState({ lead, escorts, key: wanted });
   useEffect(() => {
@@ -94,28 +118,27 @@ function Ships({ lead, escorts }: { lead: ShipModelType; escorts: ShipModelType[
   return (
     <>
       <Dissolve on={`${shown.lead} ${escorted}`} />
-      {/* Escorts trail to the right, so the whole group moves left, and shrinks on a narrow stage. */}
-      <group position-x={escorted ? -1.3 : 0} scale={Math.min(1, width / height / 1.1)}>
-        <group rotation={[0, Math.PI + 0.75, 0]}>
+      {/* Room for the table below. It all shrinks on a narrow stage. */}
+      <group position={[escorted ? -0.4 : 0, 1.1, 0]} scale={Math.min(0.96, width / height / 1.2)}>
+        <group rotation={[0, TURN, 0]}>
           {/* With a file missing, whichever ships there are still show. */}
           <ModelBoundary key={shown.key} fallback={formation}>
             <Loaded files={firstFiles([shown.lead, ...shown.escorts])}>{formation}</Loaded>
           </ModelBoundary>
+          <FleetTable
+            faction={faction}
+            lead={shown.lead}
+            escorts={shown.escorts}
+            spin={TURN}
+            targets={stageTargets}
+          />
         </group>
       </group>
     </>
   );
 }
 
-export function FleetStage({
-  lead,
-  escorts,
-  name,
-}: {
-  lead: ShipModelType;
-  escorts: ShipModelType[];
-  name: string;
-}) {
+export function FleetStage({ lead, escorts, faction, name }: Fleet & { name: string }) {
   const { dpr, sample, restore } = useSharpness();
   return (
     <Stage
@@ -127,7 +150,7 @@ export function FleetStage({
     >
       <Lights />
       <Suspense fallback={null}>
-        <Ships lead={lead} escorts={escorts} />
+        <Ships lead={lead} escorts={escorts} faction={faction} />
       </Suspense>
       <SpeedWatch onSample={sample} onGone={restore} />
     </Stage>

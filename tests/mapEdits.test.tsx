@@ -818,10 +818,16 @@ describe('the builders', () => {
 });
 
 describe.each(Object.entries(looks))('%s: deleting', (_, Look) => {
+  /** Modern has these on pages of their own. */
+  const turnTo = (page: string) => {
+    if (Look === (Modern as Look)) fireEvent.click(screen.getByRole('tab', { name: page }));
+  };
+
   it('names the whole system and every planet that goes with it', () => {
     theirSystem(several());
     choose({ kind: 'system', id: 'sys-1', planetId: 'p2' }, true);
     show(Look);
+    turnTo('On the map');
     expect(screen.queryByRole('button', { name: /delete.*planet/i })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /delete the vhal system/i }));
     expect(data().systems.some((s) => s.id === 'sys-1')).toBe(true);
@@ -836,6 +842,7 @@ describe.each(Object.entries(looks))('%s: deleting', (_, Look) => {
     theirSystem(several());
     choose({ kind: 'system', id: 'sys-1', planetId: 'p2' }, true);
     show(Look);
+    turnTo('On the map');
     fireEvent.click(screen.getByRole('button', { name: 'Move the system' }));
     expect(ui().placement).toMatchObject({ kind: 'move', id: 'sys-1', name: 'Vhal system' });
   });
@@ -844,8 +851,10 @@ describe.each(Object.entries(looks))('%s: deleting', (_, Look) => {
     theirSystem(several());
     choose({ kind: 'system', id: 'sys-1', planetId: 'p2' }, true);
     show(Look);
+    turnTo('The world');
     expect(screen.queryByLabelText('Marker colour')).toBeNull();
     act(() => choose({ kind: 'system', id: 'sys-1', planetId: 'p1' }, true));
+    turnTo('The world');
     expect(screen.getByLabelText('Marker colour')).toBeTruthy();
   });
 
@@ -853,6 +862,7 @@ describe.each(Object.entries(looks))('%s: deleting', (_, Look) => {
     theirSystem(several());
     choose({ kind: 'system', id: 'sys-1' }, true);
     show(Look);
+    turnTo('On the map');
     fireEvent.click(screen.getByRole('button', { name: /delete the vhal system/i }));
     theirSystem({ planets: [...several().planets!, planet('p4', 'Late Arrival')] });
     fireEvent.click(screen.getByRole('button', { name: 'Delete the system', hidden: true }));
@@ -863,6 +873,7 @@ describe.each(Object.entries(looks))('%s: deleting', (_, Look) => {
   it('stays one step for a planet that is a place of its own', () => {
     choose({ kind: 'system', id: 'sys-1' }, true);
     show(Look);
+    turnTo('On the map');
     fireEvent.click(screen.getByRole('button', { name: /delete.*planet/i }));
     expect(data().systems.some((s) => s.id === 'sys-1')).toBe(false);
     expect(ui().question).toBeNull();
