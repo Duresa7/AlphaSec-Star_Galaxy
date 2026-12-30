@@ -202,7 +202,9 @@ describe('actions', () => {
   it('deletes at once and leaves an undo', () => {
     remove(resolveSelection({ kind: 'system', id: 'custom-1' })!);
     expect(data().systems.some((s) => s.id === 'custom-1')).toBe(false);
-    expect(useGalaxyUIStore.getState().toast).toMatchObject({ undo: true });
+    expect(useGalaxyUIStore.getState().toast).toMatchObject({
+      undo: { kind: 'system', id: 'custom-1' },
+    });
     data().undo();
     expect(data().systems.some((s) => s.id === 'custom-1')).toBe(true);
   });

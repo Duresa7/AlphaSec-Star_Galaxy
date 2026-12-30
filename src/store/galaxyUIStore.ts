@@ -79,8 +79,16 @@ export const useGalaxyUIStore = create<GalaxyUIStore>((set, get) => ({
   question: null,
   setQuestion: (question) => set({ question }),
 
+  drafts: { kind: 'planet', planet: null, fleet: null },
+  setDrafts: (drafts) => set((state) => ({ drafts: { ...state.drafts, ...drafts } })),
+  factionForms: { open: null, edited: {} },
+  setFactionForms: (forms) =>
+    set((state) => ({ factionForms: { ...state.factionForms, ...forms } })),
+
   toast: null,
-  notify: (message, undo = false) =>
-    set((state) => ({ toast: { id: (state.toast?.id ?? 0) + 1, message, undo } })),
+  notify: (message, undo) =>
+    set((state) => ({
+      toast: { id: (state.toast?.id ?? 0) + 1, message, undo: undo ?? null },
+    })),
   dismissToast: () => set({ toast: null }),
 }));

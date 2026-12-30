@@ -46,16 +46,18 @@ import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { addCatalogShip, shipTotal } from '@/utils/fleetComposition';
 import { TITLE, useAccount } from '../core/account';
 import {
+  askToStartOver,
   buildPlaced,
   cancelPlacing,
   canPlace,
   moveLabel,
-  newFleetDraft,
-  newPlanetDraft,
+  isWorkedOn,
+  newThing,
   remove,
   setDown,
   startMoving,
   startPlacing,
+  switchLook,
   undo,
   wholeSystem,
 } from '../core/actions';
@@ -87,6 +89,7 @@ import { editFleet, editPlanet, presetOf } from '../core/edits';
 import { FactionManager } from '../core/FactionManager';
 import { Dot, FactionSelect, IconButton, PanelHeading, Stepper, Switch } from '../core/fields';
 import {
+  isEditingFactions,
   useFaction,
   useFactionStats,
   useHiddenFactions,
@@ -168,7 +171,9 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
   const setUiHidden = useGalaxyUIStore((s) => s.setUiHidden);
   const setQuery = useGalaxyUIStore((s) => s.setSearchQuery);
 
-  const [panel, setPanel] = useState<Panel>(closeUp && resolved ? 'inspector' : 'none');
+  const [panel, setPanel] = useState<Panel>(() =>
+    admin && isEditingFactions() ? 'factions' : closeUp && resolved ? 'inspector' : 'none',
+  );
   const [palette, setPalette] = useState(false);
   const [menu, setMenu] = useState<{
     x: number;
@@ -260,10 +265,7 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
     setMenu(null);
     closePalette();
     setQuiet(false);
-    startPlacing(
-      kind === 'planet' ? { kind, draft: newPlanetDraft() } : { kind, draft: newFleetDraft() },
-      point ?? middleSpot(),
-    );
+    startPlacing(newThing(kind), point ?? middleSpot());
   };
 
   const inspector = inspecting && resolved && (
@@ -494,7 +496,6 @@ function QuickLook({ resolved, onOpen }: { resolved: Resolved; onOpen: () => voi
 
 /** The first step of making something: only what it needs to exist. The rest is edited in place. */
 function Composer({ placement }: { placement: Placement }) {
-  const setPlacement = useGalaxyUIStore((s) => s.setPlacement);
   if (placement.kind === 'move') {
     return (
       <div className="mod-quick">
@@ -504,13 +505,21 @@ function Composer({ placement }: { placement: Placement }) {
           <button type="button" className="p-button p-primary" onClick={() => void setDown()}>
             Move here
           </button>
-          <button type="button" className="p-button" onClick={cancelPlacing}>
+          <button type="button" className="p-button" onClick={() => cancelPlacing()}>
             Cancel
           </button>
         </footer>
       </div>
     );
   }
+  return <NewThingCard placement={placement} />;
+}
+
+function NewThingCard({ placement }: { placement: Exclude<Placement, { kind: 'move' }> }) {
+  const setPlacement = useGalaxyUIStore((s) => s.setPlacement);
+  const name = useRef<HTMLInputElement>(null);
+  // One that was kept comes back with its name, ready to be typed over.
+  useEffect(() => name.current?.select(), [placement.kind]);
   const { draft } = placement;
   const edit = (patch: Partial<PlanetDraft> | Partial<FleetDraft>) =>
     setPlacement({ ...placement, draft: { ...draft, ...patch } } as Placement);
@@ -525,6 +534,7 @@ function Composer({ placement }: { placement: Placement }) {
       }}
     >
       <input
+        ref={name}
         className="mod-name"
         aria-label={`Name of the new ${placement.kind}`}
         placeholder={`Name this ${placement.kind}`}
@@ -551,12 +561,19 @@ function Composer({ placement }: { placement: Placement }) {
         <Settings2 aria-hidden="true" />
         {placement.kind === 'planet' ? 'Open planet builder' : 'Open fleet builder'}
       </button>
-      <p className="p-hint">Click the map to move it somewhere else.</p>
+      <p className="p-hint">
+        Click the map to move it somewhere else.{' '}
+        {isWorkedOn(placement) && (
+          <button type="button" className="p-link" onClick={() => askToStartOver(placement)}>
+            Start over
+          </button>
+        )}
+      </p>
       <footer>
         <button type="submit" className="p-button p-primary" disabled={!ready}>
           Create here
         </button>
-        <button type="button" className="p-button" onClick={cancelPlacing}>
+        <button type="button" className="p-button" onClick={() => cancelPlacing()}>
           Cancel
         </button>
       </footer>
@@ -1115,7 +1132,7 @@ function Palette({
       label: `Switch to the ${other.name} style`,
       words: `look theme interface ${other.detail}`,
       icon: <PanelsTopLeft />,
-      run: () => ui.setLook(other.id),
+      run: () => switchLook(other.id),
     },
     {
       label: 'Hide interface',

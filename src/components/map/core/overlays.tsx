@@ -4,7 +4,7 @@ import { X } from 'lucide-react';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { frameListeners, mapView } from '../scene/mapView';
-import { undo } from './actions';
+import { switchLook, undoDeletion } from './actions';
 import { Dialog } from './Dialog';
 import { Dot, IconButton } from './fields';
 import { useFaction } from './hooks';
@@ -17,10 +17,12 @@ const TOAST_UNDO_MS = 7000;
 export function ToastHost() {
   const toast = useGalaxyUIStore((s) => s.toast);
   const dismiss = useGalaxyUIStore((s) => s.dismissToast);
-  const canUndo = useGalaxyDataStore((s) => s.canUndo && !s.isWriting);
   const [paused, setPaused] = useState(false);
   const [last, setLast] = useState(toast);
   if (toast && toast !== last) setLast(toast);
+  // Only while that very deletion can still be taken back.
+  const deletion = last?.undo;
+  const canUndo = useGalaxyDataStore((s) => Boolean(deletion && s.canUndoDeletion(deletion)));
   useEffect(() => {
     if (!toast || paused) return;
     const timer = window.setTimeout(dismiss, toast.undo ? TOAST_UNDO_MS : TOAST_MS);
@@ -36,8 +38,8 @@ export function ToastHost() {
       onPointerLeave={() => setPaused(false)}
     >
       <span>{last?.message}</span>
-      {last?.undo && canUndo && (
-        <button type="button" className="p-link" onClick={undo}>
+      {deletion && canUndo && (
+        <button type="button" className="p-link" onClick={() => undoDeletion(deletion)}>
           Undo
         </button>
       )}
@@ -136,7 +138,6 @@ export function ArrivalTitle({ resolved }: { resolved: Resolved | null }) {
 /** Switches the interface over the map. Everything else stays as it is. */
 export function LookPicker() {
   const look = useGalaxyUIStore((s) => s.look);
-  const setLook = useGalaxyUIStore((s) => s.setLook);
   return (
     <div className="p-looks" role="group" aria-label="Map style">
       {LOOKS.map(({ id, name, detail }) => (
@@ -144,7 +145,7 @@ export function LookPicker() {
           key={id}
           type="button"
           aria-pressed={look === id}
-          onClick={() => id !== look && setLook(id)}
+          onClick={() => id !== look && switchLook(id)}
         >
           <i data-look={id} aria-hidden="true" />
           <span>

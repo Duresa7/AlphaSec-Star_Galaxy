@@ -1,4 +1,4 @@
-import { MapConflictError } from './mapConflict';
+import { MapConflictError, UnreadableListError } from './mapConflict';
 import { shipTotal } from '@/utils/fleetComposition';
 import { starSystems } from './galaxyData';
 import * as THREE from 'three';
@@ -214,7 +214,11 @@ export function dbToFleet(row: DbFleet): Fleet {
     name: row.name,
     position: new THREE.Vector3(row.position_x, row.position_y, row.position_z),
     faction: row.faction,
-    stored: { createdBy: row.created_by, updatedAt: row.updated_at },
+    stored: {
+      createdBy: row.created_by,
+      updatedAt: row.updated_at,
+      composition: row.composition,
+    },
     shipCount: shipTotal(composition, row.ship_count),
     modelType: row.model_type,
     markerSize: row.marker_size ?? undefined,
@@ -273,9 +277,54 @@ function serializeFleetForDb(fleet: Fleet, userId: string) {
   };
 }
 
-// A retry must distinguish an absent row from a failed read. Never upsert a
-// draft, even when the last insert may have committed without a response.
-export async function findCreatedRow(kind: 'system' | 'fleet', id: string) {
+type Presence = 'required' | 'nullable';
+
+/*
+ * What a live message must hold to stand for the row. The database leaves large columns that did
+ * not change out of it, and cuts a message that is too big down to its small ones. A required
+ * column is never null in the database, so null there means the same.
+ */
+const WHOLE_SYSTEM: Record<keyof DbSystem, Presence> = {
+  id: 'required',
+  name: 'required',
+  position_x: 'required',
+  position_y: 'required',
+  position_z: 'required',
+  custom_color: 'nullable',
+  marker_size: 'nullable',
+  planets: 'required',
+  created_by: 'nullable',
+  updated_at: 'required',
+};
+const WHOLE_FLEET: Record<keyof DbFleet, Presence> = {
+  id: 'required',
+  name: 'required',
+  position_x: 'required',
+  position_y: 'required',
+  position_z: 'required',
+  faction: 'required',
+  ship_count: 'required',
+  model_type: 'required',
+  marker_size: 'nullable',
+  commander: 'nullable',
+  composition: 'required',
+  created_by: 'nullable',
+  updated_at: 'required',
+};
+
+const holds = (row: object, columns: Record<string, Presence>) => {
+  const sent = new Map<string, unknown>(Object.entries(row));
+  return Object.entries(columns).every(([column, presence]) =>
+    presence === 'required' ? sent.get(column) != null : sent.has(column),
+  );
+};
+export const isWholeSystem = (row: Partial<DbSystem>): row is DbSystem => holds(row, WHOLE_SYSTEM);
+export const isWholeFleet = (row: Partial<DbFleet>): row is DbFleet => holds(row, WHOLE_FLEET);
+
+// One row as it is stored now. An absent row is null, and a failed read throws, because a retry
+// must tell them apart. Never upsert a draft, even when the last insert may have committed
+// without a response.
+export async function loadMapRow(kind: 'system' | 'fleet', id: string) {
   const table = kind === 'system' ? 'custom_systems' : 'custom_fleets';
   const { data, error } = await supabase.from(table).select('*').eq('id', id).maybeSingle();
   if (error) throw error;
@@ -332,6 +381,15 @@ export async function insertCustomSystem(system: StarSystem, userId: string) {
   return dbToSystem(confirmed<DbSystem>(result));
 }
 
+/**
+ * A list may only be written over a list, or over nothing. A row whose list never arrived is not
+ * the shared version, so it is loaded again first.
+ */
+function checkList(stored: unknown, name: string, what: 'planets' | 'ships') {
+  if (stored === undefined) throw new MapConflictError();
+  if (stored !== null && !Array.isArray(stored)) throw new UnreadableListError(name, what);
+}
+
 export async function saveSystem(
   system: StarSystem,
   userId: string,
@@ -347,12 +405,20 @@ export async function saveSystem(
   const before = serializeSystemForDb(previous, userId);
   const patch = changes(next, before);
   if (patch.planets) {
+    checkList(raw, system.name, 'planets');
     if (before.planets.length !== next.planets.length) throw new MapConflictError();
     patch.planets = next.planets.map((planet, i) => {
       const old = before.planets[i];
       if (!old || old.id !== planet.id) throw new MapConflictError();
-      const merged: Record<string, unknown> = { ...(raw?.[i] ?? old), ...changes(planet, old) };
-      for (const key of Object.keys(old)) if (!(key in planet)) delete merged[key];
+      const kept = raw?.[i];
+      const edits = changes(planet, old);
+      const dropped = Object.keys(old).filter((key) => !(key in planet));
+      if (raw && i in raw && !Object.keys(edits).length && !dropped.length) return kept;
+      if (kept != null && typeof kept !== 'object') {
+        throw new UnreadableListError(system.name, 'planets');
+      }
+      const merged: Record<string, unknown> = { ...(kept ?? old), ...edits };
+      for (const key of dropped) delete merged[key];
       return merged;
     });
   }
@@ -394,6 +460,7 @@ export async function insertCustomFleet(fleet: Fleet, userId: string) {
 export async function saveFleet(fleet: Fleet, userId: string, previous: Fleet | undefined) {
   if (!previous?.stored?.updatedAt) throw new MapConflictError();
   const patch = changes(serializeFleetForDb(fleet, userId), serializeFleetForDb(previous, userId));
+  if (patch.composition) checkList(previous.stored.composition, fleet.name, 'ships');
   const result = await writeVersion('custom_fleets', fleet.id, previous.stored.updatedAt, patch);
   return dbToFleet(confirmed<DbFleet>(result));
 }

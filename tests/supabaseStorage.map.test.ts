@@ -1,4 +1,7 @@
-import { it, expect, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { MapConflictError } from '@/data/mapConflict';
+import type { DbFleet, DbSystem } from '@/data/supabaseStorage';
+import type { Planet } from '@/types';
 import { loadCustomSystems, loadCustomFleets, loadSetting } from '@/data/supabaseStorage';
 
 const from = vi.hoisted(() => vi.fn());
@@ -116,7 +119,7 @@ it('rejects zero-row writes for fleets, deletes and timeline changes', async () 
 });
 
 it('looks up a possibly saved create by its exact id and preserves the creator for verification', async () => {
-  const { findCreatedRow } = await import('@/data/supabaseStorage');
+  const { loadMapRow } = await import('@/data/supabaseStorage');
   const table = {
     select: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),
@@ -126,13 +129,13 @@ it('looks up a possibly saved create by its exact id and preserves the creator f
     }),
   };
   from.mockReturnValue(table);
-  expect(await findCreatedRow('system', 'mine')).toMatchObject({
+  expect(await loadMapRow('system', 'mine')).toMatchObject({
     id: 'mine',
     stored: { createdBy: 'uid', updatedAt: 'v2' },
   });
   expect(table.eq).toHaveBeenCalledWith('id', 'mine');
   table.maybeSingle.mockResolvedValueOnce({ data: null, error: new Error('offline') });
-  await expect(findCreatedRow('fleet', 'mine')).rejects.toThrow('offline');
+  await expect(loadMapRow('fleet', 'mine')).rejects.toThrow('offline');
 });
 
 it('derives ship totals on read without writing back legacy rows on unrelated edits', async () => {
@@ -159,4 +162,93 @@ it('derives ship totals on read without writing back legacy rows on unrelated ed
   expect(old.shipCount).toBe(50);
   await saveFleet({ ...many, name: 'Other' }, 'uid', many);
   expect(table.update).toHaveBeenCalledWith({ name: 'Other' });
+});
+
+describe('saving over a stored column of an unexpected shape', () => {
+  const at = { position_x: 0, position_y: 0, position_z: 0, updated_at: 'v1', created_by: null };
+  const load = async (planets: unknown) => {
+    const storage = await import('@/data/supabaseStorage');
+    const row = { id: 'w', name: 'World', ...at, planets } as unknown as DbSystem;
+    const table = {
+      select: vi.fn().mockReturnThis(),
+      update: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: { ...row, planets: [] }, error: null }),
+    };
+    from.mockReturnValue(table);
+    const before = storage.dbToSystem(row);
+    const save = (at: number, patch: Partial<Planet>) =>
+      storage.saveSystem(
+        { ...before, planets: before.planets.map((p, i) => (i === at ? { ...p, ...patch } : p)) },
+        'uid',
+        before,
+      );
+    return { before, save, table, storage };
+  };
+
+  it('refuses a base that never held the planets', async () => {
+    const { save, table } = await load(undefined);
+    await expect(save(0, { climate: 'Cold' })).rejects.toBeInstanceOf(MapConflictError);
+    expect(table.update).not.toHaveBeenCalled();
+  });
+
+  it('still moves such a system, which leaves the planets alone', async () => {
+    const { before, table, storage } = await load(undefined);
+    await storage.saveSystem({ ...before, markerSize: 3 }, 'uid', before);
+    expect(table.update).toHaveBeenCalledWith({ marker_size: 3 });
+  });
+
+  it.each([null, []])('fills in planets that are really empty (%j)', async (planets) => {
+    const { save, table } = await load(planets);
+    await save(0, { climate: 'Cold' });
+    expect(table.update.mock.calls[0][0].planets).toMatchObject([
+      { id: 'w-prime', climate: 'Cold' },
+    ]);
+  });
+
+  it.each(['text', { a: 1 }, 7])(
+    'does not replace planets it cannot read (%j)',
+    async (planets) => {
+      const { before, save, table } = await load(planets);
+      expect(before.planets).toHaveLength(1);
+      await expect(save(0, { climate: 'Cold' })).rejects.toThrow(/cannot be read/);
+      expect(table.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it('leaves the other entries exactly as they are stored', async () => {
+    const stored = [null, 'odd', { id: 'b', name: 'B', legacy: 1 }];
+    const { save, table } = await load(stored);
+    await save(2, { climate: 'Cold' });
+    expect(table.update).toHaveBeenCalledWith({
+      planets: [null, 'odd', { id: 'b', name: 'B', legacy: 1, climate: 'Cold' }],
+    });
+    await expect(save(1, { climate: 'Cold' })).rejects.toThrow(/cannot be read/);
+  });
+
+  it.each([
+    [undefined, MapConflictError],
+    [{ a: 1 }, Error],
+  ])(
+    'does not replace a ship list it never held or cannot read (%j)',
+    async (composition, kind) => {
+      const { dbToFleet, saveFleet } = await import('@/data/supabaseStorage');
+      const row = {
+        id: 'f',
+        name: 'F',
+        faction: 'neutral',
+        ship_count: 9,
+        model_type: 'valor',
+        ...at,
+      };
+      const fleet = dbToFleet({ ...row, composition } as unknown as DbFleet);
+      const { table } = await load([]);
+      const ship = { catalogId: 'x', name: 'X', shipClass: 'Y', modelType: null, quantity: 1 };
+      await expect(saveFleet({ ...fleet, composition: [ship] }, 'uid', fleet)).rejects.toThrow(
+        kind,
+      );
+      await expect(saveFleet({ ...fleet, shipCount: 5 }, 'uid', fleet)).resolves.toBeTruthy();
+      expect(table.update.mock.calls).toEqual([[{ ship_count: 5 }]]);
+    },
+  );
 });

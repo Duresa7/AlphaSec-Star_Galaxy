@@ -101,5 +101,11 @@ export function useFactionStats() {
   }, [systems, fleets, factions]);
 }
 
+/** A look opens on a faction form that was being filled in, so nothing seems lost. */
+export function isEditingFactions() {
+  const { open, edited } = useGalaxyUIStore.getState().factionForms;
+  return open !== null && open in edited;
+}
+
 export const useHiddenFactions = () =>
   useGalaxyUIStore((s) => Object.values(s.factionFilters).some((shown) => !shown));

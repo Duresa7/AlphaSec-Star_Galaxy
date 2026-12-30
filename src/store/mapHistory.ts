@@ -103,6 +103,24 @@ export class MapHistory {
     return this.steps.pop();
   }
 
+  /** The step that deleted this, as long as it is the last one about it. */
+  private deletionOf(target: Target) {
+    const at = this.steps.map((step) => matches(step, target)).lastIndexOf(true);
+    return at >= 0 && this.steps[at].after === undefined ? at : -1;
+  }
+
+  deleted(target: Target) {
+    return this.deletionOf(target) >= 0;
+  }
+
+  /** Takes back a deletion from between other changes. Nothing else depends on it. */
+  undoDeletion(target: Target) {
+    const at = this.deletionOf(target);
+    if (at < 0) return;
+    this.boundary = this.sequence;
+    return this.steps.splice(at, 1)[0];
+  }
+
   forget(target: Target, through = Infinity) {
     this.steps = this.steps.filter((step) => !matches(step, target) || step.sequence > through);
   }

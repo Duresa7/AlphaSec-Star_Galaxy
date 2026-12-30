@@ -1,17 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
+import type { FactionDraft, FactionEdits } from '@/types';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
+import { NEW_FACTION_ID } from './actions';
 import { ColorField, Dot, IconButton, TextField } from './fields';
 import { useFactionStats } from './hooks';
 import { count } from './text';
-
-interface FactionDraft {
-  label: string;
-  markerColor: string;
-  barColor: string;
-}
 
 const FACTION_PARTS = ['label', 'markerColor', 'barColor'] as const;
 const PART_WORDS = {
@@ -21,6 +17,17 @@ const PART_WORDS = {
 };
 
 const NEW_FACTION: FactionDraft = { label: '', markerColor: '#4dd0e1', barColor: '#4dd0e1' };
+
+const UNTOUCHED: FactionEdits = { edits: {}, seen: {} };
+
+/** Nothing is kept of a form without changes. */
+function keepEdits(key: string, form: FactionEdits = UNTOUCHED) {
+  const { factionForms, setFactionForms } = useGalaxyUIStore.getState();
+  const { [key]: _, ...others } = factionForms.edited;
+  setFactionForms({
+    edited: Object.keys(form.edits).length ? { ...others, [key]: form } : others,
+  });
+}
 
 function factionId(name: string) {
   const slug = name
@@ -64,10 +71,10 @@ function FactionForm({
   onDelete?: () => void;
   onDone: () => void;
 }) {
-  // Only what was changed, and what each of those held when it was first touched. Everything else
-  // follows the shared faction.
-  const [edits, setEdits] = useState<Partial<FactionDraft>>({});
-  const [seen, setSeen] = useState<Partial<FactionDraft>>({});
+  // Only what was changed, kept until it is shared or cancelled. Everything else follows the shared
+  // faction.
+  const key = id ?? NEW_FACTION_ID;
+  const { edits, seen } = useGalaxyUIStore((s) => s.factionForms.edited[key]) ?? UNTOUCHED;
   const [asked, setAsked] = useState<{ to: 'share' | 'delete'; clash: string } | null>(null);
   const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
   const removalError = useFactionStore((s) => s.removalError);
@@ -91,8 +98,11 @@ function FactionForm({
 
   const edit = (part: keyof FactionDraft, value: string) => {
     const from = part in edits ? seen[part] : initial[part];
-    setEdits(({ [part]: _, ...rest }) => (value === from ? rest : { ...rest, [part]: value }));
-    setSeen({ ...seen, [part]: from });
+    const { [part]: _, ...rest } = edits;
+    keepEdits(key, {
+      edits: value === from ? rest : { ...rest, [part]: value },
+      seen: { ...seen, [part]: from },
+    });
     setAsked(null);
     setState('idle');
   };
@@ -230,19 +240,28 @@ function FactionForm({
 
 export function FactionManager() {
   const stats = useFactionStats();
-  const [open, setOpen] = useState<string | null>(null);
-  const close = () => setOpen(null);
+  const { open } = useGalaxyUIStore((s) => s.factionForms);
+  const setOpen = (id: string | null) => useGalaxyUIStore.getState().setFactionForms({ open: id });
+  const close = (id: string) => {
+    keepEdits(id);
+    // Sharing takes a moment, and another form can have been opened by then.
+    if (useGalaxyUIStore.getState().factionForms.open === id) setOpen(null);
+  };
   // The form goes when its faction does, so say why unless it was deleted here.
   const last = useRef<{ id: string; label: string } | null>(null);
   const deleting = useRef<string | null>(null);
   useEffect(() => {
     const now = stats.find((f) => f.id === open);
     if (now) last.current = now;
-    else if (open && last.current?.id === open) {
+    else if (open && open !== NEW_FACTION_ID) {
       if (deleting.current !== open) {
-        useGalaxyUIStore.getState().notify(`Someone else deleted ${last.current.label}`);
+        // It can have gone while the form was out of sight, and its name with it.
+        const label =
+          last.current?.id === open ? last.current.label : 'the faction you were editing';
+        useGalaxyUIStore.getState().notify(`Someone else deleted ${label}`);
       }
-      setOpen(null);
+      keepEdits(open);
+      useGalaxyUIStore.getState().setFactionForms({ open: null });
     }
   }, [stats, open]);
   return (
@@ -269,16 +288,16 @@ export function FactionManager() {
                 }}
                 builtin={f.isBuiltin}
                 onDelete={() => (deleting.current = f.id)}
-                onDone={close}
+                onDone={() => close(f.id)}
               />
             )}
           </li>
         ))}
       </ul>
-      {open === 'new' ? (
-        <FactionForm initial={NEW_FACTION} onDone={close} />
+      {open === NEW_FACTION_ID ? (
+        <FactionForm initial={NEW_FACTION} onDone={() => close(NEW_FACTION_ID)} />
       ) : (
-        <button type="button" className="p-button" onClick={() => setOpen('new')}>
+        <button type="button" className="p-button" onClick={() => setOpen(NEW_FACTION_ID)}>
           New faction
         </button>
       )}

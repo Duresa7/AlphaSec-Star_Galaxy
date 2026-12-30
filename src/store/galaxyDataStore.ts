@@ -1,4 +1,4 @@
-import { MapConflictError } from '@/data/mapConflict';
+import { MapConflictError, UnreadableListError } from '@/data/mapConflict';
 import { create } from 'zustand';
 import type {
   GalaxyDataStore,
@@ -14,7 +14,7 @@ import { starSystems, fleets } from '@/data/galaxyData';
 import {
   loadCustomSystems as loadFromSupabase,
   loadCustomFleets as loadFleetsFromSupabase,
-  findCreatedRow,
+  loadMapRow,
   insertCustomSystem,
   saveSystem,
   deleteCustomSystem as deleteSystemFromSupabase,
@@ -38,6 +38,7 @@ import {
 } from './mapHistory';
 import { shipTotal } from '@/utils/fleetComposition';
 import { clamp } from '@/utils/math';
+import { getSolePlanet } from '@/utils/places';
 import { logger } from '@/utils/logger';
 import { useGalaxySelectionStore } from './galaxySelectionStore';
 import { useGalaxyUIStore } from './galaxyUIStore';
@@ -140,12 +141,15 @@ function sameVersion(a: Value, b: Value) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function version(item: StarSystem | Fleet | undefined) {
-  return item?.stored?.updatedAt
+const comparable = (updatedAt: string | undefined) =>
+  updatedAt
     ?.replace(/(Z|[+]00(:00)?)$/, '')
     .replace(/(\.\d*?)0+$/, '$1')
     .replace(/\.$/, '');
-}
+
+const version = (item: StarSystem | Fleet | undefined) => comparable(item?.stored?.updatedAt);
+
+const isOlder = (next: string, last: string) => /^\d{4}-/.test(next) && next < last;
 
 const timeline: Target = { kind: 'timeline', id: 'current_year' };
 const history = new MapHistory();
@@ -342,6 +346,7 @@ function reconcile(draft: Draft, conflicts: MapConflict[]) {
 }
 
 function issue(change: PendingChange, error: unknown) {
+  if (error instanceof UnreadableListError) return error.message;
   const message =
     error && typeof error === 'object' && 'message' in error ? String(error.message) : '';
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
@@ -447,8 +452,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       const next = version(value);
       const last =
         version(previous as StarSystem | Fleet | undefined) ?? deletedVersions.get(keyOf(target));
-      if (next && last && ((next === last && !previous) || (/^\d{4}-/.test(next) && next < last)))
-        return;
+      if (next && last && ((next === last && !previous) || isOlder(next, last))) return;
     }
     remember(target, value);
     const draft = history.drafts().find((d) => matches(d, target));
@@ -485,6 +489,19 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     const item = settled(target);
     if (!from || !item || typeof item === 'number') return false;
     return item.position.x !== from.x || item.position.z !== from.z;
+  }
+
+  function takenBack(step: Target | undefined) {
+    if (!step) return;
+    const remaining = history.drafts().find((d) => matches(d, step));
+    if (!remaining) attempts.delete(keyOf(step));
+    else if (
+      remaining.before !== undefined &&
+      shared(step) !== undefined &&
+      get().conflicts.some((c) => matches(c, step) && !c.deleted)
+    )
+      history.rebase(step, shared(step));
+    publish(step, { writeError: null });
   }
 
   function editSystem(
@@ -657,6 +674,14 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     applyRemoteFleetUpsert: (fleet) => remote({ kind: 'fleet', id: fleet.id }, fleet),
     applyRemoteFleetDelete: (id) => remote({ kind: 'fleet', id }, undefined),
     applyRemoteYear: (year) => remote(timeline, year),
+    holdsVersion: (kind, id, updatedAt) => {
+      const target = { kind, id };
+      const next = comparable(updatedAt);
+      const last =
+        version(shared(target) as StarSystem | Fleet | undefined) ??
+        deletedVersions.get(keyOf(target));
+      return Boolean(next && last && (next === last || isOlder(next, last)));
+    },
 
     addCustomSystem: async (system) =>
       add('system', cloneSystem({ ...system, isCustom: true, stored: undefined })),
@@ -671,7 +696,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       if (!system || !planet) return;
       const { name: raw, ...stats } = updates;
       const name = system.isCustom && !_baseSystemsById.has(id) ? raw?.trim() : undefined;
-      const linked = system.planets.length === 1 && planet.name === system.name;
+      const linked = getSolePlanet(system) !== null;
       const fields = Object.keys(stats);
       if (name) fields.push('name');
       if (!fields.length) return;
@@ -696,8 +721,9 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       const name = raw.trim();
       const system = get().systems.find((s) => s.id === id);
       if (!name || !system?.isCustom || _baseSystemsById.has(id)) return;
-      if (system.planets.length === 1 && system.planets[0].name === system.name) {
-        get().updatePlanetStats(id, system.planets[0].id, { name });
+      const sole = getSolePlanet(system);
+      if (sole) {
+        get().updatePlanetStats(id, sole.id, { name });
       } else editSystem(id, ['name'], (s) => ({ ...s, name }), true);
     },
     previewCustomSystemPosition: (id, position) =>
@@ -749,18 +775,11 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     },
 
     undo: () => {
-      if (get().isWriting) return;
-      const step = history.undo();
-      if (!step) return;
-      const remaining = history.drafts().find((d) => matches(d, step));
-      if (!remaining) attempts.delete(keyOf(step));
-      else if (
-        remaining.before !== undefined &&
-        shared(step) !== undefined &&
-        get().conflicts.some((c) => matches(c, step) && !c.deleted)
-      )
-        history.rebase(step, shared(step));
-      publish(step, { writeError: null });
+      if (!get().isWriting) takenBack(history.undo());
+    },
+    canUndoDeletion: (deletion) => !get().isWriting && history.deleted(deletion),
+    undoDeletion: (deletion) => {
+      if (!get().isWriting) takenBack(history.undoDeletion(deletion));
     },
     revertChange: (kind, id) => {
       if (get().isWriting) return;
@@ -815,7 +834,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
           let inserting = false;
           try {
             if (attempts.has(key)) {
-              const row = await findCreatedRow(submitted.kind as 'system' | 'fleet', submitted.id);
+              const row = await loadMapRow(submitted.kind as 'system' | 'fleet', submitted.id);
               if (row && attempts.has(key)) remote(submitted, row);
               if (blocked()) continue;
               attempts.delete(key);

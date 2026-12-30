@@ -29,7 +29,7 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react';
-import type { Placement } from '@/types';
+import type { FleetDraft, Placement, PlanetDraft } from '@/types';
 import { useRole } from '@/hooks/useRole';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
@@ -37,9 +37,11 @@ import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { leadModel } from '@/utils/fleetComposition';
 import { TITLE, useAccount, useViewName } from '../core/account';
 import {
+  askToStartOver,
   cancelPlacing,
   canPlace,
   moveLabel,
+  isWorkedOn,
   newFleetDraft,
   newPlanetDraft,
   remove,
@@ -79,6 +81,7 @@ import { presetOf } from '../core/edits';
 import { FactionManager } from '../core/FactionManager';
 import { Dot, FactionSelect, PanelHeading, Stepper, TextField } from '../core/fields';
 import {
+  isEditingFactions,
   useFaction,
   useFactionStats,
   useInsets,
@@ -155,7 +158,9 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
   const setQuery = useGalaxyUIStore((s) => s.setSearchQuery);
   const key = resolved ? idOf(resolved) : '';
 
-  const [station, setStation] = useState<Station>(resolved ? 'target' : 'navigate');
+  const [station, setStation] = useState<Station>(() =>
+    admin && isEditingFactions() ? 'factions' : resolved ? 'target' : 'navigate',
+  );
   const [armed, setArmed] = useState(false);
 
   // Locking on to something brings its readout up. Losing it falls back to navigation.
@@ -167,9 +172,15 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
   }
 
   const go = (next: Station) => {
-    if (placement) cancelPlacing();
+    if (placement) cancelPlacing({ inSight: next === 'build' });
     if (next !== 'navigate') setQuery('');
     setStation(next);
+  };
+
+  /** Back to the form it came from, which still holds the design. */
+  const stopPlacing = () => {
+    if (placement?.kind !== 'move') setStation('build');
+    cancelPlacing({ inSight: true });
   };
 
   useInsets({ left: 0, right: 0, top: phone ? 60 : 56, bottom: phone ? 380 : DESK - 24 }, false);
@@ -196,7 +207,7 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
     },
     onEscape: () => {
       if (uiHidden) setUiHidden(false);
-      else if (placement) cancelPlacing();
+      else if (placement) stopPlacing();
       else if (useGalaxyUIStore.getState().searchQuery) setQuery('');
       else if (armed && station === 'target') setArmed(false);
       else if (closeUp) backToMap();
@@ -218,7 +229,7 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
 
   const readout = () => {
     if (load !== 'ready') return <NoSignal load={load} onRetry={onRetry} />;
-    if (placement) return <Placing placement={placement} />;
+    if (placement) return <Placing placement={placement} onCancel={stopPlacing} />;
     if (active === 'target' && resolved) {
       return <Target resolved={resolved} armed={armed && admin} onArm={setArmed} />;
     }
@@ -579,7 +590,7 @@ function Navigate() {
 }
 
 function Factions({ admin }: { admin: boolean }) {
-  const [managing, setManaging] = useState(false);
+  const [managing, setManaging] = useState(isEditingFactions);
   const stats = useFactionStats();
   const filters = useGalaxyUIStore((s) => s.factionFilters);
   const { toggleFactionFilter, showOnlyFaction, showAllFactions } = useGalaxyUIStore.getState();
@@ -769,15 +780,20 @@ function Action({
 /* ── Building ────────────────────────────────────────────── */
 
 function Build() {
-  const [kind, setKind] = useState<'planet' | 'fleet'>('planet');
-  const [planet, setPlanet] = useState(newPlanetDraft);
-  const [fleet, setFleet] = useState(newFleetDraft);
-  const setBuilder = useGalaxyUIStore((s) => s.setBuilder);
-  const draft = kind === 'planet' ? planet : fleet;
+  // Kept with the rest of the unfinished work, so it is here again after a look elsewhere.
+  const drafts = useGalaxyUIStore((s) => s.drafts);
+  const { setDrafts, setBuilder } = useGalaxyUIStore.getState();
+  const [empty] = useState(() => ({ planet: newPlanetDraft(), fleet: newFleetDraft() }));
+  const { kind } = drafts;
+  const planet = drafts.planet ?? empty.planet;
+  const fleet = drafts.fleet ?? empty.fleet;
+  const setPlanet = (next: PlanetDraft) => setDrafts({ planet: next });
+  const setFleet = (next: FleetDraft) => setDrafts({ fleet: next });
+  const thing = kind === 'planet' ? { kind, draft: planet } : { kind, draft: fleet };
+  const { draft } = thing;
   const ready = canPlace(draft);
   const steer = () => {
-    if (!ready) return;
-    startPlacing(kind === 'planet' ? { kind, draft: planet } : { kind, draft: fleet });
+    if (ready) startPlacing(thing);
   };
   return (
     <form
@@ -793,7 +809,7 @@ function Build() {
             type="button"
             className="con-key"
             aria-pressed={kind === 'planet'}
-            onClick={() => setKind('planet')}
+            onClick={() => setDrafts({ kind: 'planet' })}
           >
             Planet
           </button>
@@ -801,7 +817,7 @@ function Build() {
             type="button"
             className="con-key"
             aria-pressed={kind === 'fleet'}
-            onClick={() => setKind('fleet')}
+            onClick={() => setDrafts({ kind: 'fleet' })}
           >
             Fleet
           </button>
@@ -865,22 +881,21 @@ function Build() {
             {draft.name.trim() ? 'Add at least one ship.' : 'It needs a name first.'}
           </p>
         )}
-        <button
-          type="button"
-          className="con-key"
-          onClick={() =>
-            setBuilder(kind === 'planet' ? { kind, draft: planet } : { kind, draft: fleet })
-          }
-        >
+        <button type="button" className="con-key" onClick={() => setBuilder(thing)}>
           <SlidersHorizontal aria-hidden="true" />
           {kind === 'planet' ? 'Planet builder' : 'Fleet builder'}
         </button>
+        {isWorkedOn(thing) && (
+          <button type="button" className="p-link" onClick={() => askToStartOver(thing)}>
+            Start over
+          </button>
+        )}
       </Column>
     </form>
   );
 }
 
-function Placing({ placement }: { placement: Placement }) {
+function Placing({ placement, onCancel }: { placement: Placement; onCancel: () => void }) {
   const name = placement.kind === 'move' ? placement.name : placement.draft.name;
   return (
     <div className="con-notice" role="status">
@@ -892,12 +907,13 @@ function Placing({ placement }: { placement: Placement }) {
           className="con-key con-tall"
           data-lit=""
           autoFocus
+          data-autofocus
           onClick={() => void setDown()}
         >
           <Crosshair aria-hidden="true" />
           Set it down here
         </button>
-        <button type="button" className="con-key con-tall" onClick={cancelPlacing}>
+        <button type="button" className="con-key con-tall" onClick={onCancel}>
           Cancel
         </button>
       </div>

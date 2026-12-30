@@ -1,5 +1,17 @@
 import * as THREE from 'three';
-import type { Editing, Fleet, FleetDraft, Planet, PlanetDraft, Spot, StarSystem } from '@/types';
+import type {
+  Deletion,
+  Editing,
+  Fleet,
+  FleetDraft,
+  MapLook,
+  NewKind,
+  Placement,
+  Planet,
+  PlanetDraft,
+  Spot,
+  StarSystem,
+} from '@/types';
 import { DEFAULT_PLANET_APPEARANCE, PLANET_PRESETS, planetSurface } from '@/config/planetPresets';
 import { shipCatalog } from '@/data/shipCatalog';
 import { useFactionStore } from '@/store/factionStore';
@@ -78,17 +90,101 @@ export const newFleetDraft = (): FleetDraft => ({
 export const canPlace = (draft: PlanetDraft | FleetDraft) =>
   draft.name.trim() !== '' && (!('composition' in draft) || shipTotal(draft.composition, 0) > 0);
 
+type NewThing = Exclude<Placement, { kind: 'move' }>;
+
+/** Whether there is anything in a draft that someone would miss. */
+export function isWorkedOn(thing: NewThing) {
+  if (thing.kind === 'fleet') return !same(thing.draft, newFleetDraft());
+  const blank = newPlanetDraft();
+  const { seed } = thing.draft.appearance;
+  return !same(thing.draft, { ...blank, appearance: { ...blank.appearance, seed } });
+}
+
+function keep(thing: NewThing) {
+  const { setDrafts } = ui();
+  if (thing.kind === 'planet') setDrafts({ kind: 'planet', planet: thing.draft });
+  else setDrafts({ kind: 'fleet', fleet: thing.draft });
+}
+
+/** The planet or fleet that was being made, if any, and otherwise an empty one. */
+export function newThing(kind: NewKind): NewThing {
+  const { placement, drafts } = ui();
+  if (placement && placement.kind !== 'move' && placement.kind === kind) return placement;
+  return kind === 'planet'
+    ? { kind, draft: drafts.planet ?? newPlanetDraft() }
+    : { kind, draft: drafts.fleet ?? newFleetDraft() };
+}
+
+const labelOf = ({ kind, draft }: NewThing) => draft.name.trim() || `Your ${kind}`;
+
+function mentionKept(thing: NewThing) {
+  if (isWorkedOn(thing)) {
+    ui().notify(`${labelOf(thing)} is kept for when you add a ${thing.kind} again`);
+  }
+}
+
+/** Empties a draft, wherever it is being worked on. */
+export function askToStartOver(thing: NewThing) {
+  ui().setQuestion({
+    title: 'Throw this design away?',
+    body: `You start again with an empty ${thing.kind}.`,
+    confirm: 'Throw away',
+    onConfirm: () => {
+      const { placement, setPlacement } = ui();
+      const empty: NewThing =
+        thing.kind === 'planet'
+          ? { kind: 'planet', draft: newPlanetDraft() }
+          : { kind: 'fleet', draft: newFleetDraft() };
+      keep(empty);
+      if (placement?.kind === thing.kind) setPlacement(empty);
+    },
+  });
+}
+
+/** Everything that is half made and would be lost with this page, by name. */
+export function unfinishedWork(): string[] {
+  const { placement, builder, drafts, factionForms } = ui();
+  const things: NewThing[] = [];
+  for (const kind of ['planet', 'fleet'] as const) {
+    if (drafts[kind] || placement?.kind === kind) things.push(newThing(kind));
+  }
+  const names = things.filter(isWorkedOn).map(labelOf);
+  if (builder?.editing) {
+    if (!same(builder.editing.start, builder.draft)) names.push(builder.editing.start.name);
+  } else if (builder && isWorkedOn(builder)) names.push(labelOf(builder));
+  const { getFactionById } = useFactionStore.getState();
+  for (const [id, { edits }] of Object.entries(factionForms.edited)) {
+    const faction = getFactionById(id);
+    if (faction || id === NEW_FACTION_ID) {
+      names.push(edits.label?.trim() || faction?.label || 'Your faction');
+    }
+  }
+  return [...new Set(names)];
+}
+
+/** The form of a faction that does not exist yet. */
+export const NEW_FACTION_ID = 'new';
+
 /** Placing happens on the galaxy map, so starting from a close-up goes back up there first. */
-export function startPlacing(
-  placement: NonNullable<ReturnType<typeof ui>['placement']>,
-  spot: Spot | null = null,
-) {
+export function startPlacing(placement: Placement, spot: Spot | null = null) {
+  // Whatever was being placed until now can be taken up again.
+  const before = ui().placement;
+  if (before && before.kind !== 'move') keep(before);
   if (placement.kind !== 'move') clearSelection();
   landing.point = spot;
   ui().setPlacement(placement);
+  // By now a message that something is kept has done its work, and on a phone it covers the name.
+  if (!ui().toast?.undo) ui().dismissToast();
 }
 
-export const cancelPlacing = () => ui().setPlacement(null);
+/** Stops placing. What was being placed is kept, and said to be unless it stays in sight. */
+export function cancelPlacing({ inSight = false } = {}) {
+  const { placement, setPlacement } = ui();
+  setPlacement(null);
+  if (!placement || placement.kind === 'move') return;
+  keep(placement);
+  if (!inSight) mentionKept(placement);
+}
 
 export function startMoving(resolved: Resolved) {
   const target = resolved.kind === 'fleet' ? 'fleet' : 'system';
@@ -174,6 +270,7 @@ export async function setDown() {
       : await addFleet(placement.draft, spot);
   // When it is refused, the store says why and the draft goes back to being placed.
   if (!added) ui().setPlacement(placement);
+  else ui().setDrafts(placement.kind === 'planet' ? { planet: null } : { fleet: null });
 }
 
 /* ── The full builders ───────────────────────────────────── */
@@ -398,17 +495,17 @@ export const wholeSystem = (resolved: Resolved) =>
 export const moveLabel = (resolved: Resolved) =>
   resolved.kind === 'planet' && wholeSystem(resolved) ? 'Move the system' : 'Move';
 
-function deleted(name: string) {
+function deleted(kind: MarkerKind, id: string, name: string) {
   clearSelection();
   // Nothing is shared before Save, so this can be undone.
-  ui().notify(`${name} deleted`, true);
+  ui().notify(`${name} deleted`, { kind, id });
 }
 
 export function remove(resolved: Resolved) {
   if (!isCustom(resolved)) return;
   if (resolved.kind === 'fleet') {
     void data().removeCustomFleet(resolved.fleet.id);
-    deleted(resolved.fleet.name);
+    deleted('fleet', resolved.fleet.id, resolved.fleet.name);
     return;
   }
   // A menu can have been open for a while, so this goes by the system as it is now.
@@ -420,7 +517,7 @@ export function remove(resolved: Resolved) {
 
 function removeSystem(system: StarSystem) {
   void data().removeCustomSystem(system.id);
-  deleted(placeName(system));
+  deleted('system', system.id, placeName(system));
 }
 
 const planetList = ({ planets }: StarSystem) => listOf(planets.map((p) => p.name));
@@ -448,6 +545,36 @@ export function undo() {
   ui().dismissToast();
 }
 
+/** Takes back the deletion a message is about, and nothing that was done since. */
+export function undoDeletion(deletion: Deletion) {
+  data().undoDeletion(deletion);
+  ui().dismissToast();
+}
+
+/** Changes the interface. Half-made things that the other one does not show are mentioned. */
+export function switchLook(look: MapLook) {
+  const { setLook, placement, drafts } = ui();
+  setLook(look);
+  if (placement) return;
+  const kinds: NewKind[] = drafts.kind === 'planet' ? ['planet', 'fleet'] : ['fleet', 'planet'];
+  const kept = kinds.map(newThing).find(isWorkedOn);
+  if (kept) mentionKept(kept);
+}
+
+/** Another page takes over. What is half made waits here until the map is opened again. */
+export function leaveMap() {
+  cancelPlacing({ inSight: true });
+  const { builder } = ui();
+  if (builder && !builder.editing) keep(builder);
+  const start = builder?.editing?.start;
+  useGalaxyUIStore.setState({
+    // Changes to something that exists have no other place to wait than their builder.
+    builder: start && !same(start, builder?.draft) ? builder : null,
+    question: null,
+    toast: null,
+  });
+}
+
 export function askToDiscard() {
   const { pendingChanges } = data();
   ui().setQuestion({
@@ -461,11 +588,20 @@ export function askToDiscard() {
 /** Leaving the account with unsaved work asks first. */
 export function askToSignOut(signOut: () => Promise<unknown>) {
   const { pendingChanges, hasPendingChanges } = data();
-  if (!hasPendingChanges) return void signOut();
+  const unfinished = unfinishedWork();
+  if (!hasPendingChanges && !unfinished.length) return void signOut();
+  const lost = [
+    ...(hasPendingChanges ? [`${count(pendingChanges.length, 'change')} on the map`] : []),
+    ...unfinished,
+  ];
   ui().setQuestion({
     title: 'Sign out without saving?',
-    body: `${count(pendingChanges.length, 'change')} on the map would be lost.`,
+    body: `${listOf(lost)} would be lost.`,
     confirm: 'Discard and sign out',
-    onConfirm: () => void data().discardAllChanges().then(signOut),
+    onConfirm: () => {
+      const { drafts, factionForms } = useGalaxyUIStore.getInitialState();
+      useGalaxyUIStore.setState({ drafts, factionForms, placement: null, builder: null });
+      void data().discardAllChanges().then(signOut);
+    },
   });
 }

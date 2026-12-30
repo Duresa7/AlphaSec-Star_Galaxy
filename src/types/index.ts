@@ -72,7 +72,12 @@ export interface Planet {
   appearance?: PlanetAppearance;
 }
 export interface StarSystem {
-  stored?: { createdBy?: string | null; updatedAt: string; planets: readonly object[] };
+  /** The row as it was read, for saving over it. `planets` is unchecked, and can be anything. */
+  stored?: {
+    createdBy?: string | null;
+    updatedAt: string;
+    planets: readonly unknown[] | null | undefined;
+  };
   id: string;
   name: string;
   position: THREE.Vector3;
@@ -96,7 +101,7 @@ export type GalaxyRegion =
   | 'outer_rim'
   | 'unknown_regions';
 export interface Fleet {
-  stored?: { createdBy?: string | null; updatedAt: string };
+  stored?: { createdBy?: string | null; updatedAt: string; composition?: unknown };
   id: string;
   name: string;
   faction: Faction;
@@ -291,6 +296,30 @@ export interface MapQuestion {
   onConfirm: () => void;
 }
 
+export type NewKind = 'planet' | 'fleet';
+
+/** New planets and fleets that are not on the map yet, kept until they are placed or thrown away. */
+export interface NewDrafts {
+  /** Which of the two was worked on last. */
+  kind: NewKind;
+  planet: PlanetDraft | null;
+  fleet: FleetDraft | null;
+}
+
+export type FactionDraft = Pick<FactionConfig, 'label' | 'markerColor' | 'barColor'>;
+
+/** What was changed in a faction's form, and what each of those held when it was first touched. */
+export interface FactionEdits {
+  edits: Partial<FactionDraft>;
+  seen: Partial<FactionDraft>;
+}
+
+/** Faction forms by faction, kept until they are shared or cancelled. */
+export interface FactionForms {
+  open: string | null;
+  edited: Record<string, FactionEdits>;
+}
+
 export type MapLook = 'modern' | 'console';
 
 export interface GalaxyUIStore {
@@ -323,8 +352,13 @@ export interface GalaxyUIStore {
   setBuilder: (builder: OpenBuilder | null) => void;
   question: MapQuestion | null;
   setQuestion: (question: MapQuestion | null) => void;
-  toast: { id: number; message: string; undo: boolean } | null;
-  notify: (message: string, undo?: boolean) => void;
+  drafts: NewDrafts;
+  setDrafts: (drafts: Partial<NewDrafts>) => void;
+  factionForms: FactionForms;
+  setFactionForms: (forms: Partial<FactionForms>) => void;
+  /** `undo` is the deletion that the message offers to take back. */
+  toast: { id: number; message: string; undo: Deletion | null } | null;
+  notify: (message: string, undo?: Deletion) => void;
   dismissToast: () => void;
 }
 
@@ -345,6 +379,9 @@ export interface PendingChange {
   fields: string[];
 }
 
+/** Something on the map that was deleted here and not saved yet. */
+export type Deletion = Pick<PendingChange, 'kind' | 'id'>;
+
 /** A place on the map, seen from above. */
 export type Spot = { x: number; z: number };
 
@@ -352,6 +389,9 @@ export interface GalaxyDataStore {
   pendingChanges: PendingChange[];
   canUndo: boolean;
   undo: () => void;
+  /** Whether this deletion is still here to take back, whatever else was changed since. */
+  canUndoDeletion: (deletion: Deletion) => boolean;
+  undoDeletion: (deletion: Deletion) => void;
   revertChange: (kind: PendingChange['kind'], id: string) => void;
   renameCustomSystem: (id: string, name: string) => void;
   conflicts: MapConflict[];
@@ -375,6 +415,8 @@ export interface GalaxyDataStore {
   applyRemoteFleetUpsert: (fleet: Fleet) => void;
   applyRemoteFleetDelete: (id: string) => void;
   applyRemoteYear: (year: number) => void;
+  /** Whether this version of a shared item, or a newer one, has already arrived. */
+  holdsVersion: (kind: 'system' | 'fleet', id: string, updatedAt: string | undefined) => boolean;
   updatePlanetStats: (
     systemId: string,
     planetId: string,

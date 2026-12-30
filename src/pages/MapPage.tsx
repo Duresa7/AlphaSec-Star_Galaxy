@@ -6,6 +6,7 @@ import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { GalaxyLoading } from '@/components/map/GalaxyLoading';
 import { MapScene } from '@/components/map/scene/MapScene';
 import { TITLE } from '@/components/map/core/account';
+import { leaveMap } from '@/components/map/core/actions';
 import { QuestionHost, ToastHost } from '@/components/map/core/overlays';
 import { clearSelection, useCloseUp, useResolved } from '@/components/map/core/selection';
 import { startOver } from '@/components/map/scene/mapView';
@@ -100,12 +101,8 @@ export function MapPage() {
     if (lost) clearSelection();
   }, [lost]);
 
-  // Half-finished work on the map itself does not follow someone to another page.
-  useEffect(
-    () => () =>
-      useGalaxyUIStore.setState({ placement: null, builder: null, question: null, toast: null }),
-    [],
-  );
+  // Half-finished work does not follow someone to another page. It waits here.
+  useEffect(() => leaveMap, []);
 
   return (
     <div className={`map-root ${LOOK_CLASS[look]}`}>
@@ -126,7 +123,9 @@ export function MapPage() {
       </Suspense>
       <ToastHost />
       <Suspense fallback={null}>
-        <AnimatePresence>{builder && <Builder key="builder" builder={builder} />}</AnimatePresence>
+        <AnimatePresence>
+          {builder && load === 'ready' && <Builder key="builder" builder={builder} />}
+        </AnimatePresence>
       </Suspense>
       <QuestionHost />
       <AnimatePresence>

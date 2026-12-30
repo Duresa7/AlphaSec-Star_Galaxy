@@ -1,5 +1,6 @@
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
+import { unfinishedWork } from './actions';
 
 let watching = false;
 
@@ -14,7 +15,8 @@ export function warnAboutUnsavedChanges() {
     // Text still being typed is only handed over when its field is left.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     const { builder, placement } = useGalaxyUIStore.getState();
-    if (useGalaxyDataStore.getState().hasPendingChanges || builder || placement) {
+    const { hasPendingChanges } = useGalaxyDataStore.getState();
+    if (hasPendingChanges || builder || placement || unfinishedWork().length) {
       event.preventDefault();
     }
   });

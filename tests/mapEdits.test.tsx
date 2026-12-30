@@ -173,7 +173,7 @@ beforeEach(async () => {
   await data().discardAllChanges();
   useGalaxyDataStore.setState({ isLoading: false, loadError: null, conflicts: [] });
   useGalaxySelectionStore.getState().setSelectedSystem(null);
-  useGalaxyUIStore.setState({ builder: null, placement: null, question: null, toast: null });
+  useGalaxyUIStore.setState(useGalaxyUIStore.getInitialState(), true);
   await useFactionStore.getState().initializeFactions();
   theirFleet();
   theirSystem();

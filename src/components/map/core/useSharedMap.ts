@@ -1,42 +1,95 @@
 import { useEffect } from 'react';
 import type { RealtimePostgresChangesPayload } from '@supabase/supabase-js';
-import { dbToFleet, dbToSystem, type DbFleet, type DbSystem } from '@/data/supabaseStorage';
+import {
+  dbToFleet,
+  dbToSystem,
+  isWholeFleet,
+  isWholeSystem,
+  loadSetting,
+  type DbFleet,
+  type DbSystem,
+} from '@/data/supabaseStorage';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { useFactionStore } from '@/store/factionStore';
 import { LOAD_ERROR, useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { logger } from '@/utils/logger';
+import { refetch, stopFetching, type MarkerKind } from './refetch';
 
 const FACTION_REFRESH_MS = 300;
 
 // The changed row is applied straight from the realtime payload rather than refetched. A full
 // reload costs ~247kB per save per connected client, the pattern most likely to burn through the
-// free tier.
+// free tier. Only a message that does not hold the whole row fetches it, and that row alone.
 function onSystemChange(payload: RealtimePostgresChangesPayload<DbSystem>) {
-  const store = useGalaxyDataStore.getState();
-  if (payload.eventType === 'DELETE') {
-    const { id } = payload.old;
-    if (id) mentionDeletion('system', id);
-    if (id) store.applyRemoteSystemDelete(id);
-  } else store.applyRemoteSystemUpsert(dbToSystem(payload.new));
+  if (payload.eventType === 'DELETE') return onDelete('system', payload.old.id);
+  const row = payload.new;
+  if (isComplete(payload) && isWholeSystem(row)) {
+    useGalaxyDataStore.getState().applyRemoteSystemUpsert(dbToSystem(row));
+  } else fetchRow('system', row);
 }
 
 function onFleetChange(payload: RealtimePostgresChangesPayload<DbFleet>) {
-  const store = useGalaxyDataStore.getState();
-  if (payload.eventType === 'DELETE') {
-    const { id } = payload.old;
-    if (id) mentionDeletion('fleet', id);
-    if (id) store.applyRemoteFleetDelete(id);
-  } else store.applyRemoteFleetUpsert(dbToFleet(payload.new));
+  if (payload.eventType === 'DELETE') return onDelete('fleet', payload.old.id);
+  const row = payload.new;
+  if (isComplete(payload) && isWholeFleet(row)) {
+    useGalaxyDataStore.getState().applyRemoteFleetUpsert(dbToFleet(row));
+  } else fetchRow('fleet', row);
 }
 
-function onSettingChange(payload: RealtimePostgresChangesPayload<{ key: string; value: unknown }>) {
-  if (payload.eventType === 'DELETE') return;
-  const { key, value } = payload.new;
-  if (key === 'current_year' && typeof value === 'number') {
-    useGalaxyDataStore.getState().applyRemoteYear(value);
-  }
+const isComplete = ({ errors }: { errors?: string[] | null }) => !errors?.length;
+
+function onDelete(kind: MarkerKind, id: string | undefined) {
+  if (!id) return;
+  // A read that is still under way may have seen the row just before it went.
+  stopFetching(kind, id);
+  applyDelete(kind, id);
+}
+
+function applyDelete(kind: MarkerKind, id: string) {
+  const store = useGalaxyDataStore.getState();
+  mentionDeletion(kind, id);
+  if (kind === 'system') store.applyRemoteSystemDelete(id);
+  else store.applyRemoteFleetDelete(id);
+}
+
+function fetchRow(kind: MarkerKind, { id, updated_at }: { id?: string; updated_at?: string }) {
+  if (!id) return logger.error(`A live ${kind} message does not say which row it is about.`);
+  // Mostly the echo of this person's own save, whose answer already brought the whole row.
+  if (useGalaxyDataStore.getState().holdsVersion(kind, id, updated_at)) return;
+  void refetch(kind, id, {
+    // Versions decide, so a newer message that came first is not replaced by an older read.
+    onRow: (item) => {
+      const store = useGalaxyDataStore.getState();
+      if (!item) applyDelete(kind, id);
+      else if ('planets' in item) store.applyRemoteSystemUpsert(item);
+      else store.applyRemoteFleetUpsert(item);
+    },
+    onFailure: lostTouch,
+  });
+}
+
+/** What is on screen may be out of date, so saving stops until the map has been loaded again. */
+function lostTouch(error: unknown) {
+  logger.error('Failed to keep the shared map up to date:', error);
+  useGalaxyDataStore.setState({ loadError: LOAD_ERROR });
+}
+
+let yearMessages = 0;
+
+function onSettingChange(
+  payload: RealtimePostgresChangesPayload<{ key: string; value?: unknown }>,
+) {
+  if (payload.eventType === 'DELETE' || payload.new.key !== 'current_year') return;
+  const message = ++yearMessages;
+  const apply = (year: unknown) => {
+    if (typeof year === 'number' && message === yearMessages) {
+      useGalaxyDataStore.getState().applyRemoteYear(year);
+    }
+  };
+  if (isComplete(payload) && payload.new.value !== undefined) apply(payload.new.value);
+  else loadSetting('current_year').then(apply, lostTouch);
 }
 
 // Without the current factions the map cannot be trusted, so this fails like the rest of it.
@@ -44,13 +97,12 @@ async function refreshFactions() {
   try {
     await useFactionStore.getState().initializeFactions();
   } catch (error) {
-    logger.error('Failed to refresh factions:', error);
-    useGalaxyDataStore.setState({ loadError: LOAD_ERROR });
+    lostTouch(error);
   }
 }
 
 /** Says why something this person was working on disappeared. */
-function mentionDeletion(kind: 'system' | 'fleet', id: string) {
+function mentionDeletion(kind: MarkerKind, id: string) {
   const { pendingChanges, systems, fleets } = useGalaxyDataStore.getState();
   // With unsaved changes on it, the save bar says so instead.
   if (pendingChanges.some((c) => c.kind === kind && c.id === id)) return;
@@ -83,6 +135,8 @@ export function useSharedMap() {
       .subscribe();
     return () => {
       window.clearTimeout(refresh);
+      stopFetching();
+      yearMessages++;
       void supabase.removeChannel(channel);
     };
   }, []);

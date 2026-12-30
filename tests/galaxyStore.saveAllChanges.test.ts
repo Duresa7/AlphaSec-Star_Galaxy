@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   loadFactions: vi.fn<() => Promise<FactionConfig[]>>(async () => []),
   loadCustomSystems: vi.fn<() => Promise<StarSystem[]>>(async () => []),
   loadCustomFleets: vi.fn<() => Promise<Fleet[]>>(async () => []),
-  findCreatedRow: vi.fn<() => Promise<StarSystem | Fleet | null>>(async () => null),
+  loadMapRow: vi.fn<() => Promise<StarSystem | Fleet | null>>(async () => null),
   insertCustomSystem: vi.fn(async (item: StarSystem) => item),
   saveSystem: vi.fn(async (item: StarSystem) => item),
   deleteCustomSystem: vi.fn(async () => {}),
@@ -30,7 +30,7 @@ vi.mock('@/data/supabaseStorage', () => ({
   deleteFactionFromDb: mocks.deleteFactionFromDb,
   loadCustomSystems: mocks.loadCustomSystems,
   loadCustomFleets: mocks.loadCustomFleets,
-  findCreatedRow: mocks.findCreatedRow,
+  loadMapRow: mocks.loadMapRow,
   insertCustomSystem: mocks.insertCustomSystem,
   saveSystem: mocks.saveSystem,
   deleteCustomSystem: mocks.deleteCustomSystem,
@@ -101,7 +101,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     await useGalaxyDataStore.getState().discardAllChanges();
     vi.clearAllMocks();
     useFactionStore.setState(useFactionStore.getInitialState());
-    mocks.findCreatedRow.mockReset();
+    mocks.loadMapRow.mockReset();
     mocks.loadCustomSystems.mockReset();
     mocks.loadCustomFleets.mockReset();
     mocks.loadSetting.mockReset();
@@ -517,7 +517,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
       get().updateFleetStats(newFleet.id, { commander: 'Later' });
       await saving;
       if (order === 'after') get().applyRemoteFleetUpsert(saved);
-      if (order === 'retry') mocks.findCreatedRow.mockResolvedValueOnce(saved);
+      if (order === 'retry') mocks.loadMapRow.mockResolvedValueOnce(saved);
       await get().saveAllChanges();
       expect(mocks.insertCustomFleet).toHaveBeenCalledTimes(1);
       expect(mocks.saveFleet).toHaveBeenCalledWith(
@@ -771,7 +771,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     await get().addCustomSystem(newWorld);
     mocks.insertCustomSystem.mockRejectedValueOnce(new Error('lost'));
     await get().saveAllChanges();
-    mocks.findCreatedRow.mockRejectedValueOnce(new Error('read failed'));
+    mocks.loadMapRow.mockRejectedValueOnce(new Error('read failed'));
     await get().saveAllChanges();
     expect(mocks.insertCustomSystem).toHaveBeenCalledTimes(1);
     expect(get().pendingChanges[0].change).toBe('created');

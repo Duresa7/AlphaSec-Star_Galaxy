@@ -26,19 +26,37 @@ $$;
 
 -- Lock newly referenced factions like a foreign key. Concurrent assignments
 -- either precede the transfer or fail. Leave unrelated legacy IDs alone.
+--
+-- An upsert runs this as an insert first, even for a row that exists. What the stored row already
+-- names passes there, or one legacy ID would refuse the whole batch. The lock keeps that row until
+-- the upsert reaches it, where this runs again as an update against its latest version.
 create function app_private.check_map_factions()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare
+  stored_faction text;
+  stored_planets jsonb;
   refs text[];
   ref text;
 begin
   if tg_table_name = 'custom_fleets' then
-    if tg_op = 'UPDATE' and new.faction = old.faction then return new; end if;
+    if tg_op = 'UPDATE' then
+      stored_faction := old.faction;
+    else
+      select faction into stored_faction from public.custom_fleets
+        where id = new.id for key share;
+    end if;
+    if new.faction = stored_faction then return new; end if;
     refs := array[new.faction];
   else
+    if tg_op = 'UPDATE' then
+      stored_planets := old.planets;
+    else
+      select planets into stored_planets from public.custom_systems
+        where id = new.id for key share;
+    end if;
     refs := array(
       select app_private.planet_faction_ids(new.planets)
-      except select app_private.planet_faction_ids(old.planets)
+      except select app_private.planet_faction_ids(stored_planets)
     );
   end if;
   foreach ref in array refs loop

@@ -46,6 +46,11 @@ beforeAll(async () => {
     insert into custom_factions(id,label,marker_color,bar_color) values ('former','Former','red','red');
     insert into custom_systems(id,name,planets) values ('one','One','[{"faction":"former","legacy":42},{"faction":"neutral","factionControl":{"former":25,"neutral":10,"other":65}}]');
     insert into custom_fleets(id,name,faction) values ('two','Two','former');
+    insert into custom_systems(id,name,planets) values
+      ('legacy','Legacy','[{"faction":"gone","factionControl":{"gone":60,"neutral":40}}]'),
+      ('beside','Beside','[]');
+    insert into custom_fleets(id,name,faction) values
+      ('legacy','Legacy','gone'),('beside','Beside','neutral');
     delete from custom_factions where id='contested';
   `);
   for (const file of readdirSync(dir).sort()) {
@@ -62,7 +67,7 @@ it('blocks standalone faction deletes and transfers only the removed faction and
   );
   await expect(db.query("select delete_faction_and_reassign('neutral')")).rejects.toThrow();
   await db.query("select delete_faction_and_reassign('former')");
-  expect((await db.query('select planets from custom_systems')).rows).toEqual([
+  expect((await db.query("select planets from custom_systems where id='one'")).rows).toEqual([
     {
       planets: [
         { faction: 'neutral', legacy: 42 },
@@ -70,7 +75,7 @@ it('blocks standalone faction deletes and transfers only the removed faction and
       ],
     },
   ]);
-  expect((await db.query('select faction from custom_fleets')).rows).toEqual([
+  expect((await db.query("select faction from custom_fleets where id='two'")).rows).toEqual([
     { faction: 'neutral' },
   ]);
   expect((await db.query("select id from custom_factions where id='former'")).rows).toEqual([]);
@@ -100,6 +105,58 @@ it('rolls faction removal back on a failed transfer and rejects stale system ass
       `insert into custom_systems(id,name,planets) values ('stale','Stale','[{"factionControl":{"missing":100}}]')`,
     ),
   ).rejects.toThrow(/no longer exists/);
+});
+
+/** What the app sent before it saved only changed columns: every column of every changed row. */
+const upsertSystems = (rows: string) =>
+  `insert into custom_systems(id,name,position_x,planets) values ${rows} on conflict (id) do update
+   set name=excluded.name, position_x=excluded.position_x, planets=excluded.planets`;
+const upsertFleets = (rows: string) =>
+  `insert into custom_fleets(id,name,faction,position_x) values ${rows} on conflict (id) do update
+   set name=excluded.name, faction=excluded.faction, position_x=excluded.position_x`;
+const LEGACY = '[{"faction":"gone","factionControl":{"gone":60,"neutral":40}}]';
+
+it('lets whole rows through that already named a faction without a row', async () => {
+  await db.query(upsertSystems(`('legacy','Legacy',7,'${LEGACY}'),('beside','Beside',7,'[]')`));
+  await db.query(upsertFleets("('legacy','Legacy','gone',7),('beside','Beside','neutral',7)"));
+  for (const table of ['custom_systems', 'custom_fleets']) {
+    const query = `select position_x from ${table} where id in ('legacy','beside')`;
+    expect((await db.query(query)).rows).toEqual([{ position_x: 7 }, { position_x: 7 }]);
+  }
+});
+
+it('still refuses a missing faction that the stored row did not name', async () => {
+  const gone = /no longer exists/;
+  const planets = (faction: string) => `[{"faction":"gone"},{"faction":"${faction}"}]`;
+  await expect(
+    db.query(upsertSystems(`('legacy','Legacy',8,'${planets('other')}')`)),
+  ).rejects.toThrow(gone);
+  await expect(db.query(upsertFleets("('legacy','Legacy','other',8)"))).rejects.toThrow(gone);
+  // The row that does name it is another one.
+  await expect(
+    db.query(upsertSystems(`('beside','Beside',8,'${planets('neutral')}')`)),
+  ).rejects.toThrow(gone);
+  await expect(db.query(upsertFleets("('beside','Beside','gone',8)"))).rejects.toThrow(gone);
+  // A new row has nothing stored to go by.
+  await expect(
+    db.query(upsertSystems(`('fresh','Fresh',8,'${planets('neutral')}')`)),
+  ).rejects.toThrow(gone);
+  await expect(db.query(upsertFleets("('fresh','Fresh','gone',8)"))).rejects.toThrow(gone);
+});
+
+it('does not bring a deleted faction back through a whole row from an old tab', async () => {
+  await db.exec(`
+    insert into custom_factions(id,label,marker_color,bar_color) values ('brief','Brief','red','red');
+    insert into custom_systems(id,name,planets) values ('held','Held','[{"faction":"brief"}]');
+    insert into custom_fleets(id,name,faction) values ('held','Held','brief');
+  `);
+  await db.query("select delete_faction_and_reassign('brief')");
+  await expect(
+    db.query(upsertSystems(`('held','Held',9,'[{"faction":"brief"}]')`)),
+  ).rejects.toThrow(/no longer exists/);
+  await expect(db.query(upsertFleets("('held','Held','brief',9)"))).rejects.toThrow(
+    /no longer exists/,
+  );
 });
 
 it('redacts existing email changes through the RPC and table, retaining the original for bossman', async () => {
