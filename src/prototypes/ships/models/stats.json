@@ -8,8 +8,8 @@
     "bytes": 3461732
   },
   "full/republic_frigate": {
-    "triangles": 86126,
-    "bytes": 3650448
+    "triangles": 86249,
+    "bytes": 3679240
   },
   "full/sith_dreadnought": {
     "triangles": 115942,
@@ -36,8 +36,8 @@
     "bytes": 751128
   },
   "light/republic_frigate": {
-    "triangles": 22592,
-    "bytes": 924628
+    "triangles": 23668,
+    "bytes": 950512
   },
   "light/sith_dreadnought": {
     "triangles": 24364,

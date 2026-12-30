@@ -9,8 +9,8 @@ import math
 
 import numpy as np
 
-from kit import COAT, MECH, SECOND, Ship, V, newell, poly_area, unit
-from plating import Face, Patch, drum, edge, face, inside, ledge, loft, panel, plated, rails, shrink, slab, trench, wheel
+from kit import COAT, MECH, PLATE, SECOND, Ship, V, newell, poly_area, unit
+from plating import Face, Patch, dress, drum, edge, face, inside, ledge, loft, panel, plated, rails, shrink, slab, trench, wheel
 
 CREAM = "A1"
 HUB = V(0, 0.342, 0)
@@ -21,6 +21,7 @@ LOW, LOW_Z = ((0.036, 0.414), (0.024, 0.378)), -0.240
 # the glazed slot across the blade: distance out from the fold, then the height of its middle
 SLOT = ((0.0, -0.0040), (0.30, -0.0040), (0.58, 0.0070), (1.0, 0.0070))
 SLOT_H = 0.0062
+PALE = (0.87, 0.965)  # where the red stops above the lower tip, and the cream foot below it
 # barrels from the neck aft: front, back, half width there, top and bottom
 BARRELS = ((0.312, 0.256, 0.047, 0.045, 0.045, -0.040), (0.264, 0.126, 0.061, 0.056, 0.0620, -0.043), (0.138, -0.016, 0.0675, 0.0615, 0.0650, -0.045),
            (-0.002, -0.176, 0.0725, 0.0670, 0.0645, -0.045), (-0.162, -0.412, 0.0780, 0.0770, 0.0600, -0.040))
@@ -70,13 +71,17 @@ def blade(s):
         q = q if newell(np.array(q))[1] > 0 else q[::-1]
         with s.painted():  # red front, three great plates with a narrow recess beside the fold
             f = Face(s, q, along=(0, 0, 1))
-            marks = (0.36, 0.68) if sg > 0 else (0.42, 0.80)
+            marks = (0.36, 0.68) if sg > 0 else (0.42, PALE[0])
             f.cut(*[(front(-0.1, m), front(1.1, m + 0.015)) for m in marks])
             f.cut((front(0.36, 0.0), front(0.36, marks[0] + 0.004)), (front(0.40, marks[1] + 0.006), front(0.40, 1.02)))
+            if sg < 0:
+                f.cut((front(-0.1, PALE[1]), front(1.1, PALE[1])))
             f.divide(0.17, (0,))
             f.base()
             for c in f.pieces:
-                red_plate(s, f, c)
+                m = f.lift(c.mean(0))[0][2] / z1
+                with s.painted(COAT if sg > 0 or m < PALE[0] else PLATE if m < PALE[1] else CREAM):
+                    red_plate(s, f, c)
         # cream panels, taken from another ship's stores
         if not s.light:
             with s.painted(CREAM):
@@ -87,20 +92,33 @@ def blade(s):
         side = np.array([e0 + V(0, 0, sg * 0.013), a0, a1, e1])
         side = side if newell(side)[0] > 0 else side[::-1]
         g = Patch(s, side, along=(0, 0, 1))
-        for m in (0.34, 0.56, 0.80):
+        at = lambda t, z: (e0 * (1 - t) + a0 * t) * (1 - z / z1) + (e1 * (1 - t) + a1 * t) * (z / z1)
+        # the red runs on round the corner, meets the hub and ends on this line: (share of the side, height)
+        line = ((0.60, 0.012), (0.60, 0.063), (0.56, 0.250)) if sg > 0 else ((0.50, -0.012), (0.50, -0.050), (0.36, -0.066), (0.75, PALE[0] * LOW_Z), (0.75, LOW_Z))
+        for z in ((0.063,) if sg > 0 else (-0.050, -0.066, PALE[0] * LOW_Z, PALE[1] * LOW_Z)):
+            g.cut((at(0.0, z), at(1.0, z)))
+        for (t0, h0), (t1, h1) in zip(line, line[1:]):
+            g.cut((at(t0, h0), at(t1, h1)))
+        for m in (0.56, 0.80) if sg > 0 else (0.52,):
             g.cut((e0 + (e1 - e0) * m, a0 + (a1 - a0) * m))
-        g.cut(((e0 + a0) / 2 + V(0.0, 0.012, 0), (e1 + a1) / 2))
-        plated(s, g, size=0.09, busy=1.5)
-        # red arc laid round the leading side of the hub, where grey meets the blade
-        span = 0.21, 1.02
+        g.divide(0.10)
+        g.base()
+        for c in g.pieces:
+            p = g.lift(c.mean(0))[0]
+            e, a, m = e0[1] + (e1 - e0)[1] * p[2] / z1, a0[1] + (a1 - a0)[1] * p[2] / z1, p[2] / z1
+            hs, ts = zip(*sorted((abs(h), t) for t, h in line))
+            red = (e - p[1]) / (e - a) < np.interp(abs(p[2]), hs, ts) and (sg > 0 or m < PALE[0])
+            with s.painted(COAT if red else CREAM if sg < 0 and m > PALE[1] else s.coat):
+                red_plate(s, g, c) if red else dress(s, g, c, 0.0, 1.0, 1.4)
+        # and one red band laid round the front of the hub, broken only by the slot
+        span = 0.175, 1.16 if sg > 0 else 0.82
         with s.painted():
-            for k in range(3):
-                ts = [(span[0] + (span[1] - span[0]) * (k + f) / 3) * sg for f in ((0, 0.33, 0.67, 1) if s.full else (0, 1))]
-                q = g.flat([HUB + V(0.07, math.cos(t) * r, math.sin(t) * r) for r, order in ((0.0855, 1), (0.0665, -1)) for t in ts[::order]])
-                slab(s, g, q if poly_area(q) > 0 else q[::-1], 0.0030, low=-0.001)
+            ts = np.linspace(*span, 13 if s.full else 5) * sg
+            q = g.flat([HUB + V(0.07, math.cos(t) * r, math.sin(t) * r) for r, order in ((0.0855, 1), (0.0665, -1)) for t in ts[::order]])
+            slab(s, g, q if poly_area(q) > 0 else q[::-1], 0.0030, low=-0.001)
         if not s.light:
             with s.painted(CREAM):
-                for t, m, w, h in ((0.30, 0.47, 0.0042, 0.013), (0.62, 0.50, 0.0060, 0.0050), (0.26, 0.74, 0.0035, 0.012), (0.55, 0.87, 0.0040, 0.007)):
+                for t, m, w, h in ((0.74, 0.47, 0.0042, 0.013), (0.76, 0.36, 0.0060, 0.0050), (0.80, 0.70, 0.0035, 0.012), (0.70, 0.86, 0.0040, 0.007)):
                     if sg < 0 and m > 0.8:
                         continue
                     p = (e0 * (1 - t) + a0 * t) * (1 - m) + (e1 * (1 - t) + a1 * t) * m
@@ -228,28 +246,28 @@ def slot(s):
 
 
 def hub(s):
-    drum(s, HUB + V(0, 0, 0), HUB + V(0.066, 0, 0), 0.068, n=30)
+    drum(s, HUB + V(0, 0, 0), HUB + V(0.0775, 0, 0), 0.068, n=30)
     # stepped cheek: outer ring of wedges, a raised inner ring, then the gun drum
-    s.annulus(HUB + V(0.0640, 0, 0), (1, 0, 0), 0.020, 0.068, 28, "RIBS", tint=0.3)
-    wheel(s, HUB + V(0.0675, 0, 0), (1, 0, 0), 0.0445, 0.0678, 12)
-    s.lathe(HUB + V(0.064, 0, 0), (1, 0, 0), [(0, 0.0435, "METAL"), (0.0100, 0.0420, "METAL")], n=30, tint=0.8)
-    wheel(s, HUB + V(0.0745, 0, 0), (1, 0, 0), 0.0270, 0.0420, 8, first=0.2, tint=0.94)
-    s.lathe(HUB + V(0.070, 0, 0), (1, 0, 0), [(0, 0.0265, "RIBS"), (0.0070, 0.0265, "METAL"), (0.0085, 0.0240, "METAL")], n=26, tint=0.75)
-    wheel(s, HUB + V(0.0830, 0, 0), (1, 0, 0), 0.0120, 0.0240, 6, first=0.5)
-    s.lathe(HUB + V(0.078, 0, 0), (1, 0, 0), [(0, 0.0118, "METAL"), (0.0120, 0.0112, "METAL"), (0.0135, 0.0085, "METAL"), (0.0135, 0.0, "METAL")], n=18, tint=0.9)
+    s.annulus(HUB + V(0.0755, 0, 0), (1, 0, 0), 0.020, 0.068, 28, "RIBS", tint=0.3)
+    wheel(s, HUB + V(0.0790, 0, 0), (1, 0, 0), 0.0445, 0.0678, 12)
+    s.lathe(HUB + V(0.0750, 0, 0), (1, 0, 0), [(0, 0.0435, "METAL"), (0.0100, 0.0420, "METAL")], n=30, tint=0.8)
+    wheel(s, HUB + V(0.0853, 0, 0), (1, 0, 0), 0.0270, 0.0420, 8, first=0.2, tint=0.94)
+    s.lathe(HUB + V(0.0800, 0, 0), (1, 0, 0), [(0, 0.0265, "RIBS"), (0.0070, 0.0265, "METAL"), (0.0085, 0.0240, "METAL")], n=26, tint=0.75)
+    wheel(s, HUB + V(0.0895, 0, 0), (1, 0, 0), 0.0120, 0.0240, 6, first=0.5)
+    s.lathe(HUB + V(0.0825, 0, 0), (1, 0, 0), [(0, 0.0118, "METAL"), (0.0120, 0.0112, "METAL"), (0.0135, 0.0085, "METAL"), (0.0135, 0.0, "METAL")], n=18, tint=0.9)
     # twin guns through the cheek, with heavy square shrouds towards the muzzle
     for z in (-0.0082, 0.0082):
         y = HUB[1]
         x = 0.0960
         s.box((x - 0.002, y - 0.006, z - 0.0055), (0.012, 0.034, 0.011), "METAL", taper=0.12, tint=0.9)
-        s.tube((x, y, z), (x, y + 0.072, z), 0.0026, n=10, cap0=True, tint=0.75)
+        s.tube((x, y, z), (x, y + 0.048, z), 0.0026, n=10, cap0=True, tint=0.75)
         s.tube((x, y + 0.004, z), (x, y + 0.030, z), 0.0040, 0.0034, n=10, tint=0.9)
-        with s.at((x, y + 0.072, z), x=(1, 0, 0), z=(0, 1, 0)):
-            s.box((0, 0, 0), (0.0082, 0.0082, 0.0400), "METAL", taper=0.10, tint=0.8, base=True)
-            s.box((0, 0, 0.0398), (0.0040, 0.0040, 0.0010), "METAL", taper=0.0, tint=0.1)
+        with s.at((x, y + 0.048, z), x=(1, 0, 0), z=(0, 1, 0)):
+            s.box((0, 0, 0), (0.0082, 0.0082, 0.0270), "METAL", taper=0.10, tint=0.8, base=True)
+            s.box((0, 0, 0.0268), (0.0040, 0.0040, 0.0010), "METAL", taper=0.0, tint=0.1)
         if not s.light:
             for k in range(3):
-                s.box((x, y + 0.080 + 0.009 * k, z + (0.0040 if z > 0 else -0.0052)), (0.0050, 0.0042, 0.0012), "GRILLE", tint=0.5)
+                s.box((x, y + 0.053 + 0.007 * k, z + (0.0040 if z > 0 else -0.0052)), (0.0050, 0.0042, 0.0012), "GRILLE", tint=0.5)
     s.box((0.0935, HUB[1] - 0.014, -0.0125), (0.010, 0.018, 0.025), SECOND, taper=0.1)
 
 
@@ -278,44 +296,46 @@ def guns(s):
 # -- body ----------------------------------------------------------------------
 
 
+SIDES = ((0.50, 0.0), (0.76, 0.045), (0.93, 0.155), (1.0, 0.325), (1.0, 0.68), (0.90, 0.850), (0.72, 0.955), (0.42, 1.0))
+
+
 def ring(y, w, top, low, flat=0.60):
-    """Cross section of a barrel: flat roof, sloped shoulder, upright side, chine and keel."""
-    h = top - low
-    half = [(w * flat, top), (w * 0.90, top - h * 0.13), (w, top - h * 0.34), (w, low + h * 0.30), (w * 0.80, low + h * 0.07), (w * 0.52, low)]
+    """Cross section of a barrel: a drum of flat plates with upright sides and a flat keel."""
+    h, k = top - low, (flat - 0.60) * 0.8
+    half = [(w * (x + k * (1 - v) if v < 0.1 else x), top - h * v) for x, v in SIDES]
     return np.array([(x, y, z) for x, z in half] + [(-x, y, z) for x, z in half[::-1]])
 
 
 def body(s):
     # dark core that shows in the gaps between barrels
     core = [ring(y, w - 0.010, top - 0.010, low + 0.010) for y, w, top, low in ((0.310, 0.050, 0.044, -0.040), (-0.405, 0.074, 0.054, -0.040))]
-    for i in range(12):
-        j = (i + 1) % 12
+    count = 2 * len(SIDES)
+    for i in range(count):
+        j = (i + 1) % count
         q = np.array([core[0][i], core[1][i], core[1][j], core[0][j]])
         q = q if newell(q).dot(q.mean(0) - (core[0].mean(0) + core[1].mean(0)) / 2) > 0 else q[::-1]
         s.add(q, s.patch_uv("G1", 0.1, 0.02, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=0.3)
     for k, (y0, y1, w0, w1, top, low) in enumerate(BARRELS):
         flat = 0.56 + 0.04 * k
-        # a turned-down front shoulder, the long flat sides, then a lip that hangs over the next barrel
-        rings = [ring(y0 + 0.005, w0 * 0.82, top - 0.0165, low + 0.010, flat), ring(y0 - 0.006, w0 * 0.965, top - 0.0045, low + 0.002, flat), ring(y0 - 0.020, w0 * 1.012, top, low, flat), ring(y1, w1, top - SAG, low, flat)]
+        # a turned-down grey sleeve, the long flat sides, then a lip that hangs over the next barrel
+        rings = [ring(y0 + 0.005, w0 * 0.82, top - 0.0165, low + 0.010, flat), ring(y0 - 0.012, w0 * 0.930, top - 0.0068, low + 0.004, flat), *([ring(y0 - 0.026, w0 * 0.985, top - 0.0016, low + 0.001, flat)] if s.full else []), ring(y0 - 0.038, w0 * 1.012, top, low, flat), ring(y1, w1, top - SAG, low, flat)]
         L = y0 - y1
 
         def look(i, j):
-            i = min(i, 10 - i) if i < 11 else 11
-            if i in (3, 4) and k < 4 and j == 2:  # behind the side rail
+            i = min(i, count - 2 - i) if i < count - 1 else count - 1
+            if j < (3 if s.full else 2):  # plain grey sleeve that slides under the barrel in front
+                return dict(coat="METAL", size=0.5, busy=0, tint=0.80 + 0.06 * j)
+            if i in (3, 4) and k < 4:  # behind the side rail
                 return dict(size=0.2, busy=0.2, tint=0.8)
-            if j < 2:
-                return dict(size=0.5 if j else 0.09, busy=0, tint=0.93 if j == 0 else 1.05)
-            if i == 1:
-                return dict(size=0.12, busy=1.2)
-            if i in (5, 11):
-                return dict(size=0.11, busy=0.9)
-            return dict(size=0.10, busy=1.3)
+            if i == 2:
+                return dict(size=0.12, busy=1.0)
+            return dict(size=0.11, busy=0.8)
 
         loft(s, rings, closed=True, look=look, along=(0, 1, 0))
         # back lip: a thin edge and a dark return
         a, b = rings[-1], ring(y1, w1 - 0.0065, top - SAG - 0.0065, low + 0.0065, flat)
-        for i in range(12):
-            j = (i + 1) % 12
+        for i in range(count):
+            j = (i + 1) % count
             q = np.array([a[i], a[j], b[j], b[i]])
             panel(s, q if newell(q)[1] < 0 else q[::-1], tint=0.62, along=a[j] - a[i])
         if s.light:
@@ -327,7 +347,7 @@ def body(s):
                 f = (y0 - y) / L
                 w = w0 + (w1 - w0) * f
                 h = top - low
-                p0, p1 = V(w * 0.90, y, top - h * 0.13), V(w, y, top - h * 0.34)
+                p0, p1 = V(w * 0.93, y, top - h * 0.155), V(w, y, top - h * 0.325)
                 m, n = (p0 + p1) / 2, unit(V((p0 - p1)[2], 0, (p1 - p0)[0]))
                 with s.at(m * V(sx, 1, 1), x=(0, 1, 0), z=n * V(sx, 1, 1)):
                     for _ in range(9):
@@ -541,8 +561,9 @@ def transom(s):
     outer = ring(y1, w1 - 0.0065, top - SAG - 0.0065, low + 0.0065, 0.72)
     back = outer.copy()
     back[:, 1] += 0.020
-    for i in range(12):
-        j = (i + 1) % 12
+    n = 2 * len(SIDES)
+    for i in range(n):
+        j = (i + 1) % n
         q = np.array([outer[i], outer[j], back[j], back[i]])
         q = q if newell(q).dot(outer.mean(0) - q.mean(0)) > 0 else q[::-1]
         s.add(q, s.patch_uv("S0", 0.04, 0.02, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=0.45)

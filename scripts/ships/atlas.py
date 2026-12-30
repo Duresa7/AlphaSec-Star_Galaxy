@@ -108,16 +108,17 @@ SCHEMES = {
 # The Harrower wears "sith" as it is.
 SCHEMES["hammerhead"] = {
     **SCHEMES["republic"],
-    # weathered ivory over grey, with brick red and a few cream replacement panels
-    "base": (0.80, 0.785, 0.735),
-    "second": (0.60, 0.60, 0.585),
+    # kept-up ivory over grey, with brick red and a few cream replacement panels
+    "base": (0.90, 0.895, 0.865),
+    "second": (0.62, 0.625, 0.62),
+    "grime": (0.34, 0.33, 0.315),
     "accent": (0.80, 0.475, 0.375),
     "accent2": (0.84, 0.76, 0.56),
     "metal": (0.70, 0.70, 0.68),
     "window2": (0.16, 0.50, 1.0),
     "seed": 41,
-    "style": dict(blocks=(26, 120, 900, 0.90, 1.07), dashes=(150, 24, 260, 3, 9, 0.74, 1.13), across=(20, 30, 160, 4, 9, 0.80, 1.08), seams=5, covers=5, rivets=2, scratches=9, patches=5, soot=0.85, wear=0.8),
-    "coat": dict(blocks=(16, 200, 1100, 0.90, 1.06), dashes=(90, 30, 300, 3, 8, 0.72, 1.10), across=(10, 30, 120, 4, 8, 0.78, 1.0), seams=3, covers=2, rivets=1, scratches=12, soot=0.8, wear=1.0, worn=-0.05, fade=0.02),
+    "style": dict(blocks=(26, 120, 900, 0.90, 1.07), dashes=(75, 24, 260, 3, 9, 0.82, 1.06), across=(16, 30, 160, 4, 9, 0.86, 1.05), seams=5, covers=5, rivets=2, scratches=9, patches=4, soot=0.42, wear=0.4),
+    "coat": dict(blocks=(16, 200, 1100, 0.90, 1.06), dashes=(90, 30, 300, 3, 8, 0.72, 1.10), across=(10, 30, 120, 4, 8, 0.78, 1.0), seams=3, covers=2, rivets=1, scratches=12, soot=0.5, wear=0.7, worn=-0.05, fade=0.02),
 }
 SCHEMES["hutt"] = {
     **SCHEMES["hutt"],
