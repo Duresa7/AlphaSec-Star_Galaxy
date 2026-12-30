@@ -114,3 +114,51 @@ it('rejects zero-row writes for fleets, deletes and timeline changes', async () 
   await expect(updateSetting('current_year', 300, 200, 'uid')).rejects.toThrow(/map changed/);
   expect(table.eq).toHaveBeenCalledWith('value', 200);
 });
+
+it('looks up a possibly saved create by its exact id and preserves the creator for verification', async () => {
+  const { findCreatedRow } = await import('@/data/supabaseStorage');
+  const table = {
+    select: vi.fn().mockReturnThis(),
+    eq: vi.fn().mockReturnThis(),
+    maybeSingle: vi
+      .fn()
+      .mockResolvedValue({
+        data: { id: 'mine', created_by: 'uid', updated_at: 'v2', planets: [] },
+        error: null,
+      }),
+  };
+  from.mockReturnValue(table);
+  expect(await findCreatedRow('system', 'mine')).toMatchObject({
+    id: 'mine',
+    stored: { createdBy: 'uid', updatedAt: 'v2' },
+  });
+  expect(table.eq).toHaveBeenCalledWith('id', 'mine');
+  table.maybeSingle.mockResolvedValueOnce({ data: null, error: new Error('offline') });
+  await expect(findCreatedRow('fleet', 'mine')).rejects.toThrow('offline');
+});
+
+it('derives ship totals on read without writing back legacy rows on unrelated edits', async () => {
+  const { saveFleet } = await import('@/data/supabaseStorage');
+  const row = {
+    id: 'many',
+    ship_count: 50,
+    composition: [{ quantity: 2 }, { quantity: 3 }],
+    updated_at: 'v1',
+    created_by: 'uid',
+  };
+  const table = {
+    select: vi
+      .fn()
+      .mockResolvedValueOnce({ data: [row, { ...row, id: 'old', composition: [] }], error: null })
+      .mockReturnThis(),
+    update: vi.fn().mockReturnThis(),
+    eq: vi.fn().mockReturnThis(),
+    maybeSingle: vi.fn().mockResolvedValue({ data: row, error: null }),
+  };
+  from.mockReturnValue(table);
+  const [many, old] = await loadCustomFleets();
+  expect(many.shipCount).toBe(5);
+  expect(old.shipCount).toBe(50);
+  await saveFleet({ ...many, name: 'Other' }, 'uid', many);
+  expect(table.update).toHaveBeenCalledWith({ name: 'Other' });
+});
