@@ -1,7 +1,7 @@
 """Thranta-class corvette, following the SWTOR Esseles and the ships at Balmorra and Rishi.
 
 Form from shapes/thranta.py. The bow is one rounded shell with the bridge slit cut across
-it under a visor. Behind it come upright shoulder drums and round cheeks, a slim tube with
+it under a visor. Behind it come fat upright drums and a thick round wheel a side, a slim tube with
 an orange saddle over a lit service trench, a tower drum crossed by two side hubs, and two
 ring drives inside an X of four ribbed engine boxes.
 """
@@ -11,7 +11,7 @@ import math
 import numpy as np
 
 from kit import COAT, MECH, SECOND, Ship, V, curve, newell, poly_area, unit
-from plating import Patch, Skin, edge, face, lightbar, loft, panel, plated, revolve, slab, trench, wheel
+from plating import Face, Patch, Skin, edge, face, lightbar, loft, panel, plated, revolve, slab, trench, wheel
 
 WHITE = "A1"
 # the bow by height: half width, foremost point, half width of the thin trailing fin
@@ -62,56 +62,75 @@ def section(a, z, wide=None, nose=None, fin=None):
     return V(side * w * math.cos(e) ** 0.86, n - deep + deep * math.sin(e) ** 0.94, z)
 
 
+# Paint lines on the blade as (place round the nose, height): 0 is the tail, 1 the nose. The outer
+# stripe starts at the front corner of the tip and falls aft at about 41 degrees, as in the profile.
+ABOVE = (((0, 0.076), (0.54, 0.111), (1, 0.1355)), ((0, 0.020), (0.54, 0.073), (1, 0.098)), ((0, -0.013), (0.275, 0.009), (0.54, 0.031), (1, 0.056)))
+BELOW = (((0, -0.089), (0.54, -0.122), (1, -0.1465)), ((0, -0.030), (0.54, -0.083), (1, -0.108)), ((0, -0.047), (0.54, -0.047), (1, -0.047)))
+
+
 def bow(s):
-    top, low = 0.136, -0.147
-    for z0, z1, stripes in (
-        (SLIT[1], top, ((0.20, 0.44), (0.56, 0.76), (0.74, 0.94))),
-        (SLIT[0], low, ((0.10, 0.31), (0.50, 0.70), (0.68, 0.88))),
-    ):
+    trim, s.trim, s.patches = s.trim, 0.10, False  # broad calm shells
+    for z0, z1, lines in ((SLIT[1], 0.136, ABOVE), (SLIT[0], -0.147, BELOW)):
         f = Skin(s, lambda a, b: section(a, z0 + (z1 - z0) * b), (0.0125, 0.0105), (0, 0.40, (z0 + z1) / 2), res=(72, 48))
-        cuts = [q for lo, hi in stripes for q in (((-0.001, lo), (0.5, hi)), ((1.001, lo), (0.5, hi)))]
-        cuts += [((0.5, -0.01), (0.5, 1.01)), ((0.27, -0.01), (0.27, 1.01)), ((0.73, -0.01), (0.73, 1.01))]
+        height = lambda z: (z - z0) / (z1 - z0)
+        cuts = [((q, -0.01), (q, 1.01)) for q in (0.27, 0.73)] + [((0.5, -0.01), (0.5, 1.01))]
+        for line in lines:
+            for (t0, h0), (t1, h1) in zip(line, line[1:]):
+                cuts += [((t0 / 2, height(h0)), (t1 / 2, height(h1))), ((1 - t0 / 2, height(h0)), (1 - t1 / 2, height(h1)))]
 
         def coat(a, b):
             t = min(a, 1 - a) * 2
-            n = sum(b > lo + (hi - lo) * t for lo, hi in stripes)
-            return COAT if n in (0, 2) else s.coat
+            z = abs(z0 + (z1 - z0) * b)
+            tip, foot, brow = (abs(float(np.interp(t, *zip(*line)))) if line[0][1] * z1 > 0 or t > 0.275 else 0.0 for line in lines)
+            return COAT if z < brow or foot < z < tip else s.coat
 
-        plated(s, f, cuts=cuts, size=0.062, busy=0.35, coat=coat)
-        # tip plate, and the thin back of the fin
+        plated(s, f, cuts=cuts, size=0.115, busy=0.12, coat=coat)
+        # tip plate with its own panels, and the thin back of the fin
         rim = np.array([section(a, z1) for a in np.linspace(0, 1, 15 if s.full else 9)])
-        s.add(rim if newell(rim)[2] * (z1 - z0) > 0 else rim[::-1], s.patch_uv("P0", 0.02, 0.06, np.zeros((len(rim), 2))), tint=0.9)
+        sg = 1 if z1 > 0 else -1
+        s.trim, s.patches = 1.0, True
+        face(s, rim if newell(rim)[2] * sg > 0 else rim[::-1], [((-0.05, 0.385), (0.05, 0.385))], size=0.030, busy=1.6, tint=0.95)
+        with s.at((0, 0.372, z1), z=(0, 0, sg)):
+            s.box((0, 0, -0.0002), (0.0070, 0.0160, 0.0016), "GRILLE", taper=0.1, tint=0.6)
+        with s.at((0, 0.400, z1), z=(0, 0, sg)):
+            s.box((0, 0, -0.0002), (0.0080, 0.0120, 0.0018), SECOND, taper=0.12)
+        s.trim, s.patches = 0.10, False
         for z in ((z0, z1),):
             q = np.array([(FIN(z[0]), TAIL, z[0]), (-FIN(z[0]), TAIL, z[0]), (-FIN(z[1]), TAIL, z[1]), (FIN(z[1]), TAIL, z[1])])
             face(s, q if newell(q)[1] < 0 else q[::-1], size=0.08, along=(0, 0, 1), busy=0.4)
-        # thick lip round the slit, the upper one standing out like a visor
-        ring(s, z0, 0.0016 if z0 > 0 else 0.0004, -0.0075, 1 if z0 > 0 else -1)
-    # recessed bridge band
-    back = lambda z: 1.0
-    wide, nose = (lambda z: WIDE(z) - 0.0062), (lambda z: NOSE(z) - 0.0078)
+        # heavy lips round the slit: the upper one is a brow that hangs out over it
+        ring(s, z0, 0.0034 if z0 > 0 else 0.0006, -0.0125, 1 if z0 > 0 else -1)
+    s.trim, s.patches = trim, True
+    # the bridge band, sunk deep behind the brow
+    inset = lambda d: (lambda z: WIDE(z) - d, lambda z: NOSE(z) - d)
     m = (SLIT[0] + SLIT[1]) / 2
     n = 40 if s.full else 14
-    pts = [[section(a, z, wide, nose) for a in np.linspace(0, 1, n + 1)] for z in SLIT]
-    for i in range(n):
-        q = np.array([pts[0][i], pts[0][i + 1], pts[1][i + 1], pts[1][i]])
-        q = q if newell(q).dot(q.mean(0) - V(0, 0.40, m)) > 0 else q[::-1]
-        s.add(q, s.patch_uv("S0", 0.006, 0.02, ((0, 0), (1, 0), (1, 1), (0, 1))), tint=0.62)
-    # two rows of long amber panes, dark towards the cheeks
-    cells = np.linspace(0.325, 0.675, 10)
-    for z, h, dark in ((0.0022, 0.0030, (4,)), (-0.0062, 0.0022, (1, 6))):
-        for k, (a0, a1) in enumerate(zip(cells, cells[1:])):
-            bits = 3 if s.full else 1  # follow the curve of the bow
-            for j in range(bits):
-                g0, g1 = a0 + (a1 - a0) * (0.06 + 0.88 * j / bits), a0 + (a1 - a0) * (0.06 + 0.88 * (j + 1) / bits)
-                q = np.array([section(a, zz, lambda z: wide(z) + 0.0007, lambda z: nose(z) + 0.0007) for a, zz in ((g1, z + h / 2), (g0, z + h / 2), (g0, z - h / 2), (g1, z - h / 2))])
-                q = q if -newell(q).dot(q.mean(0) - V(0, 0.40, m)) > 0 else q[[1, 0, 3, 2]]
-                s.panes.append((q, 0, 0.3 if k in dark else 1.0))
-    if s.full:  # frames between the panes
-        for a in np.linspace(0.325, 0.675, 10):
-            p = section(a, m, wide, nose)
-            o = unit(V(p[0], (p[1] - 0.42) * 1.2, 0))
-            with s.at((p[0], p[1], SLIT[0]), x=(o[1], -o[0], 0), y=o):
-                s.box((0, 0, 0), (0.0013, 0.0040, SLIT[1] - SLIT[0]), "METAL", taper=0.0, tint=0.6)
+
+    def band(za, zb, d, lo, hi, tile, tint):
+        for i in range(n):
+            a0, a1 = lo + (hi - lo) * i / n, lo + (hi - lo) * (i + 1) / n
+            q = np.array([section(a0, za, *inset(d)), section(a1, za, *inset(d)), section(a1, zb, *inset(d)), section(a0, zb, *inset(d))])
+            q = q if newell(q).dot(q.mean(0) - V(0, 0.40, m)) > 0 else q[::-1]
+            s.add(q, s.patch_uv(tile, 0.006, abs(zb - za), ((0, 0), (1, 0), (1, 1), (0, 1))), tint=tint)
+
+    band(*SLIT, 0.0115, 0.0, 1.0, "S0", 0.42)
+    if s.full:  # grey ribs above and below the glass
+        for z, h, d in ((0.0062, 0.0022, 0.0098), (-0.0062, 0.0030, 0.0088), (-0.0103, 0.0026, 0.0076)):
+            band(z - h / 2, z + h / 2, d, 0.14, 0.86, "METAL", 0.62)
+            for e in (-h / 2, h / 2):
+                for i in range(n):
+                    a0, a1 = 0.14 + 0.72 * i / n, 0.14 + 0.72 * (i + 1) / n
+                    q = np.array([section(a0, z + e, *inset(d)), section(a1, z + e, *inset(d)), section(a1, z + e, *inset(0.0115)), section(a0, z + e, *inset(0.0115))])
+                    panel(s, q if newell(q)[2] * e > 0 else q[::-1], tint=0.45)
+    # one thin amber line, broken into a few long panes
+    cells = ((0.290, 0.352), (0.360, 0.440), (0.448, 0.552), (0.560, 0.640), (0.648, 0.710))
+    for a0, a1 in cells:
+        bits = 5 if s.full else 2  # follow the curve of the bow
+        for j in range(bits):
+            g0, g1 = a0 + (a1 - a0) * j / bits, a0 + (a1 - a0) * (j + 1) / bits
+            q = np.array([section(a, zz, *inset(0.0100)) for a, zz in ((g1, 0.0016), (g0, 0.0016), (g0, -0.0012), (g1, -0.0012))])
+            q = q if -newell(q).dot(q.mean(0) - V(0, 0.40, m)) > 0 else q[[1, 0, 3, 2]]
+            s.panes.append((q, 0, 1.0))
     s.lamp((0, NOSE(0) - 0.004, -0.0095), up=(0, 1, 0), kind="guide", size=0.0011)
 
 
@@ -121,47 +140,57 @@ def ring(s, z, out, inn, sg):
     g = lambda a, d, zz: section(a, z, lambda q: WIDE(q) + d, lambda q: NOSE(q) + d) + V(0, 0, zz)
     for i in range(n):
         a0, a1 = 0.10 + 0.8 * i / n, 0.10 + 0.8 * (i + 1) / n
-        for (d0, z0), (d1, z1), tint in (((0, 0.0035 * sg), (out, 0.0025 * sg), 1.0), ((out, 0.0025 * sg), (out, 0.0), 1.05), ((out, 0.0), (inn, 0.0), 0.5)):
+        for (d0, z0), (d1, z1), tint in (((0, 0.0062 * sg), (out, 0.0046 * sg), 1.0), ((out, 0.0046 * sg), (out, 0.0), 0.80), ((out, 0.0), (inn, 0.0), 0.38)):
             q = np.array([g(a0, d0, z0), g(a1, d0, z0), g(a1, d1, z1), g(a0, d1, z1)])
             want = V(0, 0, -sg) if d1 == inn else q.mean(0) - V(0, 0.40, z)
             panel(s, q if newell(q).dot(want) > 0 else q[::-1], tint=tint, along=q[1] - q[0])
 
 
+GUNMETAL = 0.76  # bare metal, a shade greyer than the painted shells
+
+
 def shoulders(s):
-    """Upright drums that fill the space between the shell and the fin."""
-    c = V(0, 0.392, 0)
-    n = 34 if s.full else 18
+    """Fat upright drums of bare metal that widen towards their ends, above and below the wheel."""
+    c = V(0, 0.3955, 0)
+    n = 34 if s.full else 56
     for sg in (1, -1):
         d = (0, 0, sg)
-        revolve(s, c, d, [(0.012, 0.0400), (0.030, 0.0405)], n=n, size=0.05, up=(1, 0, 0), busy=0.4)
-        revolve(s, c, d, [(0.0315, 0.0425), (0.056, 0.0425)], n=n, size=0.045, up=(1, 0, 0), busy=0.8, tint=1.04)
-        s.annulus(c + V(0, 0, 0.0312 * sg), (0, 0, -sg), 0.0390, 0.0425, n, "RIBS", tint=0.4)
-        revolve(s, c, d, [(0.0575, 0.0405), (0.0700, 0.0400), (0.0765, 0.0370), (0.0790, 0.0300)], n=n, size=0.05, up=(1, 0, 0), busy=0.2, bend=1)
-        s.annulus(c + V(0, 0, 0.0570 * sg), d, 0.0390, 0.0425, n, "RIBS", tint=0.5)
-        s.lathe(c + V(0, 0, 0.0780 * sg), d, [(0, 0.0290, "METAL"), (0.0025, 0.0230, "RIBS"), (0.0080, 0.0225, "METAL"), (0.0095, 0.0180, "METAL"), (0.0110, 0.0100, "METAL"), (0.0110, 0.0, "METAL")], n=n, tint=0.9)
-        for sx in (-1, 1):  # vent plates on the outer faces
+        k = dict(n=n, parts=2, up=(0, 1, 0), busy=0.35, tint=GUNMETAL)
+        revolve(s, c, d, [(0.012, 0.0375), (0.0580, 0.0395)], size=0.06, **k)
+        revolve(s, c, d, [(0.0595, 0.0405), (0.0830, 0.0425)], size=0.06, **k)
+        s.annulus(c + V(0, 0, 0.0593 * sg), (0, 0, -sg), 0.0370, 0.0405, 34 if s.full else 16, "RIBS", tint=0.4)
+        s.lathe(c, d, [(h, q, "METAL") for h, q in ((0.0842, 0.0432), (0.0955, 0.0434), (0.0988, 0.0424), (0.1010, 0.0398), (0.1022, 0.0350), (0.1025, 0.0255))], n=44 if s.full else 18, tint=1.18)
+        s.annulus(c + V(0, 0, 0.0838 * sg), (0, 0, -sg), 0.0400, 0.0432, 34 if s.full else 16, "RIBS", tint=0.4)
+        s.lathe(c + V(0, 0, 0.1020 * sg), d, [(0, 0.0260, "METAL"), (0.0022, 0.0240, "METAL"), (0.0050, 0.0190, "METAL"), (0.0085, 0.0165, "METAL"), (0.0100, 0.0130, "METAL"), (0.0100, 0.0, "METAL")], n=30 if s.full else 14, tint=0.95)
+        for sx in (-1, 1):  # covers and vents on the outer faces
             if s.full:
-                with s.at((sx * 0.0425, 0.392, 0.0440 * sg), x=(0, 1, 0), z=(sx, 0, 0)):
-                    s.box((-0.008, 0, 0), (0.0090, 0.0140, 0.0016), SECOND, taper=0.08)
-                    for k in range(3):
-                        s.box((0.006, 0.0042 * (k - 1), 0), (0.0080, 0.0022, 0.0014), "METAL", taper=0.1, tint=0.55)
+                with s.at((sx * 0.0395, 0.3955, 0.0480 * sg), x=(0, 1, 0), z=(sx, 0, 0)):
+                    s.box((-0.007, 0, 0), (0.0100, 0.0200, 0.0014), "METAL", taper=0.08, tint=0.85)
+                    for k_ in range(3):
+                        s.box((0.008, 0.0044 * (k_ - 1), -0.0003), (0.0090, 0.0020, 0.0014), "METAL", taper=0.1, tint=0.5)
+            with s.painted():
+                f = Face(s, np.array([(sx * 0.0405, 0.4035, 0.0330 * sg), (sx * 0.0405, 0.4145, 0.0330 * sg), (sx * 0.0405, 0.4145, 0.0365 * sg), (sx * 0.0405, 0.4035, 0.0365 * sg)])[:: sx * sg])
+                slab(s, f, f.poly, 0.0, low=-0.004)
 
 
 def cheek(s):
-    """Round silver cheek with a sunken dark eye, an orange ring and twin guns."""
+    """Thick wheel of bare metal: a drum, a fat rounded rim, an orange line and a domed hub with twin guns."""
     c = V(0, 0.408, -0.001)
-    n = 40 if s.full else 19
-    revolve(s, c, (1, 0, 0), [(0.028, 0.0390), (0.0420, 0.0395), (0.0500, 0.0370), (0.0550, 0.0315), (0.0565, 0.0270)], n=n, size=0.06, parts=4, up=(0, 1, 0), busy=0.0, tint=1.05)
-    s.lathe(c + V(0.0565, 0, 0), (1, 0, 0), [(0, 0.0268, "METAL"), (-0.0060, 0.0250, "RIBS")], n=n, tint=0.35)
-    s.annulus(c + V(0.0505, 0, 0), (1, 0, 0), 0.0100, 0.0256, n, "RIBS", tint=0.35)
+    x = (1, 0, 0)
+    s.lathe(c, x, [(0.0280, 0.0378, "METAL"), (0.0490, 0.0386, "METAL"), (0.0492, 0.0368, "METAL"), (0.0503, 0.0368, "RIBS")], n=44 if s.full else 18, tint=1.05)
+    rim = curve((0.0, 0.0368), (0.18, 0.0398), (0.38, 0.0406), (0.60, 0.0388), (0.80, 0.0345), (0.92, 0.0300), (1.0, 0.0250))
+    out = curve((0.0, 0.0503), (0.18, 0.0530), (0.38, 0.0590), (0.60, 0.0655), (0.80, 0.0694), (0.92, 0.0702), (1.0, 0.0704))  # must keep rising, or the face turns inside out
+    s.lathe(c, x, [(float(out(k)), float(rim(k)), "METAL") for k in np.linspace(0, 1, 13 if s.full else 5)], n=44 if s.full else 18, tint=1.18)
+    n = 40 if s.full else 16
+    s.lathe(c + V(0.0704, 0, 0), x, [(0, 0.0250, "METAL"), (-0.0110, 0.0240, "RIBS")], n=n, tint=0.35)
+    s.annulus(c + V(0.0600, 0, 0), x, 0.0180, 0.0245, n, "RIBS", tint=0.3)
     with s.painted():
-        wheel(s, c + V(0.0525, 0, 0), (1, 0, 0), 0.0205, 0.0245, 6)
-    s.lathe(c + V(0.0500, 0, 0), (1, 0, 0), [(0, 0.0190, "METAL"), (0.0075, 0.0180, "METAL"), (0.0090, 0.0150, "METAL"), (0.0090, 0.0, "METAL")], n=24, tint=0.55)
-    s.lathe(c + V(0.0580, 0, 0), (1, 0, 0), [(0, 0.0095, "METAL"), (0.0050, 0.0090, "METAL"), (0.0060, 0.0, "METAL")], n=18, tint=0.9)
+        wheel(s, c + V(0.0645, 0, 0), x, 0.0222, 0.0243, 12, light_n=8)
+    s.lathe(c + V(0.0600, 0, 0), x, [(0, 0.0212, "METAL"), (0.0060, 0.0208, "METAL"), (0.0105, 0.0185, "METAL"), (0.0140, 0.0140, "METAL"), (0.0158, 0.0080, "METAL"), (0.0163, 0.0, "METAL")], n=30 if s.full else 14, tint=0.78)
     # gun cradle and long sleeved barrels
-    s.box((0.0635, c[1] - 0.004, c[2] - 0.0085), (0.0070, 0.0200, 0.0170), SECOND, taper=0.1)
+    s.box((0.0785, c[1] - 0.004, c[2] - 0.0085), (0.0070, 0.0200, 0.0170), SECOND, taper=0.1)
     for z in (-0.0062, 0.0062):
-        a = V(0.0640, c[1] - 0.010, c[2] + z)
+        a = V(0.0800, c[1] - 0.010, c[2] + z)
         s.box(a + V(0, -0.002, -0.0036), (0.0066, 0.0110, 0.0072), "METAL", taper=0.12, tint=0.8)
         s.tube(a, a + V(0, 0.034, 0), 0.0030, 0.0027, n=12, cap0=True, tint=0.95)
         s.tube(a + V(0, 0.034, 0), a + V(0, 0.072, 0), 0.0021, n=10, tint=0.75)

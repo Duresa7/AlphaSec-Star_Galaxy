@@ -24,6 +24,8 @@ export interface FlameLook {
   coreLength: number;
   brightness: number;
   flicker: number;
+  /** Brightness right at the nozzle, 0 to 1, for drives whose lit ring must stay visible. */
+  mouth?: number;
 }
 
 export interface ShipLook {
@@ -109,15 +111,16 @@ export const LOOKS: Record<string, ShipLook> = {
       rooms: [24, 50, 0.86, 0.12],
     },
     ...REPUBLIC_LAMPS,
-    // Cream rings round dark centres, running to yellow-white as the gas closes up.
+    // Amber rings round dark centres. The gas only brightens once it is clear of the mouth.
     flame: {
       ...CLEAN,
-      core: [1, 0.96, 0.8],
-      body: [1, 0.76, 0.36],
-      edge: [0.6, 0.3, 0.08],
+      core: [1, 0.9, 0.62],
+      body: [1, 0.64, 0.22],
+      edge: [0.6, 0.27, 0.06],
       length: 4.4,
       fill: 1.4,
       knots: 0.25,
+      mouth: 0.3,
     },
   },
   valor_cruiser: {

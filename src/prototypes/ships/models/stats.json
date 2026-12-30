@@ -20,8 +20,8 @@
     "bytes": 3503684
   },
   "full/thranta_corvette": {
-    "triangles": 124432,
-    "bytes": 4421864
+    "triangles": 116789,
+    "bytes": 4250568
   },
   "full/valor_cruiser": {
     "triangles": 153531,
@@ -48,8 +48,8 @@
     "bytes": 755360
   },
   "light/thranta_corvette": {
-    "triangles": 24990,
-    "bytes": 964292
+    "triangles": 24948,
+    "bytes": 957736
   },
   "light/valor_cruiser": {
     "triangles": 24941,

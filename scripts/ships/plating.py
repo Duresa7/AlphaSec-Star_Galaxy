@@ -450,11 +450,11 @@ def dress(s, f, c, z=0.0, tint=1.0, busy=1.0):
             top, c = top + 0.0011, inner
         else:
             c = inner
-    elif w > 0.022 and k < 0.62:
+    elif w > 0.022 and k < 0.62 and s.patches:
         inner = shrink(c, w * rng.uniform(0.14, 0.24))
         slab(s, f, inner, top + 0.0010, low=top - 0.0002, tint=tint * rng.uniform(0.94, 1.05), gap=0)
         top, c = top + 0.0010, inner
-    elif w > 0.03 and k < 0.8:
+    elif w > 0.03 and k < 0.8 and s.patches:
         e = int(rng.integers(len(c)))
         rails(s, f, c, edges=(e,), d=0.004, z=top)
         rails(s, f, c, edges=(e,), d=0.0078, w=0.0012, z=top)

@@ -159,12 +159,24 @@ const FRAGMENT = /* glsl */ `
     // A centre body leaves a dark middle that the gas closes over further out.
     float ring = 1.0;
     if (vCoreB.w > 0.0) {
+    #ifdef MOUTH
+      float shut = vCoreB.w * (1.0 - smoothstep(1.5, 7.0, z));
+    #else
       float shut = vCoreB.w * (1.0 - smoothstep(0.0, 5.5, z));
+    #endif
       ring = smoothstep(shut * 0.62, shut * 1.25 + 1e-3, rho);
       float rim = (rho - (0.5 + 0.5 * vCoreB.w)) / 0.22;
       core = mix(core, exp(-rim * rim - out_ * 0.9) * 0.8, 1.0 - smoothstep(0.0, 2.2, z));
     }
 
+  #ifdef MOUTH
+    // The mouth burns lower and in the body's colour, so the lit ring of the nozzle shows.
+    float open = smoothstep(0.0, 1.5, z);
+    float low = mix(MOUTH, 1.0, open);
+    core *= low * (0.35 + 0.65 * open);
+    throat *= MOUTH * MOUTH;
+    body *= low;
+  #endif
     float halo = exp(-rho * rho * 1.3 - out_ * 0.8) * 0.10;
     return wall * ring * (uCore * (core * 1.5 + throat * 1.1)
                  + uBody * (body * tongues * 0.85 + core * 0.4)
@@ -259,7 +271,13 @@ export function createFlames(
   const material = new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
-    defines: shaped ? { STEPS: Math.ceil(steps * 0.67), SHAPED: '' } : { STEPS: steps },
+    defines: {
+      ...(shaped ? { STEPS: Math.ceil(steps * 0.67), SHAPED: '' } : { STEPS: steps }),
+      // A dim mouth has no bright core to show grain, so fewer steps look the same.
+      ...(look.mouth === undefined
+        ? {}
+        : { STEPS: Math.min(steps, 11), MOUTH: look.mouth.toFixed(3) }),
+    },
     side: THREE.DoubleSide,
     transparent: true,
     depthWrite: false,
