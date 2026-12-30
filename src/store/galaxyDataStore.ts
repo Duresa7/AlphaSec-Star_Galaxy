@@ -597,6 +597,12 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
   dirtyTimeline: false,
   hasPendingChanges: false,
 
+  pendingChanges: [],
+  canUndo: false,
+  undo: () => {},
+  revertChange: () => {},
+  renameCustomSystem: () => {},
+
   conflicts: [],
   resolveConflict: (conflict, choice) => {
     const state = get();

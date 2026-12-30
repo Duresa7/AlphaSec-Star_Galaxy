@@ -291,7 +291,20 @@ export interface MapConflict {
   deleted: boolean;
 }
 
+export interface PendingChange {
+  kind: MapConflict['kind'];
+  id: string;
+  name: string;
+  change: 'created' | 'edited' | 'deleted';
+  fields: string[];
+}
+
 export interface GalaxyDataStore {
+  pendingChanges: PendingChange[];
+  canUndo: boolean;
+  undo: () => void;
+  revertChange: (kind: PendingChange['kind'], id: string) => void;
+  renameCustomSystem: (id: string, name: string) => void;
   conflicts: MapConflict[];
   resolveConflict: (conflict: MapConflict, choice: 'local' | 'remote') => void;
   systems: StarSystem[];
