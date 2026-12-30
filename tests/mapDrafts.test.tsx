@@ -28,7 +28,10 @@ vi.mock('../src/components/map/builders/Stage', () => ({
   FleetStage: () => null,
   PlanetStage: () => null,
 }));
-vi.mock('@/components/three/ShipPreview', () => ({ ShipPreview: () => null }));
+vi.mock('../src/components/map/builders/ShipPreview', () => ({
+  ShipPreview: () => null,
+  LivePreviews: ({ children }: { children: unknown }) => children,
+}));
 
 import Builder from '../src/components/map/builders/Builder';
 import Console from '../src/components/map/console/Console';

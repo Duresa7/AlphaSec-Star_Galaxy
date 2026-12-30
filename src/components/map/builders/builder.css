@@ -189,6 +189,20 @@
   height: auto;
 }
 
+/* The live ship lies exactly over the picture it takes the place of. */
+.b-live {
+  position: relative;
+}
+
+.b-live-view {
+  position: absolute;
+  pointer-events: none;
+}
+
+.p-ship-preview[data-live] img {
+  visibility: hidden;
+}
+
 /* Console: a workbench. The stage is its screen and the choices are set into metal. */
 .con .map-builder {
   border-radius: 10px;

@@ -9,7 +9,6 @@ import type {
 } from '@/types';
 import { SURFACE_STYLE_OPTIONS } from '@/config/planetPresets';
 import { shipCatalog, shipName } from '@/data/shipCatalog';
-import { ShipPreview } from '@/components/three/ShipPreview';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
@@ -41,6 +40,7 @@ import {
   TextField,
 } from '../core/fields';
 import { count } from '../core/text';
+import { LivePreviews, ShipPreview } from './ShipPreview';
 import { FleetStage, PlanetStage } from './Stage';
 import './builder.css';
 
@@ -409,40 +409,42 @@ function FleetBuilder({
       </Section>
       <Section title="Ships">
         {composition.length === 0 && <UnlistedShips total={unlisted} />}
-        <ul className="b-ships">
-          {shipCatalog.map((ship, i) => {
-            const entry = inCatalog[i];
-            return (
-              <li key={ship.id} data-in={entry ? '' : undefined}>
-                <ShipPreview ship={ship} />
-                <div>
-                  <h4>{ship.name}</h4>
-                  <small>{ship.shipClass}</small>
-                </div>
-                {entry ? (
-                  <Stepper
-                    label={`${ship.name} count`}
-                    value={entry.quantity}
-                    onChange={(quantity, contested) =>
-                      setShip(entry, quantity ? { ...entry, quantity } : null, contested)
-                    }
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    className="p-button"
-                    aria-label={`Add ${ship.name}`}
-                    onClick={() => update({ composition: addCatalogShip(composition, ship) })}
-                  >
-                    <Plus aria-hidden="true" />
-                    Add
-                  </button>
-                )}
-                <p>{ship.description}</p>
-              </li>
-            );
-          })}
-        </ul>
+        <LivePreviews>
+          <ul className="b-ships">
+            {shipCatalog.map((ship, i) => {
+              const entry = inCatalog[i];
+              return (
+                <li key={ship.id} data-in={entry ? '' : undefined}>
+                  <ShipPreview ship={ship} />
+                  <div>
+                    <h4>{ship.name}</h4>
+                    <small>{ship.shipClass}</small>
+                  </div>
+                  {entry ? (
+                    <Stepper
+                      label={`${ship.name} count`}
+                      value={entry.quantity}
+                      onChange={(quantity, contested) =>
+                        setShip(entry, quantity ? { ...entry, quantity } : null, contested)
+                      }
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      className="p-button"
+                      aria-label={`Add ${ship.name}`}
+                      onClick={() => update({ composition: addCatalogShip(composition, ship) })}
+                    >
+                      <Plus aria-hidden="true" />
+                      Add
+                    </button>
+                  )}
+                  <p>{ship.description}</p>
+                </li>
+              );
+            })}
+          </ul>
+        </LivePreviews>
         <Field label="Lead ship, shown up close">
           {(id) => (
             <select

@@ -30,7 +30,10 @@ vi.mock('../src/components/map/builders/Stage', () => ({
   FleetStage: () => null,
   PlanetStage: () => null,
 }));
-vi.mock('@/components/three/ShipPreview', () => ({ ShipPreview: () => null }));
+vi.mock('../src/components/map/builders/ShipPreview', () => ({
+  ShipPreview: () => null,
+  LivePreviews: ({ children }: { children: unknown }) => children,
+}));
 
 import Builder from '../src/components/map/builders/Builder';
 import Console from '../src/components/map/console/Console';
@@ -904,7 +907,7 @@ describe('factions', () => {
 
 describe('older data', () => {
   it('names a faction and a lead ship it does not know instead of showing another', () => {
-    theirFleet({ faction: 'old_clans', modelType: 'interdictor' as Fleet['modelType'] });
+    theirFleet({ faction: 'old_clans', modelType: 'star_forge' as Fleet['modelType'] });
     choose({ kind: 'fleet', id: 'fleet-1' }, true);
     show(Console);
     const faction = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Faction' });

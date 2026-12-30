@@ -1,9 +1,13 @@
-import { Component, Suspense, useMemo, useRef, type ReactNode } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { Component, Suspense, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { PlanetModel, ShipModel } from '@/components/three/ModelLoader';
+import { useGLTF } from '@react-three/drei';
+import { LiveShip, type ShipVersion } from '@/components/three/liveShip/LiveShip';
+import { PlanetModel } from '@/components/three/ModelLoader';
+import { picturesOf, useShipFile } from '@/components/three/shipFiles';
 import { ProceduralPlanet } from '@/components/three/ProceduralPlanet';
 import { planetSurface } from '@/config/planetPresets';
+import { shipOfModel } from '@/data/shipCatalog';
 import { hasPlanetModel } from '@/utils/planetModels';
 import type { Planet, ShipModelType } from '@/types';
 
@@ -11,12 +15,15 @@ const ORIGIN = new THREE.Vector3();
 
 /** A model that fails to load must not take the whole scene down with it. */
 export class ModelBoundary extends Component<
-  { children: ReactNode; fallback?: ReactNode },
+  { children: ReactNode; fallback?: ReactNode; onError?: () => void },
   { failed: boolean }
 > {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
+  }
+  componentDidCatch() {
+    this.props.onError?.();
   }
   render() {
     return this.state.failed ? (this.props.fallback ?? null) : this.props.children;
@@ -75,26 +82,88 @@ export function PlanetUpClose({ planet, radius }: { planet: Planet; radius: numb
   );
 }
 
+/**
+ * One place for each of `MOST_ESCORTS`: clear of the broadest lead ship, and of each other as seen
+ * from where a close-up starts.
+ */
 const WING: Array<[number, number, number]> = [
-  [-2.5, 0.4, -1.7],
-  [2.5, -0.4, -1.7],
-  [-4, -0.4, -3.6],
-  [4, 0.6, -3.6],
-  [0, 1.4, -4.4],
+  [-3.5, 0.5, -1.7],
+  [3.8, -0.9, -1.3],
+  [-2, -0.3, -4],
+  [1.5, -1.7, -3.4],
+  [-0.4, -1, -3.9],
 ];
 
-/** The lead ship, five units long, with up to five of the fleet's other ships behind it. */
+/** The ships whose pictures a renderer already holds. */
+const uploaded = new WeakMap<THREE.WebGLRenderer, WeakSet<THREE.Object3D>>();
+
+/**
+ * Hands a ship's pictures to the graphics chip one a frame before the ship is shown. All in one go
+ * they would hold up the flight towards it.
+ */
+function Uploaded({
+  url,
+  waiting,
+  children,
+}: {
+  url: string;
+  waiting: ReactNode;
+  children: ReactNode;
+}) {
+  const scene = useShipFile(url);
+  const gl = useThree((s) => s.gl);
+  const [ready, setReady] = useState(() => uploaded.get(gl)?.has(scene) ?? false);
+  const left = useRef<THREE.Texture[]>(null);
+  useFrame(() => {
+    if (ready) return;
+    left.current ??= picturesOf(scene);
+    const next = left.current.pop();
+    if (next) return gl.initTexture(next);
+    uploaded.set(gl, (uploaded.get(gl) ?? new WeakSet()).add(scene));
+    setReady(true);
+  });
+  return (
+    <>
+      {!ready && waiting}
+      <group visible={ready}>{children}</group>
+    </>
+  );
+}
+
+/** One ship, a unit long. A file that could not be loaded is asked for again next time. */
+function FleetShip({
+  type,
+  version,
+  waiting = null,
+}: {
+  type: ShipModelType;
+  version: ShipVersion;
+  waiting?: ReactNode;
+}) {
+  const { model } = shipOfModel(type);
+  const url = model[version];
+  return (
+    <ModelBoundary key={url} fallback={waiting} onError={() => useGLTF.clear(url)}>
+      <Suspense fallback={waiting}>
+        <Uploaded url={url} waiting={waiting}>
+          <LiveShip model={model} version={version} />
+        </Uploaded>
+      </Suspense>
+    </ModelBoundary>
+  );
+}
+
+/** The lead ship, five units long, with the fleet's other ships behind it. */
 export function Formation({ lead, escorts }: { lead: ShipModelType; escorts: ShipModelType[] }) {
   return (
     <>
-      <Fitted key={lead} size={5}>
-        <ShipModel type={lead} position={ORIGIN} scale={1} />
-      </Fitted>
-      {escorts.slice(0, WING.length).map((model, i) => (
-        <group key={`${i}-${model}`} position={WING[i]}>
-          <Fitted size={2.2}>
-            <ShipModel type={model} position={ORIGIN} scale={1} detail="light" />
-          </Fitted>
+      <group scale={5}>
+        {/* The light version arrives sooner, and stays if the full one cannot be loaded. */}
+        <FleetShip type={lead} version="full" waiting={<FleetShip type={lead} version="light" />} />
+      </group>
+      {escorts.map((type, i) => (
+        <group key={i} position={WING[i]} scale={2.2}>
+          <FleetShip type={type} version="light" />
         </group>
       ))}
     </>

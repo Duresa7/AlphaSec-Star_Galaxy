@@ -10,7 +10,6 @@ import {
 } from '@/components/three/proceduralPlanetMaterial';
 import { ModelBoundary } from '@/components/three/models';
 import { PLANET_PRESETS } from '@/config/planetPresets';
-import { shipCatalog } from '@/data/shipCatalog';
 import { getPlanetModelPath } from '@/utils/planetModels';
 
 /** Any planet with a model of its own. They are all drawn the same way. */
@@ -80,9 +79,6 @@ export function WarmUp() {
       <ModelBoundary>
         <Suspense fallback={null}>
           <Model path={getPlanetModelPath(MODEL_PLANET)} bloomed />
-          {shipCatalog.map((ship) => (
-            <Model key={ship.id} path={ship.model.full} bloomed={false} />
-          ))}
         </Suspense>
       </ModelBoundary>
     </>

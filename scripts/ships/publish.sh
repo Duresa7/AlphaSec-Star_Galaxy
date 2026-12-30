@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Copy built ships into the review page and take their card pictures.
+# Copy built ships into the app and take their pictures for the lists.
+#
+# Browsers keep these files for a year. Once a version has been released, changed ships need a new
+# folder: set V to v2 here, in src/data/shipCatalog.ts and in render.mjs and check-live.mjs.
 #
 #   bash publish.sh [ship ...]   such as republic_frigate; without names, every ship
 set -euo pipefail
 cd "$(dirname "$0")"
-M=../../src/prototypes/ships/models
+V=v1
+M=../../public/models/fleet/$V
 mkdir -p "$M"/{full,light}
 ships=(sith_dreadnought republic_frigate thranta_corvette hutt_cartel_cruiser interdictor_cruiser valor_cruiser terminus_destroyer)
 [ $# -eq 0 ] || ships=("$@")
@@ -13,7 +17,7 @@ for s in "${ships[@]}"; do
   cp ".cache/out/light/$s.glb" "$M/light/"
 done
 node stills.mjs "${ships[@]}"
-"$(command -v python3 || command -v python)" - "$M" <<'PY'
+"$(command -v python3 || command -v python)" - "$M" stats.json <<'PY'
 import json, os, struct, sys
 out = {}
 for stage in ("full", "light"):
@@ -23,5 +27,5 @@ for stage in ("full", "light"):
         doc = json.loads(data[20 : 20 + struct.unpack("<I", data[12:16])[0]])
         tris = sum(doc["accessors"][p["indices"]]["count"] // 3 for m in doc["meshes"] for p in m["primitives"])
         out[f"{stage}/{name[:-4]}"] = dict(triangles=tris, bytes=len(data))
-open(os.path.join(sys.argv[1], "stats.json"), "w", newline="\n").write(json.dumps(out, indent=2) + "\n")
+open(sys.argv[2], "w", newline="\n").write(json.dumps(out, indent=2) + "\n")
 PY

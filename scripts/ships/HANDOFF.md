@@ -1,5 +1,10 @@
 # Handoff: fleet ships
 
+> **Since then:** the ships are on the map. Their files moved to `public/models/fleet/v1`. The review
+> page and its two scripts (`check-page.mjs`, `page-speed.mjs`) are gone from here, because the screens
+> it copied no longer exist. They remain on the branch `feat/redesign-fleet-ships`. The owner approved
+> all seven ships, the Hutt cruiser in bronze and olive. The rest of this file is as it was written.
+
 Written 30 December 2026, when the work moved from Windows to a Linux machine. Branch
 `feat/redesign-fleet-ships`. Read this first, then `README.md` in this folder.
 

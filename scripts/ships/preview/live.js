@@ -8,7 +8,7 @@ import {
   BACKGROUND_COLOR,
   DIRECTIONAL_LIGHT,
   HEMISPHERE_LIGHT,
-} from '/src/config/lightingConfig.ts';
+} from './fleetViewLighting.ts';
 import { advanceClock, clock } from '/src/components/three/liveShip/clock.ts';
 import { createLiveShip } from '/src/components/three/liveShip/createLiveShip.ts';
 
@@ -196,39 +196,4 @@ globalThis.measure = async (v, seconds) => {
     ship.dispose();
   }
   return result;
-};
-
-/** One fleet card: transparent, twice the card's size, exactly as LivePreview starts. */
-globalThis.card = async (url) => {
-  await globalThis.ready;
-  const own = new THREE.WebGLRenderer({
-    antialias: true,
-    alpha: true,
-    preserveDrawingBuffer: true,
-  });
-  own.toneMapping = THREE.ACESFilmicToneMapping;
-  own.setSize(680, 316);
-  const stage = new THREE.Scene();
-  const hdr = await new HDRLoader().loadAsync('/scripts/ships/.cache/night.hdr');
-  stage.environment = new THREE.PMREMGenerator(own).fromEquirectangular(hdr).texture;
-  const key = new THREE.DirectionalLight('#ffffff', 1.2);
-  key.position.set(5, 5, 5);
-  const point = new THREE.PointLight('#4DD0E1', 0.4);
-  point.position.set(-3, 2, -3);
-  const ship = createLiveShip((await loader.loadAsync(url)).scene, 'light');
-  const holder = new THREE.Group();
-  holder.scale.setScalar(2);
-  holder.rotation.y = -Math.PI / 5;
-  holder.add(ship.object);
-  stage.add(new THREE.AmbientLight('#ffffff', 0.6), key, point, holder);
-  const cam = new THREE.PerspectiveCamera(32, 680 / 316, 0.1, 100);
-  cam.position.set(1.5, 0.9, 2.2);
-  cam.lookAt(0, 0, 0);
-  clock.time = 3;
-  advanceClock(0, false);
-  ship.update();
-  own.render(stage, cam);
-  const data = own.domElement.toDataURL('image/png');
-  own.dispose();
-  return data;
 };

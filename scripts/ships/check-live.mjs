@@ -16,8 +16,8 @@ import { launch } from './browser.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const outDir = path.resolve(process.argv[2]);
 await mkdir(outDir, { recursive: true });
-const models = 'src/prototypes/ships/models/light';
-const urls = (await readdir(path.join(root, models))).map((f) => `/${models}/${f}`);
+const models = 'public/models/fleet/v1/light';
+const urls = (await readdir(path.join(root, models))).map((f) => `/models/fleet/v1/light/${f}`);
 const server = await createServer({
   root,
   mode: 'ships-many',

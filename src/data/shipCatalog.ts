@@ -3,17 +3,24 @@ import type { ShipModelType } from '@/types';
 export interface ShipCatalogEntry {
   id: string;
   name: string;
-  shipClass: 'Frigate' | 'Cruiser' | 'Dreadnought' | 'Destroyer';
+  shipClass: 'Corvette' | 'Frigate' | 'Cruiser' | 'Destroyer' | 'Dreadnought';
   modelType: ShipModelType;
   description: string;
   /** Files under /public. Light is for lists and previews, full for anything seen up close. */
   model: { light: string; full: string };
+  /** The light version, photographed for lists. */
+  still: string;
 }
 
-const oneModel = (file: string) => {
-  const path = `/models/ships/${file}`;
-  return { light: path, full: path };
-};
+/**
+ * These files are cached for a year, so changed ships need a new folder: v2, and so on. Leave the
+ * old one until nobody has a tab open that still asks for it.
+ */
+const FILES = '/models/fleet/v1';
+const files = (name: string): Pick<ShipCatalogEntry, 'model' | 'still'> => ({
+  model: { light: `${FILES}/light/${name}.glb`, full: `${FILES}/full/${name}.glb` },
+  still: `${FILES}/stills/${name}.webp`,
+});
 
 export const shipCatalog: ShipCatalogEntry[] = [
   {
@@ -21,15 +28,24 @@ export const shipCatalog: ShipCatalogEntry[] = [
     name: 'Republic Frigate',
     shipClass: 'Frigate',
     modelType: 'republic',
-    model: oneModel('republic_frigate.glb'),
+    ...files('republic_frigate'),
     description: 'Versatile Hammerhead-class cruiser, the backbone of the Republic Navy.',
+  },
+  {
+    id: 'republic-thranta',
+    name: 'Thranta-class Corvette',
+    shipClass: 'Corvette',
+    modelType: 'thranta',
+    ...files('thranta_corvette'),
+    description:
+      'Republic Thranta-class corvette, a fast escort for screening larger ships and running blockades.',
   },
   {
     id: 'republic-valor',
     name: 'Valor-class Cruiser',
     shipClass: 'Cruiser',
     modelType: 'valor',
-    model: oneModel('valor_class_cruiser.glb'),
+    ...files('valor_cruiser'),
     description:
       'Republic Valor-class cruiser adapted for frontline fleet actions and rapid-response command roles.',
   },
@@ -38,7 +54,7 @@ export const shipCatalog: ShipCatalogEntry[] = [
     name: 'Sith Dreadnought',
     shipClass: 'Dreadnought',
     modelType: 'sith',
-    model: oneModel('sith_dreadnought.glb'),
+    ...files('sith_dreadnought'),
     description: 'Harrower-class dreadnought, a fearsome capital ship of the Sith Empire.',
   },
   {
@@ -46,9 +62,27 @@ export const shipCatalog: ShipCatalogEntry[] = [
     name: 'Terminus-class Destroyer',
     shipClass: 'Destroyer',
     modelType: 'terminus',
-    model: oneModel('terminus_destroyer.glb'),
+    ...files('terminus_destroyer'),
     description:
       'Sith Empire Terminus-class destroyer serving as the backbone of the Imperial fleet for frontline engagements.',
+  },
+  {
+    id: 'sith-interdictor',
+    name: 'Interdictor-class Cruiser',
+    shipClass: 'Cruiser',
+    modelType: 'interdictor',
+    ...files('interdictor_cruiser'),
+    description:
+      'Interdictor-class cruiser of the Sith Empire, built to keep enemy ships from escaping into hyperspace.',
+  },
+  {
+    id: 'hutt-cruiser',
+    name: 'Hutt Cartel Cruiser',
+    shipClass: 'Cruiser',
+    modelType: 'hutt',
+    ...files('hutt_cartel_cruiser'),
+    description:
+      'Heavy cruiser of the Hutt Cartel, guarding its trade lanes and collecting its debts.',
   },
 ];
 
@@ -59,3 +93,8 @@ export const shipName = (modelType: ShipModelType) =>
 /** The catalogue entry a fleet's lead model is drawn with. */
 export const shipOfModel = (modelType: ShipModelType): ShipCatalogEntry =>
   shipCatalog.find((ship) => ship.modelType === modelType) ?? shipCatalog[0];
+
+/** The files that must be there before any of these ships can be seen. */
+export const firstFiles = (models: ShipModelType[]) => [
+  ...new Set(models.map((modelType) => shipOfModel(modelType).model.light)),
+];

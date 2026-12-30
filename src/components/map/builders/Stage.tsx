@@ -7,14 +7,17 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Canvas, useThree } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { Canvas, useThree, type Dpr } from '@react-three/fiber';
+import { OrbitControls, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import type { PlanetAppearance, ShipModelType } from '@/types';
 import { Formation, ModelBoundary } from '@/components/three/models';
+import { useSharpness } from '@/components/three/sharpness';
+import { SpeedWatch } from '@/components/three/SpeedWatch';
 import { PlanetEffects } from '@/components/three/PlanetEffects';
 import { ProceduralPlanet } from '@/components/three/ProceduralPlanet';
 import { crossfadeFrom } from '@/components/three/viewCrossfade';
+import { firstFiles } from '@/data/shipCatalog';
 import { Lights } from '../scene/Backdrop';
 
 function Stage({
@@ -23,18 +26,20 @@ function Stage({
   near,
   far,
   children,
+  dpr = [1, 2],
 }: {
   label: string;
   distance: number;
   near: number;
   far: number;
   children: ReactNode;
+  dpr?: Dpr;
 }) {
   return (
     <div className="b-canvas" role="img" aria-label={label}>
       <Canvas
         camera={{ position: [0, distance * 0.19, distance], fov: 34 }}
-        dpr={[1, 2]}
+        dpr={dpr}
         gl={{ alpha: true, preserveDrawingBuffer: true, toneMapping: THREE.ACESFilmicToneMapping }}
       >
         {children}
@@ -66,7 +71,13 @@ export function PlanetStage({ appearance, name }: { appearance: PlanetAppearance
   );
 }
 
-/** Keeps the last formation on stage until the models of the next one have loaded. */
+/** Waits for the files a formation needs before it can be seen. */
+function Loaded({ files, children }: { files: string[]; children: ReactNode }) {
+  useGLTF(files);
+  return children;
+}
+
+/** Keeps the last formation on stage until the next one has loaded. */
 function Ships({ lead, escorts }: { lead: ShipModelType; escorts: ShipModelType[] }) {
   const wanted = `${lead} ${escorts.join(' ')}`;
   const [shown, setShown] = useState({ lead, escorts, key: wanted });
@@ -77,13 +88,17 @@ function Ships({ lead, escorts }: { lead: ShipModelType; escorts: ShipModelType[
   }, [wanted]);
   const { width, height } = useThree((s) => s.size);
   const escorted = shown.escorts.length > 0;
+  const formation = <Formation lead={shown.lead} escorts={shown.escorts} />;
   return (
     <>
       <Dissolve on={`${shown.lead} ${escorted}`} />
       {/* Escorts trail to the right, so the whole group moves left, and shrinks on a narrow stage. */}
-      <group position-x={escorted ? -1.9 : 0} scale={Math.min(1, width / height / 1.1)}>
+      <group position-x={escorted ? -1.3 : 0} scale={Math.min(1, width / height / 1.1)}>
         <group rotation={[0, Math.PI + 0.75, 0]}>
-          <Formation lead={shown.lead} escorts={shown.escorts} />
+          {/* With a file missing, whichever ships there are still show. */}
+          <ModelBoundary key={shown.key} fallback={formation}>
+            <Loaded files={firstFiles([shown.lead, ...shown.escorts])}>{formation}</Loaded>
+          </ModelBoundary>
         </group>
       </group>
     </>
@@ -99,14 +114,20 @@ export function FleetStage({
   escorts: ShipModelType[];
   name: string;
 }) {
+  const { dpr, sample, restore } = useSharpness();
   return (
-    <Stage label={`Preview of ${name || 'the new fleet'}`} distance={17} near={7} far={28}>
+    <Stage
+      label={`Preview of ${name || 'the new fleet'}`}
+      distance={17}
+      near={7}
+      far={28}
+      dpr={dpr}
+    >
       <Lights />
-      <ModelBoundary>
-        <Suspense fallback={null}>
-          <Ships lead={lead} escorts={escorts} />
-        </Suspense>
-      </ModelBoundary>
+      <Suspense fallback={null}>
+        <Ships lead={lead} escorts={escorts} />
+      </Suspense>
+      <SpeedWatch onSample={sample} onGone={restore} />
     </Stage>
   );
 }

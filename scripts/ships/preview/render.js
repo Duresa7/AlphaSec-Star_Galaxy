@@ -10,8 +10,8 @@ import {
   BACKGROUND_COLOR,
   DIRECTIONAL_LIGHT,
   HEMISPHERE_LIGHT,
-} from '/src/config/lightingConfig.ts';
-import { PROPOSED_LIGHTING } from '/src/prototypes/ships/proposedLighting.ts';
+  PROPOSED_LIGHTING,
+} from './fleetViewLighting.ts';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 globalThis.document.body.append(renderer.domElement);

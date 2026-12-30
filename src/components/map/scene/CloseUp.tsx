@@ -1,7 +1,7 @@
-import { Suspense, useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { Formation, ModelBoundary, PlanetUpClose } from '@/components/three/models';
+import { Formation, PlanetUpClose } from '@/components/three/models';
 import { crossfadeFrom } from '@/components/three/viewCrossfade';
 import type { Fleet, StarSystem } from '@/types';
 import { escortModels } from '@/utils/fleetComposition';
@@ -47,11 +47,7 @@ function FleetUpClose({ fleet }: { fleet: Fleet }) {
   );
   return (
     <group rotation={[0, ARRIVAL.azimuth + Math.PI + 0.75, 0]} scale={0.38}>
-      <ModelBoundary key={fleet.modelType}>
-        <Suspense fallback={null}>
-          <Formation lead={fleet.modelType} escorts={escorts} />
-        </Suspense>
-      </ModelBoundary>
+      <Formation lead={fleet.modelType} escorts={escorts} />
     </group>
   );
 }

@@ -1,6 +1,6 @@
 # Fleet ship models
 
-Scripts that build the seven fleet ships on `/prototypes/ships`. Every shape and texture is
+Scripts that build the seven fleet ships on the map. The files are in `public/models/fleet/v1`. Every shape and texture is
 generated here. No third-party models or images are used.
 
 | File             | Job                                                             |
@@ -17,11 +17,9 @@ generated here. No third-party models or images are used.
 | `shapes/*.py`    | Plain grey forms of the six named ships, before any detail      |
 | `shapes.mjs`     | Renders those forms from exact cameras                          |
 | `compare.py`     | Lays them beside the private reference pictures                 |
-| `page-speed.mjs` | Frame rate of the real review page with escorts                 |
-| `stills.mjs`     | Pictures for the fleet cards                                    |
+| `stills.mjs`     | Pictures for the fleet builder                                  |
 | `browser.mjs`    | Starts headless Chrome on a chosen graphics chip                |
-| `publish.sh`     | Copies built ships into the review page                         |
-| `check-page.mjs` | Clicks through the review page in a headless browser            |
+| `publish.sh`     | Copies built ships into the app                                 |
 | `check-live.mjs` | Tests the map component: a crowd, a slow file, a missing file   |
 
 ## Rebuild
@@ -46,7 +44,8 @@ SHIPS=shapes DRAFT=1 blender -b -P build.py -- .cache/raw/shapes hammerhead harr
 python3 compare.py jobs .cache/shapes.json && node shapes.mjs .cache/shapes.json && python3 compare.py sheet
 ```
 
-`bash publish.sh` copies the built full and light versions into the review page.
+`bash publish.sh` copies the built full and light versions into the app and takes their pictures.
+Browsers keep them for a year, so once a version is live, changed ships need a new folder (`v2`).
 
 Set `BLENDER` to the Blender to use. The ships were built with 5.3.0. The browser scripts run on Windows and
 Linux. `GPU=integrated` makes them draw on the processor's own chip on Linux. Paint colours are in `SCHEMES` in `atlas.py`.
@@ -70,8 +69,10 @@ Linux. `GPU=integrated` makes them draw on the processor's own chip on Linux. Pa
 - **Placing.** The nose points along +Z, up is +Y and the longest side is 1 unit. Place, turn and scale
   it with a group around it.
 - **Versions.** `full` for a ship seen up close, `light` for lists, escorts and crowds. Only the version
-  asked for is loaded. `model` also takes one address, used for both. The files are not in `public/`
-  yet: they sit in `src/prototypes/ships/models`, so copy them or import them with `?url`.
+  asked for is loaded. `model` also takes one address, used for both. The addresses are in
+  `src/data/shipCatalog.ts`.
+- **Memory.** One open ship takes about 200 MB on the graphics chip. `useShipFile` in
+  `src/components/three/shipFiles.ts` lets go of ships nobody looks at. Use it wherever one is shown.
 - **Loading and failure.** `fallback` stands in while the file loads, and stays if it cannot be loaded.
   `onError` is then called once. The other ships carry on. It has its own loading and error handling, so
   it needs no `Suspense` around it. A failed address is remembered: to try it again, call

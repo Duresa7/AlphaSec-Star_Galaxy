@@ -15,6 +15,8 @@ import { crossfadeFrom } from '@/components/three/viewCrossfade';
 import { PlanetEffects } from '@/components/three/PlanetEffects';
 import { ModelBoundary } from '@/components/three/models';
 import { ProceduralPlanet } from '@/components/three/ProceduralPlanet';
+import { useSharpness } from '@/components/three/sharpness';
+import { SpeedWatch } from '@/components/three/SpeedWatch';
 import { CivilianTrafficLayer } from '@/components/galaxy/CivilianTrafficLayer';
 import {
   DOUBLE_CLICK_MS,
@@ -387,6 +389,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
   const uiHidden = useGalaxyUIStore((s) => s.uiHidden);
   const setHovered = useGalaxyUIStore((s) => s.setHovered);
   const setCarrying = useGalaxyUIStore((s) => s.setCarrying);
+  const { dpr, sample, restore } = useSharpness();
   const surface = useRef<HTMLDivElement>(null);
   const reticle = useRef<HTMLDivElement>(null);
   const labels = useRef(new Map<string, HTMLElement>());
@@ -575,7 +578,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
         eventSource={surface as RefObject<HTMLElement>}
         frameloop={covered ? 'never' : 'always'}
         camera={{ fov: MAP_FOV, near: 0.1, far: 3200, position: [0, 170, 0.2] }}
-        dpr={[1, 2]}
+        dpr={dpr}
         gl={{
           antialias: true,
           alpha: false,
@@ -598,6 +601,8 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
             </Suspense>
           </ModelBoundary>
         )}
+        {/* Right behind a ship its flames fill the screen, which is more than some chips can do. */}
+        {closeUp && resolved?.kind === 'fleet' && <SpeedWatch onSample={sample} onGone={restore} />}
         {!closeUp && <Landing />}
         <CameraController />
         <Framing />

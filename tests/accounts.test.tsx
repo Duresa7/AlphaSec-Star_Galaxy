@@ -65,7 +65,10 @@ vi.mock('../src/components/map/builders/Stage', () => ({
   FleetStage: () => null,
   PlanetStage: () => null,
 }));
-vi.mock('@/components/three/ShipPreview', () => ({ ShipPreview: () => null }));
+vi.mock('../src/components/map/builders/ShipPreview', () => ({
+  ShipPreview: () => null,
+  LivePreviews: ({ children }: { children: unknown }) => children,
+}));
 
 import { GalaxyRoute } from '../src/components/auth/GalaxyRoute';
 import {

@@ -8,7 +8,7 @@ import {
   BACKGROUND_COLOR,
   DIRECTIONAL_LIGHT,
   HEMISPHERE_LIGHT,
-} from '/src/config/lightingConfig.ts';
+} from './fleetViewLighting.ts';
 import { LiveShip } from '/src/components/three/liveShip/LiveShip.tsx';
 
 const root = createRoot(globalThis.document.getElementById('root'));

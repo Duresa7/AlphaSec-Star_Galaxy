@@ -5,7 +5,7 @@ import { clock, followPageTime } from '@/components/three/liveShip/clock';
 import { createLiveShip, type LiveShip as Live } from '@/components/three/liveShip/createLiveShip';
 import { LiveShip } from '@/components/three/liveShip/LiveShip';
 import { LOOKS } from '@/components/three/liveShip/looks';
-import stats from '@/prototypes/ships/models/stats.json';
+import stats from '../scripts/ships/stats.json';
 
 const load = vi.hoisted(() => ({ gltf: vi.fn(), frames: new Set<() => void>() }));
 vi.mock('@react-three/drei', () => ({ useGLTF: load.gltf }));

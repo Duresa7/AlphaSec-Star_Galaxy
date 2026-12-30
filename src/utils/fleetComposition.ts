@@ -86,6 +86,12 @@ export const replaceShip = (
   next: FleetShipEntry | null,
 ) => entries.flatMap((e) => (e === entry ? (next ?? []) : e));
 
+/** What leads a fleet whose ships have no model of their own. Everyone else flies Republic ships. */
+const FACTION_SHIP: Partial<Record<string, ShipModelType>> = {
+  sith_empire: 'sith',
+  hutt_cartel: 'hutt',
+};
+
 /** Which model leads the fleet: the ship there are most of, as long as it has a model. */
 export function leadModel(entries: FleetShipEntry[], faction: string): ShipModelType {
   let lead: FleetShipEntry | null = null;
@@ -94,8 +100,11 @@ export function leadModel(entries: FleetShipEntry[], faction: string): ShipModel
       lead = entry;
     }
   }
-  return lead?.modelType ?? (faction === 'sith_empire' ? 'sith' : 'republic');
+  return lead?.modelType ?? FACTION_SHIP[faction] ?? 'republic';
 }
+
+/** How many ships fly behind the lead ship when a fleet is seen up close. */
+export const MOST_ESCORTS = 5;
 
 /** The models to show around the lead ship, a few of each kind. */
 export function escortModels(entries: FleetShipEntry[], lead: ShipModelType): ShipModelType[] {
@@ -106,5 +115,5 @@ export function escortModels(entries: FleetShipEntry[], lead: ShipModelType): Sh
     ),
   );
   const own = models.indexOf(lead);
-  return own < 0 ? models : models.filter((_, i) => i !== own);
+  return (own < 0 ? models : models.filter((_, i) => i !== own)).slice(0, MOST_ESCORTS);
 }

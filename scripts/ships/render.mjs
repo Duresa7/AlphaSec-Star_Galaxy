@@ -16,7 +16,7 @@ import { launch } from './browser.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 const [outDir, sheetList, ...only] = process.argv.slice(2);
-const source = process.env.SHIPS_DIR ?? 'src/prototypes/ships/models';
+const source = process.env.SHIPS_DIR ?? 'public/models/fleet/v1';
 
 const SHEETS = {
   angles: (url) => ({

@@ -1,0 +1,233 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { existsSync, statSync } from 'node:fs';
+import * as THREE from 'three';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
+
+const three = vi.hoisted(() => ({
+  gltf: vi.fn(),
+  clear: vi.fn(),
+  preload: vi.fn(),
+  still: false,
+  initTexture: vi.fn(),
+  frames: new Set<() => void>(),
+}));
+vi.mock('@react-three/drei', () => ({
+  useGLTF: Object.assign(three.gltf, { clear: three.clear, preload: three.preload }),
+}));
+vi.mock('framer-motion', () => ({ useReducedMotion: () => three.still }));
+vi.mock('../src/components/map/scene/Backdrop', () => ({ Lights: () => null }));
+vi.mock('@react-three/fiber', async () => {
+  const { useEffect } = await import('react');
+  const gl = { initTexture: three.initTexture };
+  return {
+    Canvas: ({ children, frameloop }: { children: ReactNode; frameloop: string }) => (
+      <section data-testid="canvas" data-frameloop={frameloop}>
+        {children}
+      </section>
+    ),
+    useThree: (pick: (state: object) => unknown) => pick({ gl, invalidate: () => {} }),
+    useFrame: (step: () => void) =>
+      useEffect(() => {
+        three.frames.add(step);
+        return () => void three.frames.delete(step);
+      }),
+  };
+});
+/** Says which file a ship was drawn from, instead of drawing it. */
+vi.mock('@/components/three/liveShip/LiveShip', () => ({
+  LiveShip: ({ model, version }: { model: Record<string, string>; version: string }) => (
+    <b data-testid="ship">{model[version].replace('/models/fleet/v1/', '')}</b>
+  ),
+}));
+
+import { LivePreviews, ShipPreview } from '../src/components/map/builders/ShipPreview';
+import { LOOKS } from '../src/components/three/liveShip/looks';
+import { Formation } from '../src/components/three/models';
+import { shipCatalog } from '../src/data/shipCatalog';
+import { escortModels, leadModel, MOST_ESCORTS } from '../src/utils/fleetComposition';
+
+const files = new Map<string, THREE.Group | Error | Promise<void>>();
+const path = (short: string) => `/models/fleet/v1/${short}.glb`;
+const model = () => {
+  const map = new THREE.Texture();
+  return new THREE.Group().add(
+    new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ map })),
+  );
+};
+const arrive = (short: string) => files.set(path(short), model());
+const frame = (count = 1) => {
+  for (let i = 0; i < count; i++) act(() => three.frames.forEach((step) => step()));
+};
+const drawn = () => screen.queryAllByTestId('ship').map((ship) => ship.textContent);
+/** What was asked for as soon as the app started. */
+const atStart = three.preload.mock.calls.flat().map(String);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  files.clear();
+  three.still = false;
+  three.frames.clear();
+  three.gltf.mockImplementation((url: string) => {
+    const file = files.get(url);
+    if (file instanceof THREE.Group) return { scene: file };
+    if (!file) files.set(url, new Promise(() => {}));
+    throw files.get(url);
+  });
+  // React reports the unknown three.js elements and every caught load error.
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+describe('the ships there are', () => {
+  it('each have both versions, a picture and a look of their own, in reach of old tabs too', () => {
+    expect(shipCatalog).toHaveLength(7);
+    for (const { model: at, still } of shipCatalog) {
+      expect(statSync(`public${at.full}`).size).toBeLessThan(6 * 1048576);
+      expect(statSync(`public${at.light}`).size).toBeLessThan(1048576);
+      expect(existsSync(`public${still}`)).toBe(true);
+      expect(LOOKS).toHaveProperty(at.full.replace(/^.*\/|\.glb$/g, ''));
+    }
+    // A tab on the old app still asks for these.
+    for (const old of [
+      'republic_frigate',
+      'sith_dreadnought',
+      'terminus_destroyer',
+      'valor_class_cruiser',
+    ])
+      expect(existsSync(`public/models/ships/${old}.glb`)).toBe(true);
+  });
+
+  it('lead the fleets of their own side when nothing else says so', () => {
+    expect(leadModel([], 'hutt_cartel')).toBe('hutt');
+    expect(leadModel([], 'sith_empire')).toBe('sith');
+    expect(leadModel([], 'mandalorian_clans')).toBe('republic');
+  });
+
+  it('fly with no more escorts than there is room for', () => {
+    const entry = { name: '', shipClass: '', quantity: 9 };
+    const mixed = shipCatalog.map((s) => ({ ...entry, catalogId: s.id, modelType: s.modelType }));
+    expect(escortModels(mixed, 'hutt')).toHaveLength(MOST_ESCORTS);
+  });
+});
+
+describe('a fleet up close', () => {
+  it('loads nothing until it is shown, and then only its own ships', () => {
+    expect(atStart.filter((url) => url.includes('/fleet/'))).toEqual([]);
+    render(<Formation lead="valor" escorts={['thranta']} />);
+    expect(new Set(three.gltf.mock.calls.map(([url]) => url))).toEqual(
+      new Set([
+        path('full/valor_cruiser'),
+        path('light/valor_cruiser'),
+        path('light/thranta_corvette'),
+      ]),
+    );
+  });
+
+  it('keeps the light version of its lead ship when the full one cannot be loaded, and asks again', () => {
+    arrive('light/valor_cruiser');
+    files.set(path('full/valor_cruiser'), new Error('404'));
+    render(<Formation lead="valor" escorts={[]} />);
+    frame(3);
+    expect(drawn()).toEqual(['light/valor_cruiser.glb']);
+    expect(three.clear).toHaveBeenCalledWith(path('full/valor_cruiser'));
+  });
+
+  it('hands over the pictures of a ship one a frame, and only then lets go of the light one', () => {
+    arrive('light/valor_cruiser');
+    arrive('full/valor_cruiser');
+    render(<Formation lead="valor" escorts={[]} />);
+    expect(three.initTexture).not.toHaveBeenCalled();
+    expect(drawn()).toContain('light/valor_cruiser.glb');
+    frame(4);
+    expect(three.initTexture).toHaveBeenCalled();
+    expect(drawn()).toEqual(['full/valor_cruiser.glb']);
+  });
+
+  it('lets go of ships nobody looks at, but not of the last ones', () => {
+    vi.useFakeTimers();
+    const names = [
+      'sith_dreadnought',
+      'terminus_destroyer',
+      'interdictor_cruiser',
+      'hutt_cartel_cruiser',
+    ];
+    const scenes = names.map((name) => {
+      arrive(`light/${name}`);
+      arrive(`full/${name}`);
+      return files.get(path(`full/${name}`)) as THREE.Group;
+    });
+    const freed = vi.fn();
+    scenes.forEach((scene, i) =>
+      (scene.children[0] as THREE.Mesh).geometry.addEventListener('dispose', () => freed(names[i])),
+    );
+    const { rerender } = render(<Formation lead="sith" escorts={[]} />);
+    for (const lead of ['terminus', 'interdictor', 'hutt'] as const) {
+      frame(4);
+      rerender(<Formation lead={lead} escorts={[]} />);
+      act(() => void vi.advanceTimersByTime(1500));
+    }
+    expect(freed).toHaveBeenCalledWith('sith_dreadnought');
+    expect(three.clear).toHaveBeenCalledWith(path('full/sith_dreadnought'));
+    expect(freed).not.toHaveBeenCalledWith('hutt_cartel_cruiser');
+  });
+});
+
+describe('the list of ships', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    for (const name of ['ResizeObserver', 'IntersectionObserver'])
+      vi.stubGlobal(
+        name,
+        class {
+          observe() {}
+          disconnect() {}
+        },
+      );
+    for (const ship of shipCatalog) files.set(ship.model.light, model());
+  });
+  const list = () =>
+    render(
+      <LivePreviews>
+        <ul>
+          {shipCatalog.map((ship) => (
+            <li key={ship.id}>
+              <ShipPreview ship={ship} />
+              {ship.name}
+            </li>
+          ))}
+        </ul>
+      </LivePreviews>,
+    );
+  const rest = (name: string, ms = 200) => {
+    fireEvent.pointerOver(screen.getByText(name));
+    act(() => void vi.advanceTimersByTime(ms));
+  };
+
+  it('shows pictures, and loads no ship until the pointer rests on one', () => {
+    const { container } = list();
+    expect(container.querySelectorAll('img')).toHaveLength(7);
+    rest('Republic Frigate', 50);
+    rest('Valor-class Cruiser', 50);
+    expect(three.gltf).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('canvas')).toBeNull();
+  });
+
+  it('has one live ship at a time, which stops when it is left', () => {
+    const { container } = list();
+    rest('Republic Frigate');
+    rest('Hutt Cartel Cruiser');
+    expect(screen.getAllByTestId('canvas')).toHaveLength(1);
+    expect(drawn()).toEqual(['light/hutt_cartel_cruiser.glb']);
+    expect(screen.getByTestId('canvas').dataset.frameloop).toBe('always');
+    fireEvent.pointerLeave(container.querySelector('.b-live')!);
+    expect(screen.getByTestId('canvas').dataset.frameloop).toBe('never');
+  });
+
+  it('stays still for people who asked for less motion', () => {
+    three.still = true;
+    list();
+    rest('Hutt Cartel Cruiser');
+    expect(screen.queryByTestId('canvas')).toBeNull();
+    expect(three.gltf).not.toHaveBeenCalled();
+  });
+});
