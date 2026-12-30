@@ -16,8 +16,8 @@
     "bytes": 3818416
   },
   "full/terminus_destroyer": {
-    "triangles": 92940,
-    "bytes": 3503684
+    "triangles": 91824,
+    "bytes": 3477756
   },
   "full/thranta_corvette": {
     "triangles": 116789,
@@ -44,8 +44,8 @@
     "bytes": 931748
   },
   "light/terminus_destroyer": {
-    "triangles": 17003,
-    "bytes": 755360
+    "triangles": 16361,
+    "bytes": 741408
   },
   "light/thranta_corvette": {
     "triangles": 24948,

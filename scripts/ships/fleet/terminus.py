@@ -10,7 +10,7 @@ import math
 import numpy as np
 
 from kit import COAT, MECH, PLATE, SECOND, Ship, V, newell, unit
-from plating import Patch, bay, face, lightbar, loft, panel, plated, revolve, trench
+from plating import Patch, bay, coat_uv, face, lightbar, loft, panel, plated, revolve, trench
 
 DARK = "S0"
 DECK = "A1"
@@ -132,21 +132,22 @@ def cheek(s):
     inner, outer = [a[0], a[1], a[2], a[5], a[6]], [a[2], a[3], a[4], a[5]]
     face(s, out(inner, (0, 0, 1)), [((0.0130, 0.335), (0.0400, 0.335)), ((0.0130, 0.155), (0.0400, 0.155)), ((0.0130, -0.02), (0.0400, -0.02))], size=0.14, busy=0.35)
     face(s, out(outer, (0, 0, 1)), [((0.04, 0.300), (0.12, 0.270)), ((0.04, 0.115), (0.14, 0.085)), ((0.04, -0.075), (0.16, -0.105)), ((0.066, 0.300), (0.066, 0.110))], size=0.13, busy=0.45, tint=1.02)
-    # rim, then a short undercut that shades the well
+    # one thick slab: a plain upright edge, then a single deep bevel that leans back over the well
     rim = [a[k] for k in (0, 1, 3, 4)]
-    m = V(0.06, 0.05, 0)
+    m, Z, face_h, deep = V(0.06, 0.05, 0), V(0, 0, 1), 0.0064, 0.0135
+    outs = []
     for p, q in zip(rim, rim[1:]):
         d = unit(V(*(q - p)[:2], 0))
         o = V(-d[1], d[0], 0)
-        o = o if o.dot((p + q) / 2 - m) > 0 else -o
-        Z = V(0, 0, 1)
+        outs.append(o if o.dot((p + q) / 2 - m) > 0 else -o)
+    # the bevel turns the corners without a gap
+    lean = [outs[0], *((f + g) / (1 + f.dot(g)) for f, g in zip(outs, outs[1:])), outs[-1]]
+    low = [p - Z * drop - o * deep * (1.0 if k < 3 else 0.75) for k, (p, o) in enumerate(zip(rim, lean))]
+    for k, (p, q) in enumerate(zip(rim, rim[1:])):
+        o, along = outs[k], tuple(unit(q - p))
         with s.painted(COAT):
-            f = Patch(s, out([p, q, q - Z * 0.0070, p - Z * 0.0070], o), along=tuple(d))
-            plated(s, f, size=0.13, busy=0.0, tint=0.88)
-        strip_on(s, [p - Z * 0.0070 - o * 0.0022, q - Z * 0.0070 - o * 0.0022, q - Z * 0.0096 - o * 0.0022, p - Z * 0.0096 - o * 0.0022], o, "TRENCH")
-        f = Patch(s, out([p - Z * 0.0096, q - Z * 0.0096, q - Z * drop, p - Z * drop], o), along=tuple(d))
-        plated(s, f, size=0.10, busy=0.2, tint=0.9)
-    low = [p - V(0, 0, drop) for p in rim]
+            plated(s, Patch(s, out([p, q, q - Z * face_h, p - Z * face_h], o), along=along), size=0.40, busy=0.0, tint=0.92)
+            plated(s, Patch(s, out([p - Z * face_h, q - Z * face_h, low[k + 1], low[k]], o - Z), along=along), size=0.40, busy=0.0, tint=0.52)
     back = [V(WELL[1][0] - 0.011, 0.440, 0), V(0.024, 0.440, 0), V(0.044, 0.418, 0), V(0.146, -0.300, 0)]
     for (p, q), (g, k) in zip(zip(low, low[1:]), zip(back, back[1:])):
         panel(s, out([p, q, V(k[0], k[1], q[2]), V(g[0], g[1], p[2])], (0, 0, -1)), tint=0.45, along=q - p)
@@ -173,7 +174,7 @@ def cheek(s):
 
 def channel(s):
     """The deep cut down the middle, with lit walls and rails that step up to the bridge."""
-    ys = (0.480, 0.404, 0.250, 0.100, -0.060, -0.215)
+    ys = (0.4765, 0.404, 0.250, 0.100, -0.060, -0.215)
     for k, (f, b) in enumerate(zip(ys, ys[1:])):
         x = 0.0130
         n = max(1, int((f - b) / 0.05)) if s.full else 1
@@ -195,7 +196,7 @@ def channel(s):
     if s.full:  # ribs across the floor
         for y in np.linspace(0.44, -0.18, 14):
             s.box((0.0065, y, 0.0010), (0.0130, 0.0050, 0.0030), "METAL", taper=0.0, tint=0.7)
-    for y in (0.30, 0.16, 0.02):
+    for y in (0.30, 0.16, 0.02) if s.full else ():  # too thin to hold still from far away
         lightbar(s, (0.0085, y, 0.0018), (0, 1, 0), (1, 0, 0), 0.030, 0.0010, 0)
 
 
@@ -235,13 +236,20 @@ def crosspiece(s):
 
 def doorway(s):
     """Heavy squared surround in the middle of the bow well, with lit decks inside."""
-    y0, y1 = 0.4780, 0.4400
-    L = lambda y, x0, x1, z0, z1: np.array([(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)])
-    for x0, x1, z0, z1 in ((0.0150, 0.0260, TOP, 0.0010), (-0.0260, -0.0150, TOP, 0.0010), (-0.0260, 0.0260, 0.0010, 0.0085)):
-        r = [L(y0 - 0.0015, x0, x1, z0, z1), L(y1, x0, x1, z0, z1)]
-        loft(s, r, closed=True, look=lambda i, j: dict(size=0.05, busy=0.2, coat=COAT, tint=0.9), along=(0, 1, 0))
-        with s.painted(COAT):
-            face(s, out(r[0], (0, 1, 0)), size=0.06, busy=0.0, along=(0, 0, 1), tint=0.95)
+    y0, y1 = 0.4790, 0.4400
+    # one solid frame: the same outline drawn four times, from the wall behind to the opening
+    U = lambda w, top, y: [V(-w, y, TOP), V(-w, y, top), V(w, y, top), V(w, y, TOP)]
+    R = [U(0.0265, 0.0090, y1), U(0.0265, 0.0090, y0 - 0.0014), U(0.0251, 0.0076, y0), U(0.0152, 0.0002, y0), U(0.0140, -0.0010, y0 - 0.0014), U(0.0140, -0.0010, 0.4560)]
+    off = s.rng.random(2)
+    for j, (r0, r1) in enumerate(zip(R, R[1:])):
+        for i in range(3):
+            q = np.array([r0[i], r0[i + 1], r1[i + 1], r1[i]])
+            m = q.mean(0) - V(0, 0, -0.0100)
+            want = (0, 1, 0) if j == 2 else V(m[0], 0, m[2]) * (1 if j < 2 else -1) + V(0, 0.02 if j in (1, 3) else 0, 0)
+            q = out(q, want)
+            uv = np.stack([q[:, 0], q[:, 2]], 1) if j == 2 else np.stack([q[:, 0] + q[:, 2], q[:, 1]], 1)
+            with s.painted(COAT):
+                s.add(q, **coat_uv(s, uv, off), tint=(0.95, 1.08, 0.98, 0.9, 0.5)[j])
     y = 0.4560
     for k in range(4):
         z1, z0 = 0.0010 - 0.0058 * k, 0.0010 - 0.0058 * (k + 1)

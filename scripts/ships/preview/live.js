@@ -54,6 +54,10 @@ globalThis.frame = async (v) => {
     shown = ship;
   }
   ship.setEffects(v.effects ?? true);
+  // `hide: ["windows"]` shows what the windows alone add to a picture.
+  ship.object.traverse((node) => {
+    if (node.name === 'windows') node.visible = !v.hide?.includes('windows');
+  });
   const w = v.w ?? 900;
   const h = v.h ?? 560;
   renderer.setSize(w, h);

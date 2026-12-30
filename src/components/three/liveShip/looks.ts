@@ -35,6 +35,8 @@ export interface ShipLook {
   rhythm: Rhythm;
   /** How much the underside is lifted out of the dark. 0.1 unless given. */
   belly?: number;
+  /** How far windows dim when they shrink below a pixel, 0 to 1. Stops sparkle far away. */
+  calm?: number;
 }
 
 type Four = [number, number, number, number];
@@ -163,6 +165,7 @@ export const LOOKS: Record<string, ShipLook> = {
     },
   },
   terminus_destroyer: {
+    calm: 0.85,
     rhythm: {
       ...STEADY,
       beacon: [6, 5, 0.04, 0.14],

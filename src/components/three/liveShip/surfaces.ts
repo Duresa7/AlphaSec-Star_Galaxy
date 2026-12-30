@@ -124,6 +124,7 @@ const WINDOW_VERTEX = /* glsl */ `
 // Each pane opens onto a small box-shaped room, found by following the view ray
 // to its walls. It gives windows real parallax without any more geometry.
 const WINDOW_FRAGMENT = /* glsl */ `
+  uniform float uCalm;
   varying vec2 vUv;
   varying vec3 vView;
   flat varying vec4 vRoom;
@@ -162,6 +163,8 @@ const WINDOW_FRAGMENT = /* glsl */ `
       vec2 rim = min(vUv, 1.0 - vUv) * vec2(vPane.x, 1.0);
       shade *= smoothstep(0.02, 0.10, min(rim.x, rim.y));
     }
+    // A room smaller than a pixel lands on it or misses it as the ship turns, so soften it.
+    if (vPane.x > 0.0) shade *= 1.0 - uCalm * smoothstep(0.35, 1.1, size);
     gl_FragColor = vec4(vRoom.rgb * shade * 2.1 + vec3(0.004, 0.005, 0.007), 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -178,6 +181,7 @@ export function createWindowMaterial(uniforms: SurfaceUniforms, time: ShipTime, 
       uLive: uniforms.uLive,
       uRooms: { value: new THREE.Vector4(...look.rhythm.rooms) },
       uLantern: { value: look.rhythm.lantern },
+      uCalm: { value: look.calm ?? 0 },
     },
   });
 }
