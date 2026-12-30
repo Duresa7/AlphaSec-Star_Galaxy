@@ -4,6 +4,7 @@ import { Minus, X } from 'lucide-react';
 import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useRole } from '@/hooks/useRole';
+import { getOpenPlanet } from '@/utils/places';
 
 import type { StarSystem, Fleet, InfoPanelData, ViewMode } from '@/types';
 import { SystemInfo } from '@/components/panels/SystemInfo';
@@ -31,16 +32,8 @@ function resolvePanelData({
     const system = systems.find((s) => s.id === selectedSystemId);
     if (!system) return null;
 
-    const selectedPlanet = selectedPlanetId
-      ? system.planets.find((p) => p.id === selectedPlanetId)
-      : null;
-    if (selectedPlanet) {
-      return { type: 'planet', data: selectedPlanet };
-    }
-
-    return system.planets[0]
-      ? { type: 'planet', data: system.planets[0] }
-      : { type: 'system', data: system };
+    const planet = getOpenPlanet(system, selectedPlanetId);
+    return planet ? { type: 'planet', data: planet } : { type: 'system', data: system };
   }
 
   if (viewMode === 'fleet' && selectedFleetId) {

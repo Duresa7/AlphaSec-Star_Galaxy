@@ -59,11 +59,11 @@ export function GalaxyOverview() {
                 <div className="flex gap-3 text-right">
                   <div className="holo-overview-metric">
                     <div className="holo-overview-metric-value">{stats.planets}</div>
-                    <div className="holo-overview-metric-label">PLN</div>
+                    <div className="holo-overview-metric-label">PLANETS</div>
                   </div>
                   <div className="holo-overview-metric">
                     <div className="holo-overview-metric-value">{stats.fleets}</div>
-                    <div className="holo-overview-metric-label">FLTS</div>
+                    <div className="holo-overview-metric-label">FLEETS</div>
                   </div>
                   <div className="holo-overview-metric">
                     <div className="holo-overview-metric-value">{stats.shipUnits}</div>
