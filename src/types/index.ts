@@ -195,6 +195,7 @@ export interface AuditLogEntry {
 }
 
 export interface PlanetStatsUpdate {
+  name?: string;
   hyperlanes?: string[] | null;
   faction?: Faction;
   factionControl?: Partial<Record<Faction, number>> | null;

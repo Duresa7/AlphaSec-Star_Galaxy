@@ -314,6 +314,11 @@ export function MapPage() {
 
   const systems = useGalaxyDataStore((s) => s.systems);
   const conflict = useGalaxyDataStore((s) => s.conflicts[0]);
+  const deleting = useGalaxyDataStore((s) =>
+    s.pendingChanges.some(
+      (c) => c.kind === conflict?.kind && c.id === conflict.id && c.change === 'deleted',
+    ),
+  );
   const resolveConflict = useGalaxyDataStore((s) => s.resolveConflict);
   const writeError = useGalaxyDataStore((s) => s.writeError);
   const isWriting = useGalaxyDataStore((s) => s.isWriting);
@@ -599,7 +604,9 @@ export function MapPage() {
               ? 'has the same ID as a shared item. Download your draft before using the shared version.'
               : conflict.deleted
                 ? 'was deleted remotely. Saving cannot restore it.'
-                : 'changed remotely. Keeping your draft will overwrite the shared version on the next save.'}
+                : deleting
+                  ? 'changed remotely. Keeping the deletion will remove the newer version on the next save.'
+                  : 'changed remotely. Keeping your draft will apply your edits to the newer version on the next save.'}
           </p>
           <button
             className="holo-button holo-button-sm"
@@ -630,7 +637,7 @@ export function MapPage() {
               className="holo-button holo-button-sm"
               onClick={() => resolveConflict(conflict, 'local')}
             >
-              Keep my draft
+              {deleting ? 'Keep deletion' : 'Keep my draft'}
             </button>
           )}
         </div>
