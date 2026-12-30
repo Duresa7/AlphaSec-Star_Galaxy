@@ -3,8 +3,10 @@ import type { RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 import { dbToFleet, dbToSystem, type DbFleet, type DbSystem } from '@/data/supabaseStorage';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { useFactionStore } from '@/store/factionStore';
-import { useGalaxyDataStore } from '@/store/galaxyDataStore';
+import { LOAD_ERROR, useGalaxyDataStore } from '@/store/galaxyDataStore';
+import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
+import { logger } from '@/utils/logger';
 
 const FACTION_REFRESH_MS = 300;
 
@@ -15,6 +17,7 @@ function onSystemChange(payload: RealtimePostgresChangesPayload<DbSystem>) {
   const store = useGalaxyDataStore.getState();
   if (payload.eventType === 'DELETE') {
     const { id } = payload.old;
+    if (id) mentionDeletion('system', id);
     if (id) store.applyRemoteSystemDelete(id);
   } else store.applyRemoteSystemUpsert(dbToSystem(payload.new));
 }
@@ -23,6 +26,7 @@ function onFleetChange(payload: RealtimePostgresChangesPayload<DbFleet>) {
   const store = useGalaxyDataStore.getState();
   if (payload.eventType === 'DELETE') {
     const { id } = payload.old;
+    if (id) mentionDeletion('fleet', id);
     if (id) store.applyRemoteFleetDelete(id);
   } else store.applyRemoteFleetUpsert(dbToFleet(payload.new));
 }
@@ -35,17 +39,34 @@ function onSettingChange(payload: RealtimePostgresChangesPayload<{ key: string; 
   }
 }
 
+// Without the current factions the map cannot be trusted, so this fails like the rest of it.
 async function refreshFactions() {
-  const store = useFactionStore.getState();
-  await store.initializeFactions();
-  useGalaxyUIStore.getState().syncFactionFilters(store.getFactionIds());
+  try {
+    await useFactionStore.getState().initializeFactions();
+  } catch (error) {
+    logger.error('Failed to refresh factions:', error);
+    useGalaxyDataStore.setState({ loadError: LOAD_ERROR });
+  }
+}
+
+/** Says why something this person was working on disappeared. */
+function mentionDeletion(kind: 'system' | 'fleet', id: string) {
+  const { pendingChanges, systems, fleets } = useGalaxyDataStore.getState();
+  // With unsaved changes on it, the save bar says so instead.
+  if (pendingChanges.some((c) => c.kind === kind && c.id === id)) return;
+  const { selectedSystemId, selectedFleetId } = useGalaxySelectionStore.getState();
+  const { placement, setPlacement, notify } = useGalaxyUIStore.getState();
+  const moving = placement?.kind === 'move' && placement.target === kind && placement.id === id;
+  if (moving) setPlacement(null);
+  if (!moving && (kind === 'system' ? selectedSystemId : selectedFleetId) !== id) return;
+  const item = (kind === 'system' ? systems : fleets).find((i) => i.id === id);
+  if (item) notify(`Someone else deleted ${item.name}`);
 }
 
 /** Loads the shared map and keeps it up to date while the map is open. */
 export function useSharedMap() {
   useEffect(() => {
     void useGalaxyDataStore.getState().initializeData();
-    void refreshFactions();
     if (!supabaseConfigured) return;
 
     let refresh: number | undefined;

@@ -4,8 +4,12 @@ interface NormalizeFactionControlParams {
   current: Partial<Record<string, number>>;
   editedFaction: string;
   editedValue: number;
+  /** Settles ties. A faction it does not mention still keeps its share. */
   factionOrder: string[];
 }
+
+/** The least a faction can hold. Only removing it takes it off a planet. */
+const SMALLEST_SHARE = 1;
 
 export function normalizeFactionControl({
   current,
@@ -13,10 +17,14 @@ export function normalizeFactionControl({
   editedValue,
   factionOrder,
 }: NormalizeFactionControlParams): Partial<Record<string, number>> {
-  const clampedEditedValue = clamp(Math.round(editedValue), 0, 100);
-  const activeOtherFactions = factionOrder.filter(
+  const order = [...new Set([...factionOrder, ...Object.keys(current)])];
+  const activeOtherFactions = order.filter(
     (faction) => faction !== editedFaction && (current[faction] ?? 0) > 0,
   );
+  const asked = clamp(Math.round(editedValue), 0, 100);
+  // A full hundred is an explicit way to say that nobody else has any.
+  const clampedEditedValue =
+    asked === 100 ? asked : Math.min(asked, 100 - activeOtherFactions.length * SMALLEST_SHARE);
 
   if (activeOtherFactions.length === 0) {
     return { [editedFaction]: 100 };
@@ -51,13 +59,20 @@ export function normalizeFactionControl({
   const remainderPriority = [...activeOtherFactions].sort((left, right) => {
     const fractionalDiff = (fractionalParts.get(right) ?? 0) - (fractionalParts.get(left) ?? 0);
     if (fractionalDiff !== 0) return fractionalDiff;
-    return factionOrder.indexOf(left) - factionOrder.indexOf(right);
+    return order.indexOf(left) - order.indexOf(right);
   });
 
   for (let i = 0; i < remainderPriority.length && remainder > 0; i += 1) {
     const faction = remainderPriority[i];
     baseAllocations.set(faction, (baseAllocations.get(faction) ?? 0) + 1);
     remainder -= 1;
+  }
+
+  for (const faction of activeOtherFactions) {
+    if ((baseAllocations.get(faction) ?? 0) >= SMALLEST_SHARE) continue;
+    const [largest, share] = [...baseAllocations].reduce((a, b) => (b[1] > a[1] ? b : a));
+    baseAllocations.set(largest, share - SMALLEST_SHARE);
+    baseAllocations.set(faction, SMALLEST_SHARE);
   }
 
   const normalized: Partial<Record<string, number>> = { [editedFaction]: clampedEditedValue };

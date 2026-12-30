@@ -160,7 +160,7 @@ export function dbToSystem(row: DbSystem): StarSystem {
           hyperlanes: sanitizeStringArray(p.hyperlanes),
           climate: p.climate,
           terrain: p.terrain,
-          notable: p.notable,
+          notable: sanitizeStringArray(p.notable),
           nativeInhabitants: p.nativeInhabitants,
           systemId: row.id,
           factionControl: p.factionControl,
@@ -676,21 +676,39 @@ export async function upsertFaction(faction: FactionConfig, userId: string): Pro
   }
 }
 
+type FactionFields = Partial<
+  Pick<FactionConfig, 'label' | 'markerColor' | 'barColor' | 'sortOrder'>
+>;
+
+const factionColumns = ({ label, markerColor, barColor, sortOrder }: FactionFields) =>
+  Object.entries({
+    label,
+    marker_color: markerColor,
+    bar_color: barColor,
+    sort_order: sortOrder,
+  }).filter((column): column is [string, string | number] => column[1] !== undefined);
+
+/**
+ * Writes only the given fields, and only while they still hold what is `expected`. Resolves to
+ * false when the faction is gone or someone else has changed them.
+ */
 export async function updateFactionInDb(
   id: string,
-  updates: Partial<Pick<FactionConfig, 'label' | 'markerColor' | 'barColor' | 'sortOrder'>>,
-): Promise<void> {
-  if (!supabaseConfigured) return;
-  const dbUpdates: Record<string, unknown> = {};
-  if (updates.label !== undefined) dbUpdates.label = updates.label;
-  if (updates.markerColor !== undefined) dbUpdates.marker_color = updates.markerColor;
-  if (updates.barColor !== undefined) dbUpdates.bar_color = updates.barColor;
-  if (updates.sortOrder !== undefined) dbUpdates.sort_order = updates.sortOrder;
-  const { error } = await supabase.from('custom_factions').update(dbUpdates).eq('id', id);
+  updates: FactionFields,
+  expected: FactionFields,
+): Promise<boolean> {
+  if (!supabaseConfigured) return true;
+  let query = supabase
+    .from('custom_factions')
+    .update(Object.fromEntries(factionColumns(updates)))
+    .eq('id', id);
+  for (const [column, value] of factionColumns(expected)) query = query.eq(column, value);
+  const { data, error } = await query.select('id').maybeSingle();
   if (error) {
     logger.error('Failed to update faction:', error);
     throw error;
   }
+  return Boolean(data);
 }
 
 export async function deleteFactionFromDb(id: string) {

@@ -44,7 +44,7 @@ export function addOrIncrementCustomShipEntry(
 
   if (existingIndex >= 0) {
     return entries.map((entry, index) =>
-      index === existingIndex ? { ...entry, quantity: entry.quantity + incrementBy } : entry,
+      index === existingIndex ? { ...entry, quantity: (entry.quantity || 0) + incrementBy } : entry,
     );
   }
 
@@ -69,7 +69,7 @@ export function addCatalogShip(
 ): FleetShipEntry[] {
   if (entries.some((entry) => entry.catalogId === ship.id)) {
     return entries.map((entry) =>
-      entry.catalogId === ship.id ? { ...entry, quantity: entry.quantity + quantity } : entry,
+      entry.catalogId === ship.id ? { ...entry, quantity: (entry.quantity || 0) + quantity } : entry,
     );
   }
   const { id, name, shipClass, modelType } = ship;

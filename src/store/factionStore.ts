@@ -1,8 +1,10 @@
 import { useGalaxyDataStore } from './galaxyDataStore';
+import { useGalaxyUIStore } from './galaxyUIStore';
 import { create } from 'zustand';
 import type { FactionConfig } from '@/types';
 import {
   loadFactions,
+  updateFactionInDb,
   upsertFaction,
   deleteFactionFromDb,
   logAction,
@@ -59,6 +61,7 @@ const FALLBACK_COLOR = '#808080';
 interface FactionStore {
   factions: FactionConfig[];
   _map: Map<string, FactionConfig>;
+  /** Rejects when the factions could not be loaded, and keeps the ones it had. */
   initializeFactions: () => Promise<void>;
   getFactionLabel: (id: string) => string;
   getFactionMarkerColor: (id: string) => string;
@@ -67,10 +70,7 @@ interface FactionStore {
   getFactionById: (id: string) => FactionConfig | undefined;
   /** Resolves to false, with nothing changed, when the faction could not be shared. */
   createFaction: (config: Omit<FactionConfig, 'sortOrder' | 'isBuiltin'>) => Promise<boolean>;
-  updateFaction: (
-    id: string,
-    updates: Partial<Pick<FactionConfig, 'label' | 'markerColor' | 'barColor'>>,
-  ) => Promise<boolean>;
+  updateFaction: (id: string, updates: FactionUpdate) => Promise<boolean>;
   removalError: string | null;
   removingFaction: boolean;
   removeFaction: (id: string) => Promise<boolean>;
@@ -93,6 +93,29 @@ async function share(faction: FactionConfig): Promise<boolean> {
   }
 }
 
+type FactionUpdate = Partial<Pick<FactionConfig, 'label' | 'markerColor' | 'barColor'>>;
+
+/** Shares only the fields that were changed, and never over a newer version of them. */
+async function shareUpdate(before: FactionConfig, updates: FactionUpdate): Promise<boolean> {
+  try {
+    if (!(await getAuthenticatedUserId())) return false;
+    const seen = Object.fromEntries(
+      Object.keys(updates).map((key) => [key, before[key as keyof FactionUpdate]]),
+    );
+    if (await updateFactionInDb(before.id, updates, seen)) return true;
+    // A builtin can be missing from an older database. Anything else was changed or deleted.
+    const stored = await loadFactions();
+    if (before.isBuiltin && !stored.some((f) => f.id === before.id)) {
+      return share({ ...before, ...updates });
+    }
+    await useFactionStore.getState().initializeFactions();
+    return false;
+  } catch (error) {
+    logger.error('[factionStore] Failed to share faction:', error);
+    return false;
+  }
+}
+
 let factionLoad = 0;
 export const useFactionStore = create<FactionStore>((set, get) => ({
   factions: DEFAULT_FACTIONS,
@@ -100,20 +123,16 @@ export const useFactionStore = create<FactionStore>((set, get) => ({
 
   initializeFactions: async () => {
     const request = ++factionLoad;
-    try {
-      const loaded = await loadFactions();
-      if (request === factionLoad) {
-        // Merge: DB rows override defaults for matching IDs, append custom factions
-        const dbMap = new Map(loaded.map((f) => [f.id, f]));
-        const merged = DEFAULT_FACTIONS.map((d) => dbMap.get(d.id) ?? d);
-        for (const f of loaded) {
-          if (!merged.find((m) => m.id === f.id)) merged.push(f);
-        }
-        set({ factions: merged, _map: buildMap(merged) });
-      }
-    } catch (err) {
-      logger.error('Failed to load factions from Supabase, using defaults:', err);
+    const loaded = await loadFactions();
+    if (request !== factionLoad) return;
+    // Merge: DB rows override defaults for matching IDs, append custom factions
+    const dbMap = new Map(loaded.map((f) => [f.id, f]));
+    const merged = DEFAULT_FACTIONS.map((d) => dbMap.get(d.id) ?? d);
+    for (const f of loaded) {
+      if (!merged.find((m) => m.id === f.id)) merged.push(f);
     }
+    set({ factions: merged, _map: buildMap(merged) });
+    useGalaxyUIStore.getState().syncFactionFilters(merged.map((f) => f.id));
   },
 
   getFactionLabel: (id: string) => get()._map.get(id)?.label ?? FALLBACK_LABEL,
@@ -148,8 +167,7 @@ export const useFactionStore = create<FactionStore>((set, get) => ({
       set({ factions: next, _map: buildMap(next) });
     };
     swap(faction);
-    // An upsert, so that builtins which were never stored get created.
-    if (await share(faction)) {
+    if (await shareUpdate(before, updates)) {
       logAction('faction_updated', 'faction', id, faction.label, {
         fields: Object.keys(updates),
       }).catch(() => {});

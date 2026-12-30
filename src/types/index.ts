@@ -255,12 +255,26 @@ export type PlanetDraft = Omit<PendingCustomPlanet, 'color'> & {
 export type Placement =
   | { kind: 'planet'; draft: PlanetDraft }
   | { kind: 'fleet'; draft: FleetDraft }
-  | { kind: 'move'; target: 'system' | 'fleet'; id: string; name: string };
+  | {
+      kind: 'move';
+      target: 'system' | 'fleet';
+      id: string;
+      name: string;
+      /** Where it stood when the move began. */
+      from: Spot;
+    };
 
-/** What a full builder is open for: something new, or the design of something that exists. */
+/**
+ * What a full builder is open for: something new, or the design of something that exists. `start`
+ * is what the draft was copied from, which tells apart what was changed in the builder.
+ */
 export type OpenBuilder =
-  | { kind: 'planet'; draft: PlanetDraft; editing?: { systemId: string; planetId: string } }
-  | { kind: 'fleet'; draft: FleetDraft; editing?: { fleetId: string } };
+  | {
+      kind: 'planet';
+      draft: PlanetDraft;
+      editing?: { systemId: string; planetId: string; start: PlanetDraft };
+    }
+  | { kind: 'fleet'; draft: FleetDraft; editing?: { fleetId: string; start: FleetDraft } };
 
 /** A question that has to be answered before something hard to take back happens. */
 export interface MapQuestion {
@@ -324,6 +338,9 @@ export interface PendingChange {
   fields: string[];
 }
 
+/** A place on the map, seen from above. */
+export type Spot = { x: number; z: number };
+
 export interface GalaxyDataStore {
   pendingChanges: PendingChange[];
   canUndo: boolean;
@@ -340,25 +357,37 @@ export interface GalaxyDataStore {
   writeError: string | null;
   dismissWriteError: () => void;
   currentYear: number;
-  setCurrentYear: (year: number) => void;
+  /*
+   * `contested` marks an edit that began from a value someone else has changed since. It is kept,
+   * together with a conflict for this person to settle before saving.
+   */
+  setCurrentYear: (year: number, contested?: boolean) => void;
   initializeData: () => Promise<void>;
   applyRemoteSystemUpsert: (system: StarSystem) => void;
   applyRemoteSystemDelete: (id: string) => void;
   applyRemoteFleetUpsert: (fleet: Fleet) => void;
   applyRemoteFleetDelete: (id: string) => void;
   applyRemoteYear: (year: number) => void;
-  updatePlanetStats: (systemId: string, planetId: string, stats: PlanetStatsUpdate) => void;
+  updatePlanetStats: (
+    systemId: string,
+    planetId: string,
+    stats: PlanetStatsUpdate,
+    contested?: boolean,
+  ) => void;
   addCustomSystem: (system: StarSystem) => Promise<void>;
   removeCustomSystem: (id: string) => Promise<void>;
   previewCustomSystemPosition: (id: string, position: THREE.Vector3) => void;
-  updateCustomSystemPosition: (id: string, position: THREE.Vector3) => void;
+  /** `from` is where it stood when the move began. */
+  updateCustomSystemPosition: (id: string, position: THREE.Vector3, from?: Spot) => void;
   updateCustomSystemMarkerSize: (id: string, markerSize: number) => void;
   addCustomFleet: (fleet: Fleet) => Promise<void>;
   removeCustomFleet: (id: string) => Promise<void>;
   previewCustomFleetPosition: (id: string, position: THREE.Vector3) => void;
-  updateCustomFleetPosition: (id: string, position: THREE.Vector3) => void;
+  updateCustomFleetPosition: (id: string, position: THREE.Vector3, from?: Spot) => void;
+  /** Shows a marker where it really is again. */
+  cancelPositionPreview: (kind: 'system' | 'fleet', id: string) => void;
   updateFleetMarkerSize: (id: string, markerSize: number) => void;
-  updateFleetStats: (id: string, updates: FleetStatsUpdate) => void;
+  updateFleetStats: (id: string, updates: FleetStatsUpdate, contested?: boolean) => void;
   getFilteredSystems: () => StarSystem[];
   getFactionStats: () => Record<string, { planets: number; fleets: number; shipUnits: number }>;
   dirtySystemIds: Set<string>;

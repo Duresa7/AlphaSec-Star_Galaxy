@@ -52,6 +52,10 @@ export const shipCatalog: ShipCatalogEntry[] = [
   },
 ];
 
-/** The catalogue entry a fleet's lead model belongs to. */
+/** What a lead model is called. A newer or older kind than this list has is not passed off as one. */
+export const shipName = (modelType: ShipModelType) =>
+  shipCatalog.find((ship) => ship.modelType === modelType)?.name ?? `Unknown ship (${modelType})`;
+
+/** The catalogue entry a fleet's lead model is drawn with. */
 export const shipOfModel = (modelType: ShipModelType): ShipCatalogEntry =>
   shipCatalog.find((ship) => ship.modelType === modelType) ?? shipCatalog[0];

@@ -8,6 +8,7 @@ import type {
   PlanetStatsUpdate,
   StarSystem,
   Fleet,
+  Spot,
 } from '@/types';
 import { starSystems, fleets } from '@/data/galaxyData';
 import {
@@ -43,6 +44,7 @@ import { useGalaxyUIStore } from './galaxyUIStore';
 import { useFactionStore } from './factionStore';
 
 const DEFAULT_TIMELINE_YEAR = 180;
+export const LOAD_ERROR = 'Could not load the shared map. Saving is paused.';
 
 const cloneSystem = (system: StarSystem): StarSystem => ({
   ...system,
@@ -460,11 +462,29 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     publish(target, { conflicts });
   }
 
-  function record(target: Target, current: Value, operation: Operation) {
+  // What an item is without the drag previews, which exist only in the rendered arrays.
+  function settled(target: Target): Value {
     const draft = history.drafts().find((d) => matches(d, target));
-    // A drag preview exists only in the rendered array.
-    const before = draft ? draft.after : (shared(target) ?? current);
-    if (history.record(target, before, operation)) publish(target);
+    return draft ? draft.after : shared(target);
+  }
+
+  function record(target: Target, current: Value, operation: Operation, contested = false) {
+    const before = settled(target) ?? current;
+    if (!history.record(target, before, operation)) return;
+    const { conflicts } = get();
+    const change = summarize(history.drafts().find((d) => matches(d, target))!);
+    if (!contested || change?.change !== 'edited' || conflicts.some((c) => matches(c, target))) {
+      publish(target);
+      return;
+    }
+    const { kind, id, name } = change;
+    publish(target, { conflicts: [...conflicts, { kind, id, name, deleted: false }] });
+  }
+
+  function moved(target: Target, from: Spot | undefined) {
+    const item = settled(target);
+    if (!from || !item || typeof item === 'number') return false;
+    return item.position.x !== from.x || item.position.z !== from.z;
   }
 
   function editSystem(
@@ -473,24 +493,32 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     apply: (s: StarSystem) => StarSystem,
     continuous = false,
     planetId?: string,
+    contested?: boolean,
   ) {
     const current = get().systems.find((s) => s.id === id);
     if (!current) return;
-    record({ kind: 'system', id }, current, {
-      fields,
-      continuous,
-      planetId,
-      apply: (value) => apply(value as StarSystem),
-    });
+    record(
+      { kind: 'system', id },
+      current,
+      { fields, continuous, planetId, apply: (value) => apply(value as StarSystem) },
+      contested,
+    );
   }
-  function editFleet(id: string, fields: string[], apply: (f: Fleet) => Fleet, continuous = false) {
+  function editFleet(
+    id: string,
+    fields: string[],
+    apply: (f: Fleet) => Fleet,
+    continuous = false,
+    contested?: boolean,
+  ) {
     const current = get().fleets.find((f) => f.id === id);
     if (!current) return;
-    record({ kind: 'fleet', id }, current, {
-      fields,
-      continuous,
-      apply: (value) => apply(value as Fleet),
-    });
+    record(
+      { kind: 'fleet', id },
+      current,
+      { fields, continuous, apply: (value) => apply(value as Fleet) },
+      contested,
+    );
   }
   function add(kind: 'system' | 'fleet', item: StarSystem | Fleet) {
     const target = { kind, id: item.id };
@@ -534,12 +562,13 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     canUndo: false,
     conflicts: [],
     currentYear: DEFAULT_TIMELINE_YEAR,
-    setCurrentYear: (year) =>
-      record(timeline, get().currentYear, {
-        fields: ['currentYear'],
-        continuous: true,
-        apply: () => year,
-      }),
+    setCurrentYear: (year, contested) =>
+      record(
+        timeline,
+        get().currentYear,
+        { fields: ['currentYear'], continuous: true, apply: () => year },
+        contested,
+      ),
 
     getFilteredSystems: () => {
       const state = get();
@@ -593,6 +622,8 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
           loadFromSupabase(),
           loadFleetsFromSupabase(),
           loadSetting('current_year'),
+          // Shares and markers mean little without them, so the map loads and fails with them.
+          useFactionStore.getState().initializeFactions(),
         ]);
         if (loading !== request) return;
         loading = undefined;
@@ -617,7 +648,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
         if (loading !== request) return;
         loading = undefined;
         logger.error('Failed to initialize custom data from Supabase:', error);
-        set({ isLoading: false, loadError: 'Could not load the shared map. Saving is paused.' });
+        set({ isLoading: false, loadError: LOAD_ERROR });
       }
     },
 
@@ -634,7 +665,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     removeCustomSystem: async (id) => remove('system', id),
     removeCustomFleet: async (id) => remove('fleet', id),
 
-    updatePlanetStats: (id, planetId, updates) => {
+    updatePlanetStats: (id, planetId, updates, contested) => {
       const system = get().systems.find((s) => s.id === id);
       const planet = system?.planets.find((p) => p.id === planetId);
       if (!system || !planet) return;
@@ -650,13 +681,15 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
         (s) => ({
           ...s,
           name: name && linked ? name : s.name,
-          faction: stats.faction || s.faction,
+          // The first planet speaks for its system, as it does when the system is loaded.
+          faction: (s.planets[0].id === planetId && stats.faction) || s.faction,
           planets: s.planets.map((p) =>
             p.id === planetId ? { ...applyPlanetStatsPatch(p, stats), name: name || p.name } : p,
           ),
         }),
         fields.some((field) => field !== 'faction'),
         planetId,
+        contested,
       );
     },
     renameCustomSystem: (id, raw) => {
@@ -675,19 +708,23 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       set((state) => ({
         fleets: state.fleets.map((f) => (f.id === id ? { ...f, position: position.clone() } : f)),
       })),
-    updateCustomSystemPosition: (id, position) => {
+    cancelPositionPreview: (kind, id) => publish({ kind, id }),
+    updateCustomSystemPosition: (id, position, from) => {
       const next = position.clone();
-      editSystem(id, ['position'], (s) => ({ ...s, position: next }));
+      const contested = moved({ kind: 'system', id }, from);
+      const apply = (s: StarSystem) => ({ ...s, position: next });
+      editSystem(id, ['position'], apply, false, undefined, contested);
     },
-    updateCustomFleetPosition: (id, position) => {
+    updateCustomFleetPosition: (id, position, from) => {
       const next = position.clone();
-      editFleet(id, ['position'], (f) => ({ ...f, position: next }));
+      const contested = moved({ kind: 'fleet', id }, from);
+      editFleet(id, ['position'], (f) => ({ ...f, position: next }), false, contested);
     },
     updateCustomSystemMarkerSize: (id, value) =>
       editSystem(id, ['markerSize'], (s) => ({ ...s, markerSize: clampMarkerSize(value) }), true),
     updateFleetMarkerSize: (id, value) =>
       editFleet(id, ['markerSize'], (f) => ({ ...f, markerSize: clampMarkerSize(value) }), true),
-    updateFleetStats: (id, updates) => {
+    updateFleetStats: (id, updates, contested) => {
       const allowed = ['name', 'commander', 'faction', 'modelType', 'composition', 'shipCount'];
       const patch = Object.fromEntries(
         Object.entries(updates).filter(([field]) => allowed.includes(field)),
@@ -707,6 +744,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
           return next;
         },
         continuous,
+        contested,
       );
     },
 
