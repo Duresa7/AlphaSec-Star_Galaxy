@@ -9,7 +9,6 @@ import { DEFAULT_TOPDOWN_SYSTEM_MARKER_SIZE } from '@/config/topDownMarkerConfig
 export function SystemInfo({ system, editable }: { system: StarSystem; editable: boolean }) {
   const removeCustomSystem = useGalaxyDataStore((s) => s.removeCustomSystem);
   const setInfoPanelData = useGalaxySelectionStore((s) => s.setInfoPanelData);
-  const setSelectedSystem = useGalaxySelectionStore((s) => s.setSelectedSystem);
   const setSelectedPlanet = useGalaxySelectionStore((s) => s.setSelectedPlanet);
   const updateCustomSystemMarkerSize = useGalaxyDataStore((s) => s.updateCustomSystemMarkerSize);
   const viewMode = useGalaxySelectionStore((s) => s.viewMode);
@@ -139,8 +138,6 @@ export function SystemInfo({ system, editable }: { system: StarSystem; editable:
         <button
           onClick={() => {
             removeCustomSystem(system.id);
-            setInfoPanelData(null);
-            setSelectedSystem(null);
           }}
           className="holo-button holo-button-danger holo-button-sm w-full mt-2"
         >

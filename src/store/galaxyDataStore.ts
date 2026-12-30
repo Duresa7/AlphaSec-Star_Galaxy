@@ -203,11 +203,43 @@ const mergeSavedSnapshotEntries = <T extends { id: string }>(
   return nextSnapshot;
 };
 
+function pending(dirtySystemIds: Set<string>, dirtyFleetIds: Set<string>, dirtyTimeline: boolean) {
+  return {
+    dirtySystemIds,
+    dirtyFleetIds,
+    dirtyTimeline,
+    hasPendingChanges: !!(dirtySystemIds.size || dirtyFleetIds.size || dirtyTimeline),
+  };
+}
+
+async function runWrite(action: string, write: (uid: string) => Promise<void>) {
+  const { getState, setState } = useGalaxyDataStore;
+  const state = getState();
+  if (state.isWriting || state.loadError || state.isLoading) return;
+  setState({ isWriting: true, writeError: null });
+  try {
+    const uid = await getAuthenticatedUserId();
+    if (!uid) {
+      setState({ writeError: `Could not ${action}. Sign in and try again.` });
+      return;
+    }
+    await write(uid);
+  } catch (error) {
+    logger.error(`Failed to ${action}`, error);
+    setState({ writeError: `Could not ${action}. Check your connection and try again.` });
+  } finally {
+    setState({ isWriting: false });
+  }
+}
+
 export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
   systems: [...starSystems],
   fleets: [...fleets],
   isLoading: true,
   loadError: null,
+  isWriting: false,
+  writeError: null,
+  dismissWriteError: () => set({ writeError: null }),
   currentYear: DEFAULT_TIMELINE_YEAR,
   setCurrentYear: (year: number) =>
     set({ currentYear: year, dirtyTimeline: true, hasPendingChanges: true }),
@@ -387,40 +419,31 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
     }
   },
 
-  addCustomSystem: (system) => {
-    set((state) => ({
-      systems: [...state.systems, system],
-    }));
-    useGalaxyUIStore.getState().setPlacementMode(false);
-    getAuthenticatedUserId().then((uid) => {
-      if (uid) {
-        insertCustomSystem(system, uid).catch((err) =>
-          logger.error('[galaxyDataStore] Failed to save system:', err),
-        );
-        auditLog('system_created', 'system', system.id, system.name);
-      }
-    });
-  },
+  addCustomSystem: (system) =>
+    runWrite('create system', async (uid) => {
+      const placement = useGalaxyUIStore.getState();
+      await insertCustomSystem(system, uid);
+      get().applyRemoteSystemUpsert(system);
+      if (placement.pendingCustomPlanet === useGalaxyUIStore.getState().pendingCustomPlanet)
+        placement.setPlacementMode(false);
+      auditLog('system_created', 'system', system.id, system.name);
+    }),
 
-  removeCustomSystem: (id) => {
-    const systemToRemove = getSystemsMap(get().systems).get(id);
-    set((state) => ({
-      systems: state.systems.filter((s) => s.id !== id),
-    }));
-    const selStore = useGalaxySelectionStore.getState();
-    if (selStore.selectedSystemId === id) {
-      selStore.setSelectedSystem(null);
-    }
-    if (shouldClearPanelForSystem(selStore.infoPanelData, id)) {
-      selStore.setInfoPanelData(null);
-    }
-    deleteSystemFromSupabase(id).catch((err) =>
-      logger.error('[galaxyDataStore] Failed to delete system:', err),
-    );
-    if (systemToRemove) {
-      auditLog('system_deleted', 'system', id, systemToRemove.name);
-    }
-  },
+  removeCustomSystem: (id) =>
+    runWrite('delete system', async () => {
+      const existing = getSystemsMap(get().systems).get(id);
+      if (!existing?.isCustom || _baseSystemsById.has(id)) return;
+      await deleteSystemFromSupabase(id);
+      const state = get();
+      const dirty = new Set(state.dirtySystemIds);
+      dirty.delete(id);
+      for (const [key, audit] of _pendingPlanetAudits) {
+        if (audit.systemId === id) _pendingPlanetAudits.delete(key);
+      }
+      set(pending(dirty, state.dirtyFleetIds, state.dirtyTimeline));
+      get().applyRemoteSystemDelete(id);
+      auditLog('system_deleted', 'system', id, existing.name);
+    }),
 
   previewCustomSystemPosition: (id, position) => {
     if (!getSystemsMap(get().systems).has(id)) return;
@@ -455,40 +478,28 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
     }));
   },
 
-  addCustomFleet: (fleet) => {
-    set((state) => ({
-      fleets: [...state.fleets, fleet],
-    }));
-    useGalaxyUIStore.getState().setFleetPlacementMode(false);
-    getAuthenticatedUserId().then((uid) => {
-      if (uid) {
-        insertCustomFleet(fleet, uid).catch((err) =>
-          logger.error('[galaxyDataStore] Failed to save fleet:', err),
-        );
-        auditLog('fleet_created', 'fleet', fleet.id, fleet.name);
-      }
-    });
-  },
+  addCustomFleet: (fleet) =>
+    runWrite('create fleet', async (uid) => {
+      const placement = useGalaxyUIStore.getState();
+      await insertCustomFleet(fleet, uid);
+      get().applyRemoteFleetUpsert(fleet);
+      if (placement.pendingCustomFleet === useGalaxyUIStore.getState().pendingCustomFleet)
+        placement.setFleetPlacementMode(false);
+      auditLog('fleet_created', 'fleet', fleet.id, fleet.name);
+    }),
 
-  removeCustomFleet: (id) => {
-    const fleetToRemove = getFleetsMap(get().fleets).get(id);
-    set((state) => ({
-      fleets: state.fleets.filter((f) => f.id !== id),
-    }));
-    const selStore = useGalaxySelectionStore.getState();
-    if (selStore.selectedFleetId === id) {
-      selStore.setSelectedFleet(null);
-    }
-    if (shouldClearPanelForFleet(selStore.infoPanelData, id)) {
-      selStore.setInfoPanelData(null);
-    }
-    deleteFleetFromSupabase(id).catch((err) =>
-      logger.error('[galaxyDataStore] Failed to delete fleet:', err),
-    );
-    if (fleetToRemove) {
-      auditLog('fleet_deleted', 'fleet', id, fleetToRemove.name);
-    }
-  },
+  removeCustomFleet: (id) =>
+    runWrite('delete fleet', async () => {
+      const existing = getFleetsMap(get().fleets).get(id);
+      if (!existing?.isCustom || _baseFleetsById.has(id)) return;
+      await deleteFleetFromSupabase(id);
+      const state = get();
+      const dirty = new Set(state.dirtyFleetIds);
+      dirty.delete(id);
+      set(pending(state.dirtySystemIds, dirty, state.dirtyTimeline));
+      get().applyRemoteFleetDelete(id);
+      auditLog('fleet_deleted', 'fleet', id, existing.name);
+    }),
 
   previewCustomFleetPosition: (id, position) => {
     if (!getFleetsMap(get().fleets).has(id)) return;
@@ -662,6 +673,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
   },
 
   discardAllChanges: async () => {
+    if (get().isWriting) return;
     _pendingPlanetAudits.clear();
     set({
       systems: cloneSystems(_systemsSnapshot),

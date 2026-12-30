@@ -65,9 +65,6 @@ export function PlanetInfo({ planet, editable }: PlanetInfoProps) {
   const removeCustomSystem = useGalaxyDataStore((s) => s.removeCustomSystem);
 
   const viewMode = useGalaxySelectionStore((s) => s.viewMode);
-  const setInfoPanelData = useGalaxySelectionStore((s) => s.setInfoPanelData);
-  const setSelectedSystem = useGalaxySelectionStore((s) => s.setSelectedSystem);
-  const setSelectedPlanet = useGalaxySelectionStore((s) => s.setSelectedPlanet);
 
   const allFactions = useFactionStore((s) => s.factions);
   const getFactionLabel = useFactionStore((s) => s.getFactionLabel);
@@ -158,10 +155,7 @@ export function PlanetInfo({ planet, editable }: PlanetInfoProps) {
 
   const handleDeletePlanet = useCallback(() => {
     removeCustomSystem(planet.systemId);
-    setInfoPanelData(null);
-    setSelectedPlanet(null);
-    setSelectedSystem(null);
-  }, [removeCustomSystem, planet.systemId, setInfoPanelData, setSelectedPlanet, setSelectedSystem]);
+  }, [removeCustomSystem, planet.systemId]);
 
   const parseNotable = (raw: string) =>
     raw

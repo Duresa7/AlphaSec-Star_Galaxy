@@ -313,6 +313,8 @@ export function MapPage() {
   }, [initializeData]);
 
   const systems = useGalaxyDataStore((s) => s.systems);
+  const writeError = useGalaxyDataStore((s) => s.writeError);
+  const isWriting = useGalaxyDataStore((s) => s.isWriting);
   const loadError = useGalaxyDataStore((s) => s.loadError);
   const isLoading = useGalaxyDataStore((s) => s.isLoading);
   const hasCompletedTour = useCallback(
@@ -408,14 +410,14 @@ export function MapPage() {
                     await saveAllChanges();
                     setSaving(false);
                   }}
-                  disabled={saving || isLoading || !!loadError}
+                  disabled={saving || isWriting || isLoading || !!loadError}
                   className="holo-button holo-button-sm"
                 >
                   {saving ? 'Saving...' : 'Save Changes'}
                 </button>
                 <button
                   onClick={() => discardAllChanges()}
-                  disabled={saving || isLoading || !!loadError}
+                  disabled={saving || isWriting || isLoading || !!loadError}
                   className="holo-button holo-button-sm holo-button-danger"
                 >
                   Discard
@@ -584,6 +586,20 @@ export function MapPage() {
       )}
 
       <LoadingScreen />
+      {writeError && (
+        <div
+          role="alert"
+          className="absolute bottom-32 right-6 z-[90] flex items-center gap-3 bg-black/90 p-3 text-sm text-white"
+        >
+          {writeError}
+          <button
+            className="holo-button holo-button-sm"
+            onClick={() => useGalaxyDataStore.getState().dismissWriteError()}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       {loadError && (
         <div
           role="alert"

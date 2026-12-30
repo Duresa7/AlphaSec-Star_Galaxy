@@ -291,7 +291,12 @@ export async function batchUpsertSystems(systems: StarSystem[], userId: string):
 
 export async function deleteCustomSystem(id: string): Promise<void> {
   if (!supabaseConfigured) return;
-  const { error } = await supabase.from('custom_systems').delete().eq('id', id);
+  const { error } = await supabase
+    .from('custom_systems')
+    .delete()
+    .eq('id', id)
+    .select('id')
+    .single();
   if (error) {
     logger.error('Failed to delete custom system:', error);
     throw error;
@@ -328,7 +333,12 @@ export async function batchUpsertFleets(fleets: Fleet[], userId: string): Promis
 
 export async function deleteCustomFleet(id: string): Promise<void> {
   if (!supabaseConfigured) return;
-  const { error } = await supabase.from('custom_fleets').delete().eq('id', id);
+  const { error } = await supabase
+    .from('custom_fleets')
+    .delete()
+    .eq('id', id)
+    .select('id')
+    .single();
   if (error) {
     logger.error('Failed to delete custom fleet:', error);
     throw error;

@@ -90,6 +90,7 @@ const buildFleet = (id: string): Fleet => ({
 describe('useGalaxyDataStore.saveAllChanges', () => {
   beforeEach(async () => {
     await useGalaxyDataStore.getState().discardAllChanges();
+    vi.clearAllMocks();
     mocks.loadCustomSystems.mockReset();
     mocks.loadCustomFleets.mockReset();
     mocks.loadSetting.mockReset();
@@ -206,6 +207,49 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     expect(get().loadError).toBeNull();
     await get().saveAllChanges();
     expect(get().hasPendingChanges).toBe(false);
+  });
+
+  it('keeps failed placements retryable, and does not publish or audit unconfirmed changes', async () => {
+    const get = useGalaxyDataStore.getState;
+    await get().initializeData();
+    const system = { ...buildSystem('new'), isCustom: true };
+    const fleet = { ...buildFleet('new-fleet'), isCustom: true };
+    mocks.getAuthenticatedUserId.mockResolvedValueOnce(null);
+    await get().addCustomSystem(system);
+    expect(get().systems.some((s) => s.id === system.id)).toBe(false);
+    expect(get().writeError).toBeTruthy();
+    mocks.insertCustomFleet.mockRejectedValueOnce(new Error('offline'));
+    await get().addCustomFleet(fleet);
+    expect(get().fleets.some((f) => f.id === fleet.id)).toBe(false);
+    expect(mocks.logAction).not.toHaveBeenCalled();
+    await get().addCustomSystem(system);
+    await get().addCustomFleet(fleet);
+    await get().discardAllChanges();
+    mocks.deleteCustomSystem.mockRejectedValueOnce(new Error('offline'));
+    mocks.getAuthenticatedUserId.mockResolvedValueOnce(null);
+    await get().removeCustomFleet(fleet.id);
+    await get().removeCustomSystem(system.id);
+    expect(get().writeError).toBeTruthy();
+    expect(get().fleets.some((f) => f.id === fleet.id)).toBe(true);
+    expect(get().systems.some((s) => s.id === system.id)).toBe(true);
+    expect(mocks.logAction).toHaveBeenCalledTimes(2);
+  });
+
+  it('forgets deleted dirty entities and their pending planet audits on success', async () => {
+    const get = useGalaxyDataStore.getState;
+    const system = { ...buildSystem('gone'), isCustom: true };
+    mocks.loadCustomSystems.mockResolvedValue([system]);
+    mocks.loadCustomFleets.mockResolvedValue([{ ...buildFleet('gone-fleet'), isCustom: true }]);
+    await get().initializeData();
+    get().updatePlanetStats('gone', 'gone-prime', { climate: 'Cold' });
+    get().updateFleetMarkerSize('gone-fleet', 3);
+    await get().removeCustomSystem('gone');
+    await get().removeCustomFleet('gone-fleet');
+    expect(get().hasPendingChanges).toBe(false);
+    await get().discardAllChanges();
+    expect(get().systems.some((s) => s.id === 'gone')).toBe(false);
+    expect(get().fleets.some((f) => f.id === 'gone-fleet')).toBe(false);
+    expect(mocks.logAction).toHaveBeenCalledTimes(2);
   });
 
   it('keeps failed entities dirty and clears successful entities', async () => {
