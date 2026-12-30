@@ -324,6 +324,11 @@ export function MapPage() {
 
   const systems = useGalaxyDataStore((s) => s.systems);
   const conflict = useGalaxyDataStore((s) => s.conflicts[0]);
+  const deleting = useGalaxyDataStore((s) =>
+    s.pendingChanges.some(
+      (c) => c.kind === conflict?.kind && c.id === conflict.id && c.change === 'deleted',
+    ),
+  );
   const resolveConflict = useGalaxyDataStore((s) => s.resolveConflict);
   const writeError = useGalaxyDataStore((s) => s.writeError);
   const isWriting = useGalaxyDataStore((s) => s.isWriting);
@@ -605,9 +610,13 @@ export function MapPage() {
         >
           <p>
             {conflict.name}{' '}
-            {conflict.deleted
-              ? 'was deleted remotely. Saving cannot restore it.'
-              : 'changed remotely. Keeping your draft will overwrite the shared version on the next save.'}
+            {conflict.collision
+              ? 'has the same ID as a shared item. Download your draft before using the shared version.'
+              : conflict.deleted
+                ? 'was deleted remotely. Saving cannot restore it.'
+                : deleting
+                  ? 'changed remotely. Keeping the deletion will remove the newer version on the next save.'
+                  : 'changed remotely. Keeping your draft will apply your edits to the newer version on the next save.'}
           </p>
           <button
             className="holo-button holo-button-sm"
@@ -615,13 +624,13 @@ export function MapPage() {
           >
             {conflict.deleted ? 'Accept deletion' : 'Use shared version'}
           </button>
-          {conflict.deleted ? (
+          {conflict.deleted || conflict.collision ? (
             <button
               className="holo-button holo-button-sm"
               onClick={() => {
                 const map = useGalaxyDataStore.getState();
                 const items = conflict.kind === 'system' ? map.systems : map.fleets;
-                const draft = items.find((item) => item.id === conflict.id);
+                const draft = conflict.savedCopy ?? items.find((item) => item.id === conflict.id);
                 if (!draft) return;
                 const link = document.createElement('a');
                 link.download = `${draft.name}-draft.json`;
@@ -638,7 +647,7 @@ export function MapPage() {
               className="holo-button holo-button-sm"
               onClick={() => resolveConflict(conflict, 'local')}
             >
-              Keep my draft
+              {deleting ? 'Keep deletion' : 'Keep my draft'}
             </button>
           )}
         </div>

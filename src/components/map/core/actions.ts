@@ -6,7 +6,7 @@ import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { normalizeFactionControl } from '@/utils/factionControl';
-import { addCatalogShip, totalShips } from '@/utils/fleetComposition';
+import { addCatalogShip, shipTotal } from '@/utils/fleetComposition';
 import { landing, middleSpot } from '../scene/mapView';
 import { planetSurface } from '@/components/three/models';
 import {
@@ -62,7 +62,7 @@ export const newFleetDraft = (): FleetDraft => ({
 });
 
 export const canPlace = (draft: PlanetDraft | FleetDraft) =>
-  draft.name.trim() !== '' && (!('composition' in draft) || totalShips(draft.composition) > 0);
+  draft.name.trim() !== '' && (!('composition' in draft) || shipTotal(draft.composition, 0) > 0);
 
 /** Placing happens on the galaxy map, so starting from a close-up goes back up there first. */
 export function startPlacing(
@@ -84,7 +84,7 @@ export const startMoving = (resolved: Resolved) =>
     name: resolved.kind === 'fleet' ? resolved.fleet.name : resolved.system.name,
   });
 
-async function addPlanet(draft: PlanetDraft, spot: Spot) {
+async function addPlanet(draft: PlanetDraft, spot: Spot): Promise<boolean> {
   const id = newId('custom');
   const name = draft.name.trim();
   const system: StarSystem = {
@@ -113,10 +113,12 @@ async function addPlanet(draft: PlanetDraft, spot: Spot) {
     ],
   };
   await data().addCustomSystem(system);
-  if (data().systems.some((s) => s.id === id)) choose({ kind: 'system', id }, false);
+  const added = data().systems.some((s) => s.id === id);
+  if (added) choose({ kind: 'system', id }, false);
+  return added;
 }
 
-async function addFleet(draft: FleetDraft, spot: Spot) {
+async function addFleet(draft: FleetDraft, spot: Spot): Promise<boolean> {
   const id = newId('custom-fleet');
   const fleet: Fleet = {
     id,
@@ -125,12 +127,14 @@ async function addFleet(draft: FleetDraft, spot: Spot) {
     commander: draft.commander.trim() || undefined,
     modelType: draft.modelType,
     composition: draft.composition,
-    shipCount: totalShips(draft.composition),
+    shipCount: shipTotal(draft.composition, 0),
     position: vector(spot),
     isCustom: true,
   };
   await data().addCustomFleet(fleet);
-  if (data().fleets.some((f) => f.id === id)) choose({ kind: 'fleet', id }, false);
+  const added = data().fleets.some((f) => f.id === id);
+  if (added) choose({ kind: 'fleet', id }, false);
+  return added;
 }
 
 /** Sets down whatever is being placed, where it stands now, and selects it. */
@@ -144,9 +148,13 @@ export async function setDown() {
     notify(`${placement.name} moved`, true);
     return;
   }
-  if (placement.kind === 'planet') await addPlanet(placement.draft, spot);
-  else await addFleet(placement.draft, spot);
-  notify(`${placement.draft.name.trim()} is on the map`, true);
+  const added =
+    placement.kind === 'planet'
+      ? await addPlanet(placement.draft, spot)
+      : await addFleet(placement.draft, spot);
+  // When it is refused, the store says why and the draft goes back to being placed.
+  if (added) notify(`${placement.draft.name.trim()} is on the map`, true);
+  else ui().setPlacement(placement);
 }
 
 /* ── The full builders ───────────────────────────────────── */
@@ -195,7 +203,7 @@ export function finishBuilder() {
       commander: commander.trim() || undefined,
       modelType,
       // An older fleet can have a total without a ship list. Leave that total alone.
-      ...(composition.length ? { composition, shipCount: totalShips(composition) } : {}),
+      ...(composition.length ? { composition } : {}),
     });
   } else if (builder.kind === 'planet') {
     startPlacing({ kind: 'planet', draft: builder.draft }, landing.point);
@@ -244,7 +252,7 @@ export function remove(resolved: Resolved) {
 
 /** Undoes the last change and brings back what it was about, where possible. */
 export function undo() {
-  if (!data().canUndo) return;
+  if (!data().canUndo || data().isWriting) return;
   data().undo();
   ui().dismissToast();
 }
@@ -253,7 +261,7 @@ export function askToDiscard() {
   const { pendingChanges } = data();
   ui().setQuestion({
     title: `Discard ${count(pendingChanges.length, 'change')}?`,
-    body: 'The map goes back to the last saved version. This cannot be undone.',
+    body: 'The map goes back to the shared version. This cannot be undone.',
     confirm: 'Discard',
     onConfirm: () => void data().discardAllChanges(),
   });

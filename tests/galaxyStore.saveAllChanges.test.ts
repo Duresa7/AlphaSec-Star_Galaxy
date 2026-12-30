@@ -1,3 +1,4 @@
+import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
 import { MapConflictError } from '@/data/mapConflict';
 import * as THREE from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   deleteFactionFromDb: vi.fn<() => Promise<{ systems: StarSystem[]; fleets: Fleet[] }>>(),
   loadCustomSystems: vi.fn<() => Promise<StarSystem[]>>(async () => []),
   loadCustomFleets: vi.fn<() => Promise<Fleet[]>>(async () => []),
+  findCreatedRow: vi.fn<() => Promise<StarSystem | Fleet | null>>(async () => null),
   insertCustomSystem: vi.fn(async (item: StarSystem) => item),
   saveSystem: vi.fn(async (item: StarSystem) => item),
   deleteCustomSystem: vi.fn(async () => {}),
@@ -27,6 +29,7 @@ vi.mock('@/data/supabaseStorage', () => ({
   deleteFactionFromDb: mocks.deleteFactionFromDb,
   loadCustomSystems: mocks.loadCustomSystems,
   loadCustomFleets: mocks.loadCustomFleets,
+  findCreatedRow: mocks.findCreatedRow,
   insertCustomSystem: mocks.insertCustomSystem,
   saveSystem: mocks.saveSystem,
   deleteCustomSystem: mocks.deleteCustomSystem,
@@ -95,6 +98,8 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
   beforeEach(async () => {
     await useGalaxyDataStore.getState().discardAllChanges();
     vi.clearAllMocks();
+    useFactionStore.setState(useFactionStore.getInitialState());
+    mocks.findCreatedRow.mockReset();
     mocks.loadCustomSystems.mockReset();
     mocks.loadCustomFleets.mockReset();
     mocks.loadSetting.mockReset();
@@ -212,47 +217,618 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     expect(get().hasPendingChanges).toBe(false);
   });
 
-  it('keeps failed placements retryable, and does not publish or audit unconfirmed changes', async () => {
-    const get = useGalaxyDataStore.getState;
+  const get = useGalaxyDataStore.getState;
+  const world = {
+    ...buildSystem('world'),
+    isCustom: true,
+    stored: { updatedAt: 'v1', planets: [] },
+  };
+  const armada = { ...buildFleet('armada'), isCustom: true, stored: { updatedAt: 'v1' } };
+  const newWorld = { ...buildSystem('new'), isCustom: true };
+  const newFleet = { ...buildFleet('new-fleet'), isCustom: true };
+  const system = (id = world.id) => get().systems.find((s) => s.id === id);
+  const fleet = (id = armada.id) => get().fleets.find((f) => f.id === id);
+  async function load() {
+    mocks.loadCustomSystems.mockResolvedValue([world]);
+    mocks.loadCustomFleets.mockResolvedValue([armada]);
     await get().initializeData();
-    const system = { ...buildSystem('new'), isCustom: true };
-    const fleet = { ...buildFleet('new-fleet'), isCustom: true };
-    mocks.getAuthenticatedUserId.mockResolvedValueOnce(null);
-    await get().addCustomSystem(system);
-    expect(get().systems.some((s) => s.id === system.id)).toBe(false);
-    expect(get().writeError).toBeTruthy();
-    mocks.insertCustomFleet.mockRejectedValueOnce(new Error('offline'));
-    await get().addCustomFleet(fleet);
-    expect(get().fleets.some((f) => f.id === fleet.id)).toBe(false);
+  }
+
+  it('stages placements and removals until Save and preserves hidden rows across reload', async () => {
+    await load();
+    await get().addCustomSystem(newWorld);
+    await get().addCustomFleet(newFleet);
+    get().updateFleetStats(newFleet.id, { commander: 'New' });
+    get().updatePlanetStats(world.id, 'world-prime', { terrain: 'Dry' });
+    useGalaxySelectionStore.getState().setSelectedSystem(world.id);
+    await get().removeCustomSystem(world.id);
+    await get().removeCustomFleet(armada.id);
+    expect(useGalaxySelectionStore.getState().selectedSystemId).toBeNull();
+    expect(mocks.getAuthenticatedUserId).not.toHaveBeenCalled();
     expect(mocks.logAction).not.toHaveBeenCalled();
-    await get().addCustomSystem(system);
-    await get().addCustomFleet(fleet);
+    expect(mocks.insertCustomSystem).not.toHaveBeenCalled();
+    expect(mocks.deleteCustomFleet).not.toHaveBeenCalled();
+    await get().initializeData();
+    expect(system()).toBeUndefined();
+    expect(fleet()).toBeUndefined();
+    expect(fleet(newFleet.id)?.commander).toBe('New');
+    const changes = get().pendingChanges;
+    expect(changes.map((c) => c.change).sort()).toEqual([
+      'created',
+      'created',
+      'deleted',
+      'deleted',
+    ]);
+    get().dismissWriteError();
+    get().applyRemoteYear(193);
+    expect(get().pendingChanges).toBe(changes);
+    await get().saveAllChanges();
+    expect(mocks.deleteCustomSystem).toHaveBeenCalledWith(world.id, 'v1');
+    expect(mocks.deleteCustomFleet).toHaveBeenCalledWith(armada.id, 'v1');
+    expect(mocks.insertCustomFleet).toHaveBeenCalledWith(
+      expect.objectContaining({ commander: 'New' }),
+      'user-1',
+    );
+    expect(mocks.insertCustomSystem).toHaveBeenCalledTimes(1);
+    expect(mocks.saveSystem).not.toHaveBeenCalled();
+    expect(mocks.saveFleet).not.toHaveBeenCalled();
+    expect(mocks.logAction).toHaveBeenCalledTimes(4);
+    expect(get().canUndo).toBe(false);
     await get().discardAllChanges();
-    mocks.deleteCustomSystem.mockRejectedValueOnce(new Error('offline'));
-    mocks.getAuthenticatedUserId.mockResolvedValueOnce(null);
-    await get().removeCustomFleet(fleet.id);
-    await get().removeCustomSystem(system.id);
-    expect(get().writeError).toBeTruthy();
-    expect(get().fleets.some((f) => f.id === fleet.id)).toBe(true);
-    expect(get().systems.some((s) => s.id === system.id)).toBe(true);
-    expect(mocks.logAction).toHaveBeenCalledTimes(2);
+    expect(system()).toBeUndefined();
+    expect(fleet(newFleet.id)?.commander).toBe('New');
   });
 
-  it('forgets deleted dirty entities and their pending planet audits on success', async () => {
-    const get = useGalaxyDataStore.getState;
-    const system = { ...buildSystem('gone'), isCustom: true };
-    mocks.loadCustomSystems.mockResolvedValue([system]);
-    mocks.loadCustomFleets.mockResolvedValue([{ ...buildFleet('gone-fleet'), isCustom: true }]);
-    await get().initializeData();
-    get().updatePlanetStats('gone', 'gone-prime', { climate: 'Cold' });
-    get().updateFleetMarkerSize('gone-fleet', 3);
-    await get().removeCustomSystem('gone');
-    await get().removeCustomFleet('gone-fleet');
+  it('drops a new draft on removal, allows undo, and cannot replace or remove bundled data', async () => {
+    await load();
+    await get().addCustomSystem({ ...newWorld, id: 'tython' });
+    await get().removeCustomSystem('tython');
+    get().renameCustomSystem('tython', 'Renamed');
+    expect(system('tython')?.name).toBe('Tython');
+    await get().addCustomFleet({ ...newFleet, id: armada.id });
+    expect(fleet()).toEqual(armada);
+    await get().addCustomSystem(newWorld);
+    await get().removeCustomSystem(newWorld.id);
+    expect(system(newWorld.id)).toBeUndefined();
     expect(get().hasPendingChanges).toBe(false);
+    get().undo();
+    expect(system(newWorld.id)).toEqual(newWorld);
+    get().undo();
+    expect(system(newWorld.id)).toBeUndefined();
+    expect(get().canUndo).toBe(false);
+    await get().addCustomFleet(newFleet);
+    await get().removeCustomFleet(newFleet.id);
+    await get().saveAllChanges();
+    expect(mocks.insertCustomFleet).not.toHaveBeenCalled();
+    expect(mocks.deleteCustomFleet).not.toHaveBeenCalled();
+    expect(get().canUndo).toBe(false);
+  });
+
+  it('groups typing and slider updates but keeps different actions and drag commits separate', async () => {
+    await load();
+    get().updateFleetStats(armada.id, { name: 'A' });
+    get().updateFleetStats(armada.id, { name: 'AB' });
+    get().updateFleetMarkerSize(armada.id, 2);
+    get().updateFleetMarkerSize(armada.id, 3);
+    const pos = new THREE.Vector3(3, 2, 1);
+    get().previewCustomFleetPosition(armada.id, pos);
+    get().updateCustomFleetPosition(armada.id, pos);
+    get().updateCustomFleetPosition(armada.id, new THREE.Vector3(5, 4, 3));
+    get().undo();
+    expect(fleet()?.position).toEqual(pos);
+    get().undo();
+    expect(fleet()?.position).toEqual(armada.position);
+    expect(get().pendingChanges[0].fields.sort()).toEqual(['markerSize', 'name']);
+    get().undo();
+    expect(fleet()).toMatchObject({ name: 'AB' });
+    expect(fleet()?.markerSize).toBeUndefined();
+    get().undo();
+    expect(fleet()).toEqual(armada);
+    expect(get().hasPendingChanges).toBe(false);
+    expect(mocks.logAction).not.toHaveBeenCalled();
+  });
+
+  it('undoes a deletion to the edited draft, reverts one entity and discards to the latest remote values', async () => {
+    await load();
+    get().updatePlanetStats(world.id, 'world-prime', { description: 'draft' });
+    get().setCurrentYear(250);
+    await get().removeCustomSystem(world.id);
+    get().undo();
+    expect(system()?.planets[0].description).toBe('draft');
+    get().applyRemoteSystemUpsert({
+      ...world,
+      name: 'remote',
+      stored: { updatedAt: 'v2', planets: [] },
+    });
+    get().revertChange('system', world.id);
+    expect(system()?.name).toBe('remote');
+    expect(get().currentYear).toBe(250);
+    get().applyRemoteYear(222);
+    get().undo();
+    expect(get().currentYear).toBe(222);
+    expect(get().canUndo).toBe(false);
+    expect(get().conflicts).toEqual([]);
+    await get().addCustomSystem(newWorld);
+    await get().removeCustomFleet(armada.id);
     await get().discardAllChanges();
-    expect(get().systems.some((s) => s.id === 'gone')).toBe(false);
-    expect(get().fleets.some((f) => f.id === 'gone-fleet')).toBe(false);
+    expect(fleet()).toEqual(armada);
+    expect(system(newWorld.id)).toBeUndefined();
+    expect(system()?.name).toBe('remote');
+    expect(get().canUndo).toBe(false);
+  });
+
+  it('renames only the matching single planet, keeps ids and updates map ownership', async () => {
+    await load();
+    await get().addCustomSystem({
+      ...newWorld,
+      planets: [{ ...newWorld.planets[0], name: 'new' }],
+    });
+    get().renameCustomSystem('new', 'New name');
+    expect(system('new')?.planets[0]).toMatchObject({
+      id: 'new-prime',
+      name: 'New name',
+      systemId: 'new',
+    });
+    get().renameCustomSystem(world.id, 'Changed');
+    expect(system()?.planets[0].name).toBe('world Prime');
+    get().updatePlanetStats(world.id, 'world-prime', { faction: 'sith_empire' });
+    expect(system()?.faction).toBe('sith_empire');
+    get().undo();
+    expect(system()?.faction).toBe('neutral');
+    await get().saveAllChanges();
+    expect(mocks.saveSystem).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Changed', id: world.id }),
+      'user-1',
+      world,
+    );
+  });
+
+  it('totals composition, preserves legacy counts and leaves loaded data clean', async () => {
+    const entry = { name: 'Ship', catalogId: 'ship', quantity: 2, shipClass: 'A', modelType: null };
+    const composition = [entry, { ...entry, catalogId: 'two', quantity: 5 }];
+    mocks.loadCustomFleets.mockResolvedValue([armada, { ...newFleet, composition }]);
+    await get().initializeData();
+    expect(fleet(newFleet.id)?.shipCount).toBe(7);
+    expect(get().hasPendingChanges).toBe(false);
+    get().updateFleetStats(armada.id, { commander: 'One' });
+    expect(fleet()?.shipCount).toBe(10);
+    get().updateFleetStats(armada.id, { composition, shipCount: 50 });
+    expect(fleet()?.shipCount).toBe(7);
+    get().updateFleetStats(armada.id, { shipCount: 20 });
+    expect(fleet()?.shipCount).toBe(7);
+    get().undo();
+    expect(fleet()?.shipCount).toBe(10);
+    expect(mocks.logAction).not.toHaveBeenCalled();
+    await get().saveAllChanges();
+    expect(mocks.logAction).toHaveBeenCalledWith('fleet_updated', 'fleet', armada.id, armada.name, {
+      fields: ['commander'],
+    });
+  });
+
+  it('retains only failed work and edits made during save, with undo stopping at saved values', async () => {
+    await load();
+    await get().addCustomFleet(newFleet);
+    await get().removeCustomSystem(world.id);
+    get().updateFleetStats(armada.id, { commander: 'A' });
+    mocks.getAuthenticatedUserId.mockResolvedValueOnce(null);
+    await get().saveAllChanges();
+    expect(get().pendingChanges).toHaveLength(3);
+    mocks.deleteCustomSystem.mockRejectedValueOnce(new Error('offline'));
+    const saving = get().saveAllChanges();
+    get().updateFleetStats(newFleet.id, { name: 'Later' });
+    get().updateFleetStats(armada.id, { commander: 'AB' });
+    await saving;
+    expect(
+      get()
+        .pendingChanges.map((c) => c.change)
+        .sort(),
+    ).toEqual(['deleted', 'edited', 'edited']);
+    expect(get().writeError).toBeTruthy();
     expect(mocks.logAction).toHaveBeenCalledTimes(2);
+    get().undo();
+    expect(fleet()?.commander).toBe('A');
+    get().undo();
+    expect(fleet(newFleet.id)?.name).toBe(newFleet.name);
+    await get().saveAllChanges();
+    expect(mocks.insertCustomFleet).toHaveBeenCalledTimes(1);
+    expect(mocks.deleteCustomSystem).toHaveBeenCalledTimes(2);
+    expect(get().canUndo).toBe(false);
+    expect(system()).toBeUndefined();
+  });
+
+  it('reports removed factions and rejected creates by name and keeps both pending', async () => {
+    await load();
+    await get().addCustomFleet({ ...newFleet, faction: 'gone' });
+    await get().addCustomSystem(newWorld);
+    mocks.insertCustomSystem.mockRejectedValueOnce({ code: '23514', message: 'check constraint' });
+    await get().saveAllChanges();
+    expect(get().writeError).toMatch(/new-fleet.*faction/i);
+    expect(get().writeError).toMatch(/new.*reject/i);
+    expect(get().pendingChanges).toHaveLength(2);
+    expect(mocks.insertCustomFleet).not.toHaveBeenCalled();
+    expect(mocks.logAction).not.toHaveBeenCalled();
+    get().updateFleetStats(newFleet.id, { faction: 'neutral' });
+    mocks.insertCustomFleet.mockRejectedValueOnce({
+      message: 'Faction no longer exists: neutral',
+      code: 'P0001',
+    });
+    await get().saveAllChanges();
+    expect(get().writeError).toMatch(/new-fleet.*faction/i);
+    expect(get().pendingChanges).toHaveLength(1);
+  });
+
+  it('settles matching remote deletions, even when queued, but requires consent after a remote edit', async () => {
+    await load();
+    await get().removeCustomSystem(world.id);
+    await get().removeCustomFleet(armada.id);
+    const saving = get().saveAllChanges();
+    get().applyRemoteSystemDelete(world.id);
+    get().applyRemoteFleetUpsert({ ...armada, name: 'Latest', stored: { updatedAt: 'v2' } });
+    await saving;
+    expect(mocks.deleteCustomSystem).not.toHaveBeenCalled();
+    expect(mocks.deleteCustomFleet).not.toHaveBeenCalled();
+    expect(get().conflicts).toHaveLength(1);
+    expect(get().pendingChanges).toHaveLength(1);
+    expect(fleet()).toBeUndefined();
+    get().resolveConflict(get().conflicts[0], 'local');
+    await get().saveAllChanges();
+    expect(mocks.deleteCustomFleet).toHaveBeenCalledWith(armada.id, 'v2');
+    expect(get().canUndo).toBe(false);
+  });
+
+  it('settles a missed remote delete on refresh without an audit and never resurrects it', async () => {
+    await load();
+    await get().removeCustomFleet(armada.id);
+    mocks.deleteCustomFleet.mockRejectedValueOnce(new MapConflictError());
+    mocks.loadCustomFleets.mockResolvedValue([]);
+    await get().saveAllChanges();
+    expect(get().pendingChanges).toEqual([]);
+    expect(get().writeError).toBeNull();
+    expect(mocks.logAction).not.toHaveBeenCalled();
+    get().undo();
+    expect(fleet()).toBeUndefined();
+  });
+
+  it('keeps a later insert when the delete echo precedes the response', async () => {
+    await load();
+    await get().removeCustomFleet(armada.id);
+    mocks.deleteCustomFleet.mockImplementationOnce(async () => {
+      get().applyRemoteFleetDelete(armada.id);
+      get().applyRemoteFleetUpsert({ ...armada, name: 'Replaced', stored: { updatedAt: 'v3' } });
+    });
+    await get().saveAllChanges();
+    expect(fleet()?.name).toBe('Replaced');
+    expect(get().canUndo).toBe(false);
+  });
+
+  it.each(['before', 'after', 'retry'])(
+    'recognises its own insert %s a lost response and retains later edits',
+    async (order) => {
+      await load();
+      await get().addCustomFleet(newFleet);
+      const saved = { ...newFleet, stored: { updatedAt: 'v1', createdBy: 'user-1' } };
+      mocks.insertCustomFleet.mockImplementationOnce(async () => {
+        if (order === 'before') get().applyRemoteFleetUpsert(saved);
+        throw new Error('response lost');
+      });
+      const saving = get().saveAllChanges();
+      get().updateFleetStats(newFleet.id, { commander: 'Later' });
+      await saving;
+      if (order === 'after') get().applyRemoteFleetUpsert(saved);
+      if (order === 'retry') mocks.findCreatedRow.mockResolvedValueOnce(saved);
+      await get().saveAllChanges();
+      expect(mocks.insertCustomFleet).toHaveBeenCalledTimes(1);
+      expect(mocks.saveFleet).toHaveBeenCalledWith(
+        expect.objectContaining({ commander: 'Later' }),
+        'user-1',
+        saved,
+      );
+      expect(get().hasPendingChanges).toBe(false);
+      expect(mocks.logAction).toHaveBeenCalledTimes(2);
+      get().undo();
+      expect(fleet(newFleet.id)?.commander).toBe('Later');
+    },
+  );
+
+  it('does not adopt, overwrite or delete an unrelated row with the same id', async () => {
+    await load();
+    await get().addCustomSystem(newWorld);
+    mocks.insertCustomSystem.mockRejectedValueOnce(new Error('response lost'));
+    await get().saveAllChanges();
+    const other = { ...newWorld, stored: { updatedAt: 'v1', planets: [], createdBy: 'other' } };
+    get().applyRemoteSystemUpsert(other);
+    expect(get().conflicts).toHaveLength(1);
+    get().resolveConflict(get().conflicts[0], 'local');
+    await get().saveAllChanges();
+    expect(mocks.saveSystem).not.toHaveBeenCalled();
+    expect(mocks.insertCustomSystem).toHaveBeenCalledTimes(1);
+    await get().removeCustomSystem(newWorld.id);
+    expect(system(newWorld.id)).toEqual(other);
+    expect(get().hasPendingChanges).toBe(false);
+  });
+
+  it('keeps unrelated remote fields through conflict resolution, undo and save', async () => {
+    await load();
+    get().updateFleetStats(armada.id, { commander: 'Local' });
+    get().updateFleetMarkerSize(armada.id, 3);
+    get().applyRemoteFleetUpsert({ ...armada, name: 'Latest', stored: { updatedAt: 'v2' } });
+    get().resolveConflict(get().conflicts[0], 'local');
+    get().undo();
+    expect(fleet()).toMatchObject({ name: 'Latest', commander: 'Local' });
+    await get().saveAllChanges();
+    expect(fleet()?.name).toBe('Latest');
+  });
+
+  it('retains only later local actions if an insert receipt arrives after a newer shared edit', async () => {
+    await load();
+    await get().addCustomFleet(newFleet);
+    const receipt = {
+      ...newFleet,
+      stored: { updatedAt: '2026-12-30T12:00:00.000001Z', createdBy: 'user-1' },
+    };
+    const newer = {
+      ...receipt,
+      name: 'Remote',
+      stored: { ...receipt.stored, updatedAt: '2026-12-30T12:00:00.000002Z' },
+    };
+    mocks.insertCustomFleet.mockImplementationOnce(async () => {
+      get().applyRemoteFleetUpsert(receipt);
+      get().updateFleetStats(newFleet.id, { commander: 'Later' });
+      get().applyRemoteFleetUpsert(newer);
+      return receipt;
+    });
+    await get().saveAllChanges();
+    get().applyRemoteFleetUpsert(receipt);
+    expect(get().pendingChanges[0]).toMatchObject({ change: 'edited', fields: ['commander'] });
+    expect(get().conflicts[0]?.collision).toBeFalsy();
+    get().undo();
+    expect(fleet(newFleet.id)).toEqual(newer);
+    expect(get().canUndo).toBe(false);
+    expect(mocks.logAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not restore a row deleted between its insert echo and receipt', async () => {
+    await load();
+    await get().addCustomSystem(newWorld);
+    const saved = { ...newWorld, stored: { updatedAt: 'v4', planets: [], createdBy: 'user-1' } };
+    mocks.insertCustomSystem.mockImplementationOnce(async () => {
+      get().applyRemoteSystemUpsert(saved);
+      get().applyRemoteSystemDelete(newWorld.id);
+      return saved;
+    });
+    await get().saveAllChanges();
+    get().applyRemoteSystemUpsert(saved);
+    expect(system(newWorld.id)).toBeUndefined();
+    expect(get().hasPendingChanges).toBe(false);
+    expect(get().canUndo).toBe(false);
+    await get().discardAllChanges();
+    expect(system(newWorld.id)).toBeUndefined();
+  });
+
+  it('does not retry a confirmed delete when a newer row was already delivered', async () => {
+    await load();
+    await get().removeCustomFleet(armada.id);
+    mocks.deleteCustomFleet.mockImplementationOnce(async () => {
+      get().applyRemoteFleetUpsert({ ...armada, name: 'Replaced', stored: { updatedAt: 'v5' } });
+    });
+    await get().saveAllChanges();
+    expect(fleet()?.name).toBe('Replaced');
+    expect(get().conflicts).toEqual([]);
+    expect(get().canUndo).toBe(false);
+  });
+
+  it('honours a local removal made while the insert is being confirmed', async () => {
+    await load();
+    await get().addCustomFleet(newFleet);
+    const saved = { ...newFleet, stored: { updatedAt: 'v6', createdBy: 'user-1' } };
+    mocks.insertCustomFleet.mockImplementationOnce(async () => {
+      await get().removeCustomFleet(newFleet.id);
+      get().applyRemoteFleetUpsert(saved);
+      return saved;
+    });
+    await get().saveAllChanges();
+    expect(get().pendingChanges[0]?.change).toBe('deleted');
+    get().undo();
+    expect(fleet(newFleet.id)).toEqual(saved);
+    expect(get().canUndo).toBe(false);
+  });
+
+  it('does not lose remote fields after undoing a deletion of a locally edited item', async () => {
+    await load();
+    get().updateFleetMarkerSize(armada.id, 4);
+    await get().removeCustomFleet(armada.id);
+    get().applyRemoteFleetUpsert({ ...armada, name: 'Remote', stored: { updatedAt: 'v6' } });
+    get().undo();
+    expect(fleet()).toMatchObject({ name: 'Remote', markerSize: 4 });
+    expect(get().conflicts).toHaveLength(1);
+    get().undo();
+    expect(fleet()?.name).toBe('Remote');
+    expect(get().canUndo).toBe(false);
+  });
+
+  it('clears an uncertain create error on a late matching echo, even when the database normalized a planet', async () => {
+    await load();
+    const item = {
+      ...newWorld,
+      planets: [{ ...newWorld.planets[0], description: '', hyperlanes: [] }],
+    };
+    await get().addCustomSystem(item);
+    mocks.insertCustomSystem.mockRejectedValueOnce(new Error('offline'));
+    await get().saveAllChanges();
+    expect(get().writeError).toBeTruthy();
+    get().applyRemoteSystemUpsert({
+      ...item,
+      planets: [
+        { ...item.planets[0], description: 'Custom planet: new Prime', hyperlanes: undefined },
+      ],
+      stored: {
+        createdBy: 'user-1',
+        updatedAt: 'v7',
+        planets: [{ ...item.planets[0], hyperlanes: undefined }],
+      },
+    });
+    expect(get().writeError).toBeNull();
+    expect(get().pendingChanges).toEqual([]);
+    expect(get().conflicts).toEqual([]);
+  });
+
+  it('does not write an uncommitted drag preview when another field is changed', async () => {
+    await load();
+    get().previewCustomSystemPosition(world.id, new THREE.Vector3(8, 8, 8));
+    get().updateCustomSystemMarkerSize(world.id, 4);
+    await get().saveAllChanges();
+    expect(mocks.saveSystem).toHaveBeenCalledWith(
+      expect.objectContaining({ position: world.position }),
+      'user-1',
+      world,
+    );
+  });
+
+  it('preserves a full edit after a long pause and coalesces a rapid planet control change', async () => {
+    await load();
+    const time = vi.spyOn(Date, 'now').mockReturnValue(0);
+    get().updatePlanetStats(world.id, 'world-prime', { description: 'First' });
+    time.mockReturnValue(2500);
+    get().updatePlanetStats(world.id, 'world-prime', { description: 'Second' });
+    get().updatePlanetStats(world.id, 'world-prime', {
+      faction: 'contested',
+      factionControl: { neutral: 50, contested: 50 },
+    });
+    get().updatePlanetStats(world.id, 'world-prime', {
+      faction: 'contested',
+      factionControl: { neutral: 40, contested: 60 },
+    });
+    get().undo();
+    expect(system()?.faction).toBe('neutral');
+    get().undo();
+    expect(system()?.planets[0].description).toBe('First');
+    time.mockRestore();
+  });
+
+  it('keeps a saved planet edit out of undo after a later remote delete', async () => {
+    await load();
+    get().updatePlanetStats(world.id, 'world-prime', { description: 'Sent' });
+    mocks.saveSystem.mockImplementationOnce(async (item) => {
+      get().applyRemoteSystemDelete(world.id);
+      return { ...item, stored: { updatedAt: 'v8', planets: [] } };
+    });
+    await get().saveAllChanges();
+    expect(get().canUndo).toBe(false);
+    expect(get().hasPendingChanges).toBe(false);
+    expect(get().conflicts[0]?.deleted).toBe(true);
+    get().resolveConflict(get().conflicts[0], 'remote');
+    expect(system()).toBeUndefined();
+  });
+
+  it('allows independent custom planet names and never renames bundled planets', async () => {
+    await load();
+    get().updatePlanetStats('tython', 'tython-prime', { name: 'Forbidden' });
+    expect(system('tython')?.planets[0].name).toBe('Tython');
+    expect(get().hasPendingChanges).toBe(false);
+    get().updatePlanetStats(world.id, 'world-prime', { name: 'New Prime' });
+    expect(system()?.name).toBe(world.name);
+    expect(system()?.planets[0]).toMatchObject({ name: 'New Prime', id: 'world-prime' });
+    await get().addCustomSystem({
+      ...newWorld,
+      planets: [{ ...newWorld.planets[0], name: 'new' }],
+    });
+    get().updatePlanetStats('new', 'new-prime', { name: 'Together' });
+    expect(system('new')?.name).toBe('Together');
+    expect(system('new')?.planets[0].name).toBe('Together');
+    get().undo();
+    expect(system('new')?.name).toBe('new');
+    expect(system('new')?.planets[0].name).toBe('new');
+  });
+
+  it('keeps fleet identity and version even if passed an entire object as a stats patch', async () => {
+    await load();
+    get().updateFleetStats(armada.id, { ...newFleet, name: 'Updated' });
+    await get().saveAllChanges();
+    expect(mocks.saveFleet).toHaveBeenCalledWith(
+      expect.objectContaining({ id: armada.id, name: 'Updated', stored: armada.stored }),
+      'user-1',
+      armada,
+    );
+  });
+
+  it('blocks a retry after a remote delete even if the insert echo was missed', async () => {
+    await load();
+    await get().addCustomFleet(newFleet);
+    mocks.insertCustomFleet.mockRejectedValueOnce(new Error('lost'));
+    await get().saveAllChanges();
+    get().applyRemoteFleetDelete(newFleet.id);
+    await get().saveAllChanges();
+    expect(mocks.insertCustomFleet).toHaveBeenCalledTimes(1);
+    expect(get().conflicts[0]?.deleted).toBe(true);
+    get().resolveConflict(get().conflicts[0], 'remote');
+    expect(fleet(newFleet.id)).toBeUndefined();
+  });
+
+  it('refuses a second insert after a failed verification read and recovers on reload', async () => {
+    await load();
+    await get().addCustomSystem(newWorld);
+    mocks.insertCustomSystem.mockRejectedValueOnce(new Error('lost'));
+    await get().saveAllChanges();
+    mocks.findCreatedRow.mockRejectedValueOnce(new Error('read failed'));
+    await get().saveAllChanges();
+    expect(mocks.insertCustomSystem).toHaveBeenCalledTimes(1);
+    expect(get().pendingChanges[0].change).toBe('created');
+    expect(mocks.logAction).not.toHaveBeenCalled();
+    mocks.loadCustomSystems.mockResolvedValueOnce([
+      world,
+      { ...newWorld, stored: { updatedAt: 'v31', planets: [], createdBy: 'user-1' } },
+    ]);
+    await get().initializeData();
+    expect(get().pendingChanges).toEqual([]);
+    expect(mocks.logAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not undo a replacement row edited before the old delete receipt', async () => {
+    await load();
+    await get().removeCustomFleet(armada.id);
+    const replacement = { ...armada, name: 'Replacement', stored: { updatedAt: 'v10' } };
+    mocks.deleteCustomFleet.mockImplementationOnce(async () => {
+      get().applyRemoteFleetDelete(armada.id);
+      get().applyRemoteFleetUpsert(replacement);
+      get().updateFleetStats(armada.id, { commander: 'New' });
+    });
+    await get().saveAllChanges();
+    expect(get().pendingChanges[0]?.change).toBe('edited');
+    expect(fleet()).toMatchObject({ name: 'Replacement', commander: 'New' });
+    expect(get().conflicts).toEqual([]);
+    get().undo();
+    expect(fleet()).toEqual(replacement);
+  });
+
+  it('treats alternate UTC fractional precision as the same echo and ignores older updates', async () => {
+    await load();
+    const saved = { ...armada, stored: { updatedAt: '2026-12-30T12:00:00.120000+00:00' } };
+    get().applyRemoteFleetUpsert(saved);
+    get().updateFleetMarkerSize(armada.id, 4);
+    get().applyRemoteFleetUpsert({ ...saved, stored: { updatedAt: '2026-12-30T12:00:00.12Z' } });
+    get().applyRemoteFleetUpsert({
+      ...saved,
+      name: 'Stale',
+      stored: { updatedAt: '2026-12-30T12:00:00.119999Z' },
+    });
+    expect(get().conflicts).toEqual([]);
+    get().undo();
+    expect(fleet()?.name).toBe(armada.name);
+  });
+
+  it('does not discard planet work if the other admin removed the edited planet from the system', async () => {
+    await load();
+    get().updatePlanetStats(world.id, 'world-prime', { description: 'My work' });
+    get().applyRemoteSystemUpsert({
+      ...world,
+      planets: [{ ...world.planets[0], id: 'replacement' }],
+      stored: { updatedAt: 'v2', planets: [] },
+    });
+    get().resolveConflict(get().conflicts[0], 'local');
+    await get().saveAllChanges();
+    expect(mocks.saveSystem).not.toHaveBeenCalled();
+    expect(get().conflicts[0]?.deleted).toBe(true);
+    expect(system()?.planets[0].description).toBe('My work');
   });
 
   it('holds conflicting drafts and discards to remote updates and deletions', async () => {
@@ -393,12 +969,10 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
   });
 
   it('keeps failed entities dirty and clears successful entities', async () => {
-    useGalaxyDataStore.setState({
-      dirtySystemIds: new Set(['system-ok', 'system-fail']),
-      dirtyFleetIds: new Set(['fleet-ok']),
-      dirtyTimeline: true,
-      hasPendingChanges: true,
-    });
+    get().updateCustomSystemMarkerSize('system-ok', 3);
+    get().updateCustomSystemMarkerSize('system-fail', 3);
+    get().updateFleetMarkerSize('fleet-ok', 3);
+    get().setCurrentYear(300);
     await useGalaxyDataStore.getState().saveAllChanges();
 
     const state = useGalaxyDataStore.getState();
@@ -508,15 +1082,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
   it('keeps the timeline dirty when saving the year fails', async () => {
     mocks.updateSetting.mockRejectedValue(new Error('timeline failed'));
 
-    useGalaxyDataStore.setState({
-      systems: [],
-      fleets: [],
-      currentYear: 4400,
-      dirtySystemIds: new Set<string>(),
-      dirtyFleetIds: new Set<string>(),
-      dirtyTimeline: true,
-      hasPendingChanges: true,
-    });
+    get().setCurrentYear(4400);
 
     await useGalaxyDataStore.getState().saveAllChanges();
 

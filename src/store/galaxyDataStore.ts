@@ -3,9 +3,9 @@ import { create } from 'zustand';
 import type {
   GalaxyDataStore,
   MapConflict,
+  PendingChange,
   Planet,
   PlanetStatsUpdate,
-  FleetStatsUpdate,
   StarSystem,
   Fleet,
 } from '@/types';
@@ -13,6 +13,7 @@ import { starSystems, fleets } from '@/data/galaxyData';
 import {
   loadCustomSystems as loadFromSupabase,
   loadCustomFleets as loadFleetsFromSupabase,
+  findCreatedRow,
   insertCustomSystem,
   saveSystem,
   deleteCustomSystem as deleteSystemFromSupabase,
@@ -25,6 +26,16 @@ import {
   getAuthenticatedUserId,
 } from '@/data/supabaseStorage';
 import { TOPDOWN_MARKER_MAX_SIZE, TOPDOWN_MARKER_MIN_SIZE } from '@/config/topDownMarkerConfig';
+import {
+  MapHistory,
+  matches,
+  summarize,
+  type Target,
+  type Value,
+  type Draft,
+  type Operation,
+} from './mapHistory';
+import { shipTotal } from '@/utils/fleetComposition';
 import { clamp } from '@/utils/math';
 import { logger } from '@/utils/logger';
 import { useGalaxySelectionStore } from './galaxySelectionStore';
@@ -41,41 +52,13 @@ const cloneSystem = (system: StarSystem): StarSystem => ({
 
 const cloneFleet = (fleet: Fleet): Fleet => ({
   ...fleet,
+  shipCount: shipTotal(fleet.composition, fleet.shipCount),
   position: fleet.position.clone(),
 });
 
-const cloneSystems = (systems: StarSystem[]): StarSystem[] => systems.map((s) => cloneSystem(s));
-
-const cloneFleets = (fleetArr: Fleet[]): Fleet[] => fleetArr.map((f) => cloneFleet(f));
-
-let _systemsSnapshot: StarSystem[] = [];
-let _fleetsSnapshot: Fleet[] = [];
+let _systemsSnapshot: StarSystem[] = starSystems;
+let _fleetsSnapshot: Fleet[] = fleets;
 let _yearSnapshot: number = DEFAULT_TIMELINE_YEAR;
-
-let _systemsArrRef: StarSystem[] = [];
-let _systemsMap = new Map<string, StarSystem>();
-let _fleetsArrRef: Fleet[] = [];
-let _fleetsMap = new Map<string, Fleet>();
-
-function getSystemsMap(systems: StarSystem[]): Map<string, StarSystem> {
-  if (systems !== _systemsArrRef) {
-    _systemsArrRef = systems;
-    _systemsMap = new Map(systems.map((s) => [s.id, s]));
-  }
-  return _systemsMap;
-}
-
-function getFleetsMap(fleets: Fleet[]): Map<string, Fleet> {
-  if (fleets !== _fleetsArrRef) {
-    _fleetsArrRef = fleets;
-    _fleetsMap = new Map(fleets.map((f) => [f.id, f]));
-  }
-  return _fleetsMap;
-}
-let _pendingPlanetAudits: Map<
-  string,
-  { systemId: string; planetName: string; fields: Set<string> }
-> = new Map();
 
 const hasOwn = (obj: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(obj, key);
@@ -147,591 +130,734 @@ function withRealtime<T extends { id: string }>(loaded: T[], snapshot: T[], chan
 const _baseSystemsById = new Map(starSystems.map((s) => [s.id, s]));
 const _baseFleetsById = new Map(fleets.map((f) => [f.id, f]));
 
-/**
- * A remote delete removes the `custom_*` override row, not the entity itself.
- * Entities that also exist in the bundled galaxy data revert to their base
- * definition; purely custom ones disappear.
- */
-const applyRemoteDeletion = <T extends { id: string }>(
-  items: T[],
-  id: string,
-  base: T | undefined,
-  clone: (item: T) => T,
-): T[] =>
-  base
-    ? items.map((item) => (item.id === id ? clone(base) : item))
-    : items.filter((item) => item.id !== id);
-
 // PostgREST and Realtime can spell UTC differently. Keep microsecond precision.
-function sameVersion(a: StarSystem | Fleet | undefined, b: StarSystem | Fleet | undefined) {
+function sameVersion(a: Value, b: Value) {
   if (a === b) return true;
-  const version = (item: typeof a) => item?.stored?.updatedAt?.replace(/(Z|[+]00(:00)?)$/, '');
+  if (typeof a === 'number' || typeof b === 'number') return false;
   if (version(a) || version(b)) return version(a) === version(b);
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function withoutConflict(conflicts: MapConflict[], kind: MapConflict['kind'], id: string) {
-  return conflicts.filter((c) => c.kind !== kind || c.id !== id);
+function version(item: StarSystem | Fleet | undefined) {
+  return item?.stored?.updatedAt
+    ?.replace(/(Z|[+]00(:00)?)$/, '')
+    .replace(/(\.\d*?)0+$/, '$1')
+    .replace(/\.$/, '');
 }
 
-function detectConflicts(
-  state: GalaxyDataStore,
-  previousSystems: StarSystem[],
-  previousFleets: Fleet[],
-  previousYear: number,
-) {
-  let conflicts = state.conflicts;
-  function flag(kind: MapConflict['kind'], id: string, name: string, deleted: boolean) {
-    conflicts = [...withoutConflict(conflicts, kind, id), { kind, id, name, deleted }];
-  }
-  for (const id of state.dirtySystemIds) {
-    const before = previousSystems.find((s) => s.id === id);
-    const remote = _systemsSnapshot.find((s) => s.id === id);
-    if (!sameVersion(before, remote))
-      flag('system', id, before?.name ?? id, !remote || (!!before?.stored && !remote.stored));
-  }
-  for (const id of state.dirtyFleetIds) {
-    const before = previousFleets.find((f) => f.id === id);
-    const remote = _fleetsSnapshot.find((f) => f.id === id);
-    if (!sameVersion(before, remote)) flag('fleet', id, before?.name ?? id, !remote);
-  }
-  if (state.dirtyTimeline && previousYear !== _yearSnapshot)
-    flag('timeline', 'current_year', 'Timeline', false);
-  return conflicts;
+const timeline: Target = { kind: 'timeline', id: 'current_year' };
+const history = new MapHistory();
+const keyOf = ({ kind, id }: Target) => kind + ':' + id;
+const attempts = new Map<string, { draft: Draft; uid: string }>();
+const deletedVersions = new Map<string, string>();
+// A create may be echoed and then deleted before its response arrives.
+// Absence before and after the request alone cannot distinguish that case.
+let writing: { target: Target; deleted: boolean } | undefined;
+
+function shared({ kind, id }: Target): Value {
+  if (kind === 'system') return _systemsSnapshot.find((item) => item.id === id);
+  if (kind === 'fleet') return _fleetsSnapshot.find((item) => item.id === id);
+  return _yearSnapshot;
 }
 
-function forgetAudits(id: string) {
-  for (const [key, audit] of _pendingPlanetAudits)
-    if (audit.systemId === id) _pendingPlanetAudits.delete(key);
+function replace<T extends { id: string }>(items: T[], id: string, item: T | undefined) {
+  return item ? mergeById(items, [item]) : items.filter((row) => row.id !== id);
 }
 
-function pending(dirtySystemIds: Set<string>, dirtyFleetIds: Set<string>, dirtyTimeline: boolean) {
-  return {
-    dirtySystemIds,
-    dirtyFleetIds,
-    dirtyTimeline,
-    hasPendingChanges: !!(dirtySystemIds.size || dirtyFleetIds.size || dirtyTimeline),
-  };
-}
-
-async function runWrite(action: string, write: (uid: string) => Promise<void>) {
-  const { getState, setState } = useGalaxyDataStore;
-  const state = getState();
-  if (state.isWriting || state.loadError || state.isLoading) return;
-  setState({ isWriting: true, writeError: null });
-  try {
-    const uid = await getAuthenticatedUserId();
-    if (!uid) {
-      setState({ writeError: `Could not ${action}. Sign in and try again.` });
-      return;
-    }
-    await write(uid);
-  } catch (error) {
-    logger.error(`Failed to ${action}`, error);
-    if (error instanceof MapConflictError) {
-      setState({ writeError: error.message });
-      await getState().initializeData();
-    } else setState({ writeError: `Could not ${action}. Check your connection and try again.` });
-  } finally {
-    setState({ isWriting: false });
-  }
-}
-
-export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => ({
-  systems: [...starSystems],
-  fleets: [...fleets],
-  isLoading: true,
-  loadError: null,
-  isWriting: false,
-  writeError: null,
-  dismissWriteError: () => set({ writeError: null }),
-  currentYear: DEFAULT_TIMELINE_YEAR,
-  setCurrentYear: (year: number) =>
-    set({ currentYear: year, dirtyTimeline: true, hasPendingChanges: true }),
-
-  getFilteredSystems: () => {
-    const state = get();
-    const { searchQuery, factionFilters } = useGalaxyUIStore.getState();
-    const query = searchQuery.toLowerCase().trim();
-
-    return state.systems.filter((system) => {
-      if (factionFilters[system.faction] === false) {
-        return false;
-      }
-
-      if (query) {
-        const matchesName = system.name.toLowerCase().includes(query);
-        const matchesRegion = system.region.replace('_', ' ').toLowerCase().includes(query);
-        const matchesPlanets = system.planets.some((p) => p.name.toLowerCase().includes(query));
-        return matchesName || matchesRegion || matchesPlanets;
-      }
-
-      return true;
-    });
-  },
-  getFactionStats: () => {
-    const state = get();
-    const factionIds = useFactionStore.getState().getFactionIds();
-    const stats: Record<string, { planets: number; fleets: number; shipUnits: number }> = {};
-    for (const id of factionIds) {
-      stats[id] = { planets: 0, fleets: 0, shipUnits: 0 };
-    }
-    for (const system of state.systems) {
-      for (const planet of system.planets) {
-        if (!stats[planet.faction]) stats[planet.faction] = { planets: 0, fleets: 0, shipUnits: 0 };
-        stats[planet.faction].planets++;
-      }
-    }
-    for (const fleet of state.fleets) {
-      if (!Number.isFinite(fleet.shipCount)) continue;
-      if (!stats[fleet.faction]) stats[fleet.faction] = { planets: 0, fleets: 0, shipUnits: 0 };
-      stats[fleet.faction].fleets++;
-      stats[fleet.faction].shipUnits += fleet.shipCount;
-    }
-    return stats;
-  },
-
-  initializeData: async () => {
-    const request = { systems: new Set<string>(), fleets: new Set<string>(), year: false };
-    loading = request;
-    set({ isLoading: true, loadError: null });
-    try {
-      const [customSystems, customFleets, yearSetting] = await Promise.all([
-        loadFromSupabase(),
-        loadFleetsFromSupabase(),
-        loadSetting('current_year'),
-      ]);
-
-      if (loading !== request) return;
-      loading = undefined;
-      const state = get();
-      const previous = [_systemsSnapshot, _fleetsSnapshot, _yearSnapshot] as const;
-      _systemsSnapshot = withRealtime(
-        mergeById(starSystems, customSystems),
-        _systemsSnapshot,
-        request.systems,
-      );
-      _fleetsSnapshot = withRealtime(
-        mergeById(fleets, customFleets),
-        _fleetsSnapshot,
-        request.fleets,
-      );
-      if (!request.year)
-        _yearSnapshot = typeof yearSetting === 'number' ? yearSetting : DEFAULT_TIMELINE_YEAR;
-      set({
-        conflicts: detectConflicts(state, ...previous),
-        systems: mergeById(
-          cloneSystems(_systemsSnapshot),
-          state.systems.filter((s) => state.dirtySystemIds.has(s.id)),
-        ),
-        fleets: mergeById(
-          cloneFleets(_fleetsSnapshot),
-          state.fleets.filter((f) => state.dirtyFleetIds.has(f.id)),
-        ),
-        currentYear: state.dirtyTimeline ? state.currentYear : _yearSnapshot,
-        isLoading: false,
-      });
-    } catch (err) {
-      if (loading !== request) return;
-      loading = undefined;
-      logger.error('Failed to initialize custom data from Supabase:', err);
-      set({ isLoading: false, loadError: 'Could not load the shared map. Saving is paused.' });
-    }
-  },
-
-  applyRemoteSystemUpsert: (system) => {
-    loading?.systems.add(system.id);
-    const previous = _systemsSnapshot;
-    _systemsSnapshot = mergeById(previous, [cloneSystem(system)]);
-    set((state) => ({
-      conflicts: detectConflicts(state, previous, _fleetsSnapshot, _yearSnapshot),
-      systems: state.dirtySystemIds.has(system.id)
-        ? state.systems
-        : mergeById(state.systems, [system]),
-    }));
-  },
-
-  applyRemoteSystemDelete: (id) => {
-    loading?.systems.add(id);
-    const base = _baseSystemsById.get(id);
-    const previous = _systemsSnapshot;
-    _systemsSnapshot = applyRemoteDeletion(previous, id, base, cloneSystem);
-    if (get().dirtySystemIds.has(id)) {
-      set({ conflicts: detectConflicts(get(), previous, _fleetsSnapshot, _yearSnapshot) });
-      return;
-    }
-    set((state) => ({ systems: applyRemoteDeletion(state.systems, id, base, cloneSystem) }));
-    if (base) return;
-    const selStore = useGalaxySelectionStore.getState();
-    if (selStore.selectedSystemId === id) selStore.setSelectedSystem(null);
-  },
-
-  applyRemoteFleetUpsert: (fleet) => {
-    loading?.fleets.add(fleet.id);
-    const previous = _fleetsSnapshot;
-    _fleetsSnapshot = mergeById(previous, [cloneFleet(fleet)]);
-    set((state) => ({
-      conflicts: detectConflicts(state, _systemsSnapshot, previous, _yearSnapshot),
-      fleets: state.dirtyFleetIds.has(fleet.id) ? state.fleets : mergeById(state.fleets, [fleet]),
-    }));
-  },
-
-  applyRemoteFleetDelete: (id) => {
-    loading?.fleets.add(id);
-    const base = _baseFleetsById.get(id);
-    const previous = _fleetsSnapshot;
-    _fleetsSnapshot = applyRemoteDeletion(previous, id, base, cloneFleet);
-    if (get().dirtyFleetIds.has(id)) {
-      set({ conflicts: detectConflicts(get(), _systemsSnapshot, previous, _yearSnapshot) });
-      return;
-    }
-    set((state) => ({ fleets: applyRemoteDeletion(state.fleets, id, base, cloneFleet) }));
-    if (base) return;
-    const selStore = useGalaxySelectionStore.getState();
-    if (selStore.selectedFleetId === id) selStore.setSelectedFleet(null);
-  },
-
-  applyRemoteYear: (year) => {
+function remember(target: Target, value: Value) {
+  const { kind, id } = target;
+  if (kind === 'timeline') {
     if (loading) loading.year = true;
-    const previous = _yearSnapshot;
-    _yearSnapshot = year;
-    set((state) => ({
-      conflicts: detectConflicts(state, _systemsSnapshot, _fleetsSnapshot, previous),
-      currentYear: state.dirtyTimeline ? state.currentYear : year,
-    }));
-  },
+    _yearSnapshot = value as number;
+    return;
+  }
+  const previous = shared(target) as StarSystem | Fleet | undefined;
+  const stamp = version(previous);
+  if (!value && stamp) deletedVersions.set(keyOf(target), stamp);
+  if (!value && writing && matches(writing.target, target)) writing.deleted = true;
+  if (kind === 'system') {
+    loading?.systems.add(id);
+    _systemsSnapshot = replace(
+      _systemsSnapshot,
+      id,
+      value ? cloneSystem(value as StarSystem) : _baseSystemsById.get(id),
+    );
+  } else {
+    loading?.fleets.add(id);
+    _fleetsSnapshot = replace(
+      _fleetsSnapshot,
+      id,
+      value ? cloneFleet(value as Fleet) : _baseFleetsById.get(id),
+    );
+  }
+}
 
-  updatePlanetStats: (systemId, planetId, updates) => {
-    const state = get();
-    const sysMap = getSystemsMap(state.systems);
-    const resolvedSystem = sysMap.get(systemId);
-    if (!resolvedSystem) return;
+function clearSelection({ kind, id }: Target) {
+  const selection = useGalaxySelectionStore.getState();
+  if (kind === 'system' && selection.selectedSystemId === id) selection.setSelectedSystem(null);
+  if (kind === 'fleet' && selection.selectedFleetId === id) selection.setSelectedFleet(null);
+}
 
-    const currentPlanet = resolvedSystem.planets.find((p) => p.id === planetId);
-    if (!currentPlanet) return;
+function forget(target: Target) {
+  history.forget(target);
+  attempts.delete(keyOf(target));
+}
 
-    set((currentState) => ({
-      systems: currentState.systems.map((s) => {
-        const isTargetSystem = s.id === resolvedSystem.id;
-        if (!isTargetSystem) return s;
-        return {
-          ...s,
-          planets: s.planets.map((p) =>
-            p.id === planetId ? applyPlanetStatsPatch(p, updates) : p,
-          ),
-        };
-      }),
-      dirtySystemIds: new Set(currentState.dirtySystemIds).add(resolvedSystem.id),
-      hasPendingChanges: true,
-    }));
-
-    const existing = _pendingPlanetAudits.get(planetId);
-    const changedFields = Object.keys(updates);
-    if (existing) {
-      changedFields.forEach((f) => existing.fields.add(f));
-    } else {
-      _pendingPlanetAudits.set(planetId, {
-        systemId: resolvedSystem.id,
-        planetName: currentPlanet.name,
-        fields: new Set(changedFields),
-      });
+function audit(draft: Draft, change: PendingChange) {
+  const { kind, id, name, fields } = change;
+  if (kind === 'timeline') {
+    auditLog('timeline_changed', 'system', id, name, { year: draft.after });
+  } else if (change.change === 'created') {
+    auditLog(kind === 'system' ? 'system_created' : 'fleet_created', kind, id, name);
+  } else if (change.change === 'deleted') {
+    auditLog(kind === 'system' ? 'system_deleted' : 'fleet_deleted', kind, id, name);
+  } else {
+    if (fields.includes('position'))
+      auditLog(kind === 'system' ? 'system_moved' : 'fleet_moved', kind, id, name);
+    if (fields.includes('markerSize'))
+      auditLog(kind === 'system' ? 'system_resized' : 'fleet_resized', kind, id, name);
+    const stats = fields.filter((field) => field !== 'position' && field !== 'markerSize');
+    if (!stats.length) return;
+    if (kind === 'fleet') auditLog('fleet_updated', kind, id, name, { fields: stats });
+    else {
+      const system = draft.after as StarSystem;
+      const planets = new Map<string, Set<string>>();
+      for (const step of draft.steps) {
+        if (!step.planetId && !step.fields.includes('name')) continue;
+        const key = step.planetId ?? id;
+        const keys = planets.get(key) ?? new Set<string>();
+        step.fields.forEach((field) => keys.add(field));
+        planets.set(key, keys);
+      }
+      for (const [key, keys] of planets) {
+        const planet = system.planets.find((p) => p.id === key);
+        auditLog('planet_stats_updated', 'system', key, planet?.name ?? name, {
+          fields: [...keys],
+        });
+      }
     }
-  },
+  }
+}
 
-  addCustomSystem: (system) =>
-    runWrite('create system', async (uid) => {
-      const saved = await insertCustomSystem(system, uid);
-      if (!_systemsSnapshot.some((entry) => entry.id === saved.id))
-        get().applyRemoteSystemUpsert(saved);
-      auditLog('system_created', 'system', system.id, system.name);
-    }),
+function acknowledge(draft: Draft, value: Value) {
+  history.forget(draft, draft.sequence);
+  attempts.delete(keyOf(draft));
+  history.rebase(draft, value);
+  audit(draft, summarize(draft)!);
+}
 
-  removeCustomSystem: (id) => {
-    const expected = _systemsSnapshot.find((entry) => entry.id === id);
-    return runWrite('delete system', async () => {
-      const existing = getSystemsMap(get().systems).get(id);
-      if (!existing?.isCustom || _baseSystemsById.has(id)) return;
-      if (get().conflicts.some((c) => c.kind === 'system' && c.id === id))
-        throw new MapConflictError();
-      await deleteSystemFromSupabase(id, expected?.stored?.updatedAt);
-      const state = get();
-      const dirty = new Set(state.dirtySystemIds);
-      dirty.delete(id);
-      forgetAudits(id);
-      set({
-        ...pending(dirty, state.dirtyFleetIds, state.dirtyTimeline),
-        conflicts: withoutConflict(state.conflicts, 'system', id),
-      });
-      get().applyRemoteSystemDelete(id);
-      auditLog('system_deleted', 'system', id, existing.name);
-    });
-  },
+// A failed request may have committed. Only a row created by this user with
+// the submitted ID and content may be acknowledged without an HTTP receipt.
+function recoverCreate(target: Target) {
+  const attempt = attempts.get(keyOf(target));
+  const remote = shared(target);
+  if (!attempt || !remote || typeof remote === 'number' || remote.stored?.createdBy !== attempt.uid)
+    return false;
+  const submitted = attempt.draft.after as StarSystem | Fleet;
+  if (!sameCreate(submitted, remote)) return false;
+  acknowledge(attempt.draft, remote);
+  return true;
+}
 
-  previewCustomSystemPosition: (id, position) => {
-    if (!getSystemsMap(get().systems).has(id)) return;
+function sameCreate(sent: StarSystem | Fleet, row: StarSystem | Fleet) {
+  if (
+    sent.id !== row.id ||
+    sent.name !== row.name ||
+    !sent.position.equals(row.position) ||
+    sent.markerSize !== row.markerSize
+  )
+    return false;
+  if ('planets' in sent && 'planets' in row) {
+    return (
+      (sent.customColor ?? '#FFFFFF') === (row.customColor ?? '#FFFFFF') &&
+      equalJSON(
+        sent.planets.map((planet) => ({
+          ...planet,
+          description: planet.description || 'Custom planet: ' + planet.name,
+          hyperlanes: planet.hyperlanes?.length ? planet.hyperlanes : undefined,
+        })),
+        row.planets,
+      )
+    );
+  }
+  return (
+    'shipCount' in sent &&
+    'shipCount' in row &&
+    sent.faction === row.faction &&
+    sent.modelType === row.modelType &&
+    sent.shipCount === row.shipCount &&
+    (sent.commander?.trim() || undefined) === row.commander &&
+    equalJSON(sent.composition ?? [], row.composition ?? [])
+  );
+}
 
-    set((state) => ({
-      systems: state.systems.map((s) => (s.id === id ? { ...s, position: position.clone() } : s)),
-    }));
-  },
+// JSONB may reorder object keys.
+function equalJSON(a: unknown, b: unknown) {
+  const sorted = (_: string, value: unknown) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.entries(value).sort(([left], [right]) => left.localeCompare(right)),
+        )
+      : value;
+  return JSON.stringify(a, sorted) === JSON.stringify(b, sorted);
+}
 
-  updateCustomSystemPosition: (id, position) => {
-    if (!getSystemsMap(get().systems).has(id)) return;
+function reconcile(draft: Draft, conflicts: MapConflict[]) {
+  const { kind, id } = draft;
+  const rest = conflicts.filter((c) => !matches(c, draft));
+  const remote = shared(draft);
+  if (recoverCreate(draft)) return rest;
+  const change = summarize(draft);
+  if (!change) {
+    if (remote && !(writing && matches(writing.target, draft))) forget(draft);
+    return rest;
+  }
+  if (change.change === 'deleted' && !remote) {
+    forget(draft);
+    return rest;
+  }
+  const removed =
+    remote === undefined ||
+    (typeof remote === 'object' &&
+      'planets' in remote &&
+      draft.steps.some(
+        (step) => step.planetId && !remote.planets.some((p) => p.id === step.planetId),
+      )) ||
+    (typeof remote !== 'number' &&
+      !remote.stored &&
+      typeof draft.before === 'object' &&
+      !!draft.before.stored);
+  return [
+    ...rest,
+    {
+      kind,
+      id,
+      name: change.name,
+      deleted: removed,
+      collision: change.change === 'created' && !!remote,
+    },
+  ];
+}
 
-    set((state) => ({
-      systems: state.systems.map((s) =>
-        s.id === id
-          ? { ...s, position: position.clone(), planets: s.planets.map((p) => ({ ...p })) }
-          : s,
-      ),
-      dirtySystemIds: new Set(state.dirtySystemIds).add(id),
-      hasPendingChanges: true,
-    }));
-  },
+function issue(change: PendingChange, error: unknown) {
+  const message =
+    error && typeof error === 'object' && 'message' in error ? String(error.message) : '';
+  const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+  if (/faction no longer exists/i.test(message))
+    return change.name + ' references a missing faction. Choose another faction and save again.';
+  if (code)
+    return (
+      change.name + ' was rejected by the database (' + code + '). Check its details and try again.'
+    );
+  return 'Could not save ' + change.name + '. Check your connection and try again.';
+}
 
-  updateCustomSystemMarkerSize: (id, markerSize) => {
-    if (!getSystemsMap(get().systems).has(id)) return;
+function validateFaction(item: StarSystem | Fleet) {
+  const ids =
+    'planets' in item
+      ? item.planets.flatMap((p) => [p.faction, ...Object.keys(p.factionControl ?? {})])
+      : [item.faction];
+  if (ids.some((id) => !useFactionStore.getState().getFactionById(id)))
+    throw new Error('Faction no longer exists');
+}
 
-    const size = clampMarkerSize(markerSize);
-    set((state) => ({
-      systems: state.systems.map((s) => (s.id === id ? { ...s, markerSize: size } : s)),
-      dirtySystemIds: new Set(state.dirtySystemIds).add(id),
-      hasPendingChanges: true,
-    }));
-  },
+async function write(draft: Draft, uid: string, previous: Value): Promise<Value> {
+  const { id, kind, after, before } = draft;
+  if (kind === 'timeline') {
+    await updateSetting(id, after as number, previous as number, uid);
+    return after;
+  }
+  if (!after) {
+    const updatedAt = (previous as StarSystem | Fleet | undefined)?.stored?.updatedAt;
+    if (kind === 'system') await deleteSystemFromSupabase(id, updatedAt);
+    else await deleteFleetFromSupabase(id, updatedAt);
+    return;
+  }
+  if (!before) {
+    validateFaction(after as StarSystem | Fleet);
+    return kind === 'system'
+      ? insertCustomSystem(after as StarSystem, uid)
+      : insertCustomFleet(after as Fleet, uid);
+  }
+  return kind === 'system'
+    ? saveSystem(after as StarSystem, uid, previous as StarSystem | undefined)
+    : saveFleet(after as Fleet, uid, previous as Fleet | undefined);
+}
 
-  addCustomFleet: (fleet) =>
-    runWrite('create fleet', async (uid) => {
-      const saved = await insertCustomFleet(fleet, uid);
-      if (!_fleetsSnapshot.some((entry) => entry.id === saved.id))
-        get().applyRemoteFleetUpsert(saved);
-      auditLog('fleet_created', 'fleet', fleet.id, fleet.name);
-    }),
-
-  removeCustomFleet: (id) => {
-    const expected = _fleetsSnapshot.find((entry) => entry.id === id);
-    return runWrite('delete fleet', async () => {
-      const existing = getFleetsMap(get().fleets).get(id);
-      if (!existing?.isCustom || _baseFleetsById.has(id)) return;
-      if (get().conflicts.some((c) => c.kind === 'fleet' && c.id === id))
-        throw new MapConflictError();
-      await deleteFleetFromSupabase(id, expected?.stored?.updatedAt);
-      const state = get();
-      const dirty = new Set(state.dirtyFleetIds);
-      dirty.delete(id);
-      set({
-        ...pending(state.dirtySystemIds, dirty, state.dirtyTimeline),
-        conflicts: withoutConflict(state.conflicts, 'fleet', id),
-      });
-      get().applyRemoteFleetDelete(id);
-      auditLog('fleet_deleted', 'fleet', id, existing.name);
-    });
-  },
-
-  previewCustomFleetPosition: (id, position) => {
-    if (!getFleetsMap(get().fleets).has(id)) return;
-
-    set((state) => ({
-      fleets: state.fleets.map((f) => (f.id === id ? { ...f, position: position.clone() } : f)),
-    }));
-  },
-
-  updateCustomFleetPosition: (id, position) => {
-    if (!getFleetsMap(get().fleets).has(id)) return;
-
-    set((state) => ({
-      fleets: state.fleets.map((f) => (f.id === id ? { ...f, position: position.clone() } : f)),
-      dirtyFleetIds: new Set(state.dirtyFleetIds).add(id),
-      hasPendingChanges: true,
-    }));
-  },
-
-  updateFleetMarkerSize: (id, markerSize) => {
-    if (!getFleetsMap(get().fleets).has(id)) return;
-
-    const size = clampMarkerSize(markerSize);
-    set((state) => ({
-      fleets: state.fleets.map((f) => (f.id === id ? { ...f, markerSize: size } : f)),
-      dirtyFleetIds: new Set(state.dirtyFleetIds).add(id),
-      hasPendingChanges: true,
-    }));
-  },
-
-  updateFleetStats: (id: string, updates: FleetStatsUpdate) => {
-    const existing = getFleetsMap(get().fleets).get(id);
-    if (!existing) return;
-
-    set((state) => ({
-      fleets: state.fleets.map((f) => (f.id === id ? { ...f, ...updates } : f)),
-      dirtyFleetIds: new Set(state.dirtyFleetIds).add(id),
-      hasPendingChanges: true,
-    }));
-
-    auditLog('fleet_updated', 'fleet', id, updates.name ?? existing.name, {
-      fields: Object.keys(updates),
-    });
-  },
-
-  dirtySystemIds: new Set<string>(),
-  dirtyFleetIds: new Set<string>(),
-  dirtyTimeline: false,
-  hasPendingChanges: false,
-
-  pendingChanges: [],
-  canUndo: false,
-  undo: () => {},
-  revertChange: () => {},
-  renameCustomSystem: () => {},
-
-  conflicts: [],
-  resolveConflict: (conflict, choice) => {
+export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
+  // Project the same journal into the visible map, pending list and legacy
+  // dirty flags in one notification. Keep selector references on unrelated events.
+  function publish(target?: Target, extra: Partial<GalaxyDataStore> = {}) {
     const state = get();
-    if (state.isWriting || !state.conflicts.includes(conflict)) return;
-    const { kind, id } = conflict;
-    const conflicts = withoutConflict(state.conflicts, kind, id);
-    if (choice === 'local') {
-      if (!conflict.deleted) set({ conflicts, writeError: null });
+    const drafts = history.drafts();
+    const changes = drafts.map(summarize).filter((c): c is PendingChange => !!c);
+    const pendingChanges =
+      JSON.stringify(changes) === JSON.stringify(state.pendingChanges)
+        ? state.pendingChanges
+        : changes;
+    const conflicts = (extra.conflicts ?? state.conflicts).filter(
+      (c) => c.savedCopy || changes.some((d) => matches(c, d)),
+    );
+    const dirtySystemIds = new Set(changes.filter((c) => c.kind === 'system').map((c) => c.id));
+    const dirtyFleetIds = new Set(changes.filter((c) => c.kind === 'fleet').map((c) => c.id));
+    const dirtyTimeline = changes.some((c) => c.kind === 'timeline');
+    let systems = target ? state.systems : _systemsSnapshot.map(cloneSystem);
+    let fleets = target ? state.fleets : _fleetsSnapshot.map(cloneFleet);
+    let currentYear = target ? state.currentYear : _yearSnapshot;
+    for (const item of target ? [target] : changes) {
+      const draft = drafts.find((d) => matches(d, item));
+      const value = draft && summarize(draft) ? draft.after : shared(item);
+      if (item.kind === 'system')
+        systems = replace(systems, item.id, value as StarSystem | undefined);
+      if (item.kind === 'fleet') fleets = replace(fleets, item.id, value as Fleet | undefined);
+      if (item.kind === 'timeline') currentYear = value as number;
+      if (!value && item.kind !== 'timeline') clearSelection(item);
+    }
+    if (!target) {
+      for (const s of state.systems)
+        if (!systems.some((item) => item.id === s.id)) clearSelection({ kind: 'system', id: s.id });
+      for (const f of state.fleets)
+        if (!fleets.some((item) => item.id === f.id)) clearSelection({ kind: 'fleet', id: f.id });
+    }
+    set({
+      ...extra,
+      writeError: changes.length
+        ? 'writeError' in extra
+          ? extra.writeError
+          : state.writeError
+        : null,
+      systems,
+      fleets,
+      currentYear,
+      dirtySystemIds,
+      dirtyFleetIds,
+      dirtyTimeline,
+      conflicts,
+      pendingChanges,
+      canUndo: history.canUndo,
+      hasPendingChanges: changes.length > 0,
+    });
+  }
+
+  function remote(target: Target, value: Value) {
+    const previous = shared(target);
+    if (value && typeof value !== 'number') {
+      const next = version(value);
+      const last =
+        version(previous as StarSystem | Fleet | undefined) ?? deletedVersions.get(keyOf(target));
+      if (next && last && ((next === last && !previous) || (/^\d{4}-/.test(next) && next < last)))
+        return;
+    }
+    remember(target, value);
+    const draft = history.drafts().find((d) => matches(d, target));
+    const missedInsert =
+      value === undefined &&
+      (attempts.has(keyOf(target)) || (writing && matches(writing.target, target)));
+    const conflicts =
+      draft && (missedInsert || !sameVersion(previous, shared(target)))
+        ? reconcile(draft, get().conflicts)
+        : get().conflicts;
+    publish(target, { conflicts });
+  }
+
+  function record(target: Target, current: Value, operation: Operation) {
+    const draft = history.drafts().find((d) => matches(d, target));
+    // A drag preview exists only in the rendered array.
+    const before = draft ? draft.after : (shared(target) ?? current);
+    if (history.record(target, before, operation)) publish(target);
+  }
+
+  function editSystem(
+    id: string,
+    fields: string[],
+    apply: (s: StarSystem) => StarSystem,
+    continuous = false,
+    planetId?: string,
+  ) {
+    const current = get().systems.find((s) => s.id === id);
+    if (!current) return;
+    record({ kind: 'system', id }, current, {
+      fields,
+      continuous,
+      planetId,
+      apply: (value) => apply(value as StarSystem),
+    });
+  }
+  function editFleet(id: string, fields: string[], apply: (f: Fleet) => Fleet, continuous = false) {
+    const current = get().fleets.find((f) => f.id === id);
+    if (!current) return;
+    record({ kind: 'fleet', id }, current, {
+      fields,
+      continuous,
+      apply: (value) => apply(value as Fleet),
+    });
+  }
+  function add(kind: 'system' | 'fleet', item: StarSystem | Fleet) {
+    const target = { kind, id: item.id };
+    const items = kind === 'system' ? get().systems : get().fleets;
+    if (
+      shared(target) ||
+      items.some((s) => s.id === item.id) ||
+      history.drafts().some((d) => matches(d, target))
+    ) {
+      set({ writeError: 'That ID is already in use. Place the item again.' });
       return;
     }
-    const systems = new Set(state.dirtySystemIds);
-    const fleets = new Set(state.dirtyFleetIds);
-    if (kind === 'system') {
-      systems.delete(id);
-      forgetAudits(id);
+    record(target, undefined, { fields: [], apply: () => item });
+  }
+  function remove(kind: 'system' | 'fleet', id: string) {
+    const target = { kind, id };
+    const current = (kind === 'system' ? get().systems : get().fleets).find((s) => s.id === id);
+    if (!current?.isCustom || (kind === 'system' ? _baseSystemsById : _baseFleetsById).has(id))
+      return;
+    const conflict = get().conflicts.find((c) => matches(c, target));
+    if (conflict?.deleted || conflict?.collision) {
+      get().revertChange(kind, id);
+      return;
     }
-    if (kind === 'fleet') fleets.delete(id);
-    set({
-      ...pending(systems, fleets, kind !== 'timeline' && state.dirtyTimeline),
-      conflicts,
-      writeError: null,
-    });
-    if (kind === 'system') {
-      const remote = _systemsSnapshot.find((s) => s.id === id);
-      if (remote) get().applyRemoteSystemUpsert(cloneSystem(remote));
-      else get().applyRemoteSystemDelete(id);
-    } else if (kind === 'fleet') {
-      const remote = _fleetsSnapshot.find((f) => f.id === id);
-      if (remote) get().applyRemoteFleetUpsert(cloneFleet(remote));
-      else get().applyRemoteFleetDelete(id);
-    } else set({ currentYear: _yearSnapshot });
-  },
+    record(target, current, { fields: [], apply: () => undefined });
+  }
 
-  saveAllChanges: async () => {
-    const state = get();
-    if (state.isWriting || state.isLoading || state.loadError || state.conflicts.length) return;
-    const systems = _systemsSnapshot;
-    const fleets = _fleetsSnapshot;
-    const year = _yearSnapshot;
-    const audits = _pendingPlanetAudits;
-    _pendingPlanetAudits = new Map();
-    await runWrite('save changes', async (uid) => {
-      let failed = false;
-      let refresh = false;
-      async function attempt(kind: MapConflict['kind'], id: string, write: () => Promise<void>) {
-        // A realtime change may arrive while signing in or writing an earlier row.
-        if (get().conflicts.some((c) => c.kind === kind && c.id === id)) return;
-        try {
-          await write();
-        } catch (error) {
-          logger.error('Map write failed', error);
-          failed = true;
-          if (error instanceof MapConflictError) refresh = true;
+  return {
+    systems: [...starSystems],
+    fleets: [...fleets],
+    isLoading: true,
+    loadError: null,
+    isWriting: false,
+    writeError: null,
+    dismissWriteError: () => set({ writeError: null }),
+    dirtySystemIds: new Set(),
+    dirtyFleetIds: new Set(),
+    dirtyTimeline: false,
+    pendingChanges: [],
+    hasPendingChanges: false,
+    canUndo: false,
+    conflicts: [],
+    currentYear: DEFAULT_TIMELINE_YEAR,
+    setCurrentYear: (year) =>
+      record(timeline, get().currentYear, {
+        fields: ['currentYear'],
+        continuous: true,
+        apply: () => year,
+      }),
+
+    getFilteredSystems: () => {
+      const state = get();
+      const { searchQuery, factionFilters } = useGalaxyUIStore.getState();
+      const query = searchQuery.toLowerCase().trim();
+
+      return state.systems.filter((system) => {
+        if (factionFilters[system.faction] === false) {
+          return false;
+        }
+
+        if (query) {
+          const matchesName = system.name.toLowerCase().includes(query);
+          const matchesRegion = system.region.replace('_', ' ').toLowerCase().includes(query);
+          const matchesPlanets = system.planets.some((p) => p.name.toLowerCase().includes(query));
+          return matchesName || matchesRegion || matchesPlanets;
+        }
+
+        return true;
+      });
+    },
+    getFactionStats: () => {
+      const state = get();
+      const factionIds = useFactionStore.getState().getFactionIds();
+      const stats: Record<string, { planets: number; fleets: number; shipUnits: number }> = {};
+      for (const id of factionIds) {
+        stats[id] = { planets: 0, fleets: 0, shipUnits: 0 };
+      }
+      for (const system of state.systems) {
+        for (const planet of system.planets) {
+          if (!stats[planet.faction])
+            stats[planet.faction] = { planets: 0, fleets: 0, shipUnits: 0 };
+          stats[planet.faction].planets++;
         }
       }
-      for (const system of state.systems.filter((s) => state.dirtySystemIds.has(s.id))) {
-        await attempt('system', system.id, async () => {
-          const id = system.id;
-          const previous = systems.find((s) => s.id === id);
-          const saved = await saveSystem(system, uid, previous);
-          const entries = [...audits].filter(([, audit]) => audit.systemId === id);
-          if (!entries.length) auditLog('system_moved', 'system', id, system.name);
-          for (const [key, audit] of entries) {
-            auditLog('planet_stats_updated', 'system', key, audit.planetName, {
-              fields: [...audit.fields],
-            });
-            audits.delete(key);
-          }
-          const remote = _systemsSnapshot.find((s) => s.id === id);
-          // An echo of this write can arrive before its HTTP response.
-          if (!sameVersion(remote, previous) && !sameVersion(remote, saved)) return;
-          loading?.systems.add(id);
-          _systemsSnapshot = mergeById(_systemsSnapshot, [cloneSystem(saved)]);
-          const latest = get();
-          const dirty = new Set(latest.dirtySystemIds);
-          if (getSystemsMap(latest.systems).get(id) === system) dirty.delete(id);
-          set({
-            ...pending(dirty, latest.dirtyFleetIds, latest.dirtyTimeline),
-            conflicts: withoutConflict(latest.conflicts, 'system', id),
-            systems: dirty.has(id) ? latest.systems : mergeById(latest.systems, [saved]),
-          });
-        });
+      for (const fleet of state.fleets) {
+        if (!Number.isFinite(fleet.shipCount)) continue;
+        if (!stats[fleet.faction]) stats[fleet.faction] = { planets: 0, fleets: 0, shipUnits: 0 };
+        stats[fleet.faction].fleets++;
+        stats[fleet.faction].shipUnits += fleet.shipCount;
       }
-      for (const fleet of state.fleets.filter((f) => state.dirtyFleetIds.has(f.id))) {
-        await attempt('fleet', fleet.id, async () => {
-          const id = fleet.id;
-          const previous = fleets.find((f) => f.id === id);
-          const saved = await saveFleet(fleet, uid, previous);
-          auditLog('fleet_moved', 'fleet', id, fleet.name);
-          const remote = _fleetsSnapshot.find((f) => f.id === id);
-          if (!sameVersion(remote, previous) && !sameVersion(remote, saved)) return;
-          loading?.fleets.add(id);
-          _fleetsSnapshot = mergeById(_fleetsSnapshot, [cloneFleet(saved)]);
-          const latest = get();
-          const dirty = new Set(latest.dirtyFleetIds);
-          if (getFleetsMap(latest.fleets).get(id) === fleet) dirty.delete(id);
-          set({
-            ...pending(latest.dirtySystemIds, dirty, latest.dirtyTimeline),
-            conflicts: withoutConflict(latest.conflicts, 'fleet', id),
-            fleets: dirty.has(id) ? latest.fleets : mergeById(latest.fleets, [saved]),
-          });
-        });
-      }
-      if (state.dirtyTimeline)
-        await attempt('timeline', 'current_year', async () => {
-          await updateSetting('current_year', state.currentYear, year, uid);
-          auditLog('timeline_changed', 'system', 'current_year', 'Timeline', {
-            year: state.currentYear,
-          });
-          if (_yearSnapshot !== year && _yearSnapshot !== state.currentYear) return;
-          if (loading) loading.year = true;
-          _yearSnapshot = state.currentYear;
-          const latest = get();
-          set({
-            ...pending(
-              latest.dirtySystemIds,
-              latest.dirtyFleetIds,
-              latest.currentYear !== state.currentYear,
-            ),
-            conflicts: withoutConflict(latest.conflicts, 'timeline', 'current_year'),
-          });
-        });
-      if (refresh) throw new MapConflictError();
-      if (failed)
-        set({
-          writeError: 'Some changes could not be saved. They remain pending. Try saving again.',
-        });
-    });
-    for (const [key, audit] of audits) {
-      const pending = _pendingPlanetAudits.get(key);
-      if (!pending) _pendingPlanetAudits.set(key, audit);
-      else audit.fields.forEach((field) => pending.fields.add(field));
-    }
-  },
+      return stats;
+    },
 
-  discardAllChanges: async () => {
-    if (get().isWriting) return;
-    for (const conflict of get().conflicts) get().resolveConflict(conflict, 'remote');
-    _pendingPlanetAudits.clear();
-    set({
-      conflicts: [],
-      writeError: null,
-      systems: cloneSystems(_systemsSnapshot),
-      fleets: cloneFleets(_fleetsSnapshot),
-      currentYear: _yearSnapshot,
-      dirtySystemIds: new Set<string>(),
-      dirtyFleetIds: new Set<string>(),
-      dirtyTimeline: false,
-      hasPendingChanges: false,
-    });
-  },
-}));
+    initializeData: async () => {
+      const request = { systems: new Set<string>(), fleets: new Set<string>(), year: false };
+      loading = request;
+      set({ isLoading: true, loadError: null });
+      try {
+        const [systems, loadedFleets, year] = await Promise.all([
+          loadFromSupabase(),
+          loadFleetsFromSupabase(),
+          loadSetting('current_year'),
+        ]);
+        if (loading !== request) return;
+        loading = undefined;
+        const drafts = history.drafts().map((draft) => ({ draft, previous: shared(draft) }));
+        _systemsSnapshot = withRealtime(
+          mergeById(starSystems, systems),
+          _systemsSnapshot,
+          request.systems,
+        );
+        _fleetsSnapshot = withRealtime(
+          mergeById(fleets, loadedFleets.map(cloneFleet)),
+          _fleetsSnapshot,
+          request.fleets,
+        );
+        if (!request.year) _yearSnapshot = typeof year === 'number' ? year : DEFAULT_TIMELINE_YEAR;
+        let conflicts = get().conflicts;
+        for (const { draft, previous } of drafts) {
+          if (!sameVersion(previous, shared(draft))) conflicts = reconcile(draft, conflicts);
+        }
+        publish(undefined, { isLoading: false, conflicts });
+      } catch (error) {
+        if (loading !== request) return;
+        loading = undefined;
+        logger.error('Failed to initialize custom data from Supabase:', error);
+        set({ isLoading: false, loadError: 'Could not load the shared map. Saving is paused.' });
+      }
+    },
+
+    applyRemoteSystemUpsert: (system) => remote({ kind: 'system', id: system.id }, system),
+    applyRemoteSystemDelete: (id) => remote({ kind: 'system', id }, undefined),
+    applyRemoteFleetUpsert: (fleet) => remote({ kind: 'fleet', id: fleet.id }, fleet),
+    applyRemoteFleetDelete: (id) => remote({ kind: 'fleet', id }, undefined),
+    applyRemoteYear: (year) => remote(timeline, year),
+
+    addCustomSystem: async (system) =>
+      add('system', cloneSystem({ ...system, isCustom: true, stored: undefined })),
+    addCustomFleet: async (fleet) =>
+      add('fleet', cloneFleet({ ...fleet, isCustom: true, stored: undefined })),
+    removeCustomSystem: async (id) => remove('system', id),
+    removeCustomFleet: async (id) => remove('fleet', id),
+
+    updatePlanetStats: (id, planetId, updates) => {
+      const system = get().systems.find((s) => s.id === id);
+      const planet = system?.planets.find((p) => p.id === planetId);
+      if (!system || !planet) return;
+      const { name: raw, ...stats } = updates;
+      const name = system.isCustom && !_baseSystemsById.has(id) ? raw?.trim() : undefined;
+      const linked = system.planets.length === 1 && planet.name === system.name;
+      const fields = Object.keys(stats);
+      if (name) fields.push('name');
+      if (!fields.length) return;
+      editSystem(
+        id,
+        fields,
+        (s) => ({
+          ...s,
+          name: name && linked ? name : s.name,
+          faction: stats.faction || s.faction,
+          planets: s.planets.map((p) =>
+            p.id === planetId ? { ...applyPlanetStatsPatch(p, stats), name: name || p.name } : p,
+          ),
+        }),
+        fields.some((field) => field !== 'faction'),
+        planetId,
+      );
+    },
+    renameCustomSystem: (id, raw) => {
+      const name = raw.trim();
+      const system = get().systems.find((s) => s.id === id);
+      if (!name || !system?.isCustom || _baseSystemsById.has(id)) return;
+      if (system.planets.length === 1 && system.planets[0].name === system.name) {
+        get().updatePlanetStats(id, system.planets[0].id, { name });
+      } else editSystem(id, ['name'], (s) => ({ ...s, name }), true);
+    },
+    previewCustomSystemPosition: (id, position) =>
+      set((state) => ({
+        systems: state.systems.map((s) => (s.id === id ? { ...s, position: position.clone() } : s)),
+      })),
+    previewCustomFleetPosition: (id, position) =>
+      set((state) => ({
+        fleets: state.fleets.map((f) => (f.id === id ? { ...f, position: position.clone() } : f)),
+      })),
+    updateCustomSystemPosition: (id, position) => {
+      const next = position.clone();
+      editSystem(id, ['position'], (s) => ({ ...s, position: next }));
+    },
+    updateCustomFleetPosition: (id, position) => {
+      const next = position.clone();
+      editFleet(id, ['position'], (f) => ({ ...f, position: next }));
+    },
+    updateCustomSystemMarkerSize: (id, value) =>
+      editSystem(id, ['markerSize'], (s) => ({ ...s, markerSize: clampMarkerSize(value) }), true),
+    updateFleetMarkerSize: (id, value) =>
+      editFleet(id, ['markerSize'], (f) => ({ ...f, markerSize: clampMarkerSize(value) }), true),
+    updateFleetStats: (id, updates) => {
+      const allowed = ['name', 'commander', 'faction', 'modelType', 'composition', 'shipCount'];
+      const patch = Object.fromEntries(
+        Object.entries(updates).filter(([field]) => allowed.includes(field)),
+      );
+      const fields = Object.keys(patch);
+      const continuous =
+        fields.length === 1 && ['name', 'commander', 'shipCount'].includes(fields[0]);
+      editFleet(
+        id,
+        fields,
+        (fleet) => {
+          const next = { ...fleet, ...patch };
+          next.shipCount = shipTotal(
+            next.composition,
+            updates.composition?.length === 0 ? 0 : next.shipCount,
+          );
+          return next;
+        },
+        continuous,
+      );
+    },
+
+    undo: () => {
+      if (get().isWriting) return;
+      const step = history.undo();
+      if (!step) return;
+      const remaining = history.drafts().find((d) => matches(d, step));
+      if (!remaining) attempts.delete(keyOf(step));
+      else if (
+        remaining.before !== undefined &&
+        shared(step) !== undefined &&
+        get().conflicts.some((c) => matches(c, step) && !c.deleted)
+      )
+        history.rebase(step, shared(step));
+      publish(step, { writeError: null });
+    },
+    revertChange: (kind, id) => {
+      if (get().isWriting) return;
+      const target = { kind, id };
+      forget(target);
+      publish(target, {
+        writeError: null,
+        conflicts: get().conflicts.filter((c) => !matches(c, target)),
+      });
+    },
+    resolveConflict: (conflict, choice) => {
+      const state = get();
+      if (state.isWriting || !state.conflicts.includes(conflict)) return;
+      const { kind, id } = conflict;
+      if (choice === 'remote') {
+        state.revertChange(kind, id);
+        return;
+      }
+      if (conflict.deleted || conflict.collision) return;
+      history.rebase(conflict, shared(conflict));
+      publish(conflict, {
+        writeError: null,
+        conflicts: state.conflicts.filter((c) => c !== conflict),
+      });
+    },
+
+    saveAllChanges: async () => {
+      const state = get();
+      if (state.isWriting || state.isLoading || state.loadError || state.conflicts.length) return;
+      const batch = history.checkpoint();
+      set({ isWriting: true, writeError: null });
+      try {
+        const uid = await getAuthenticatedUserId();
+        if (!uid) {
+          set({ writeError: 'Could not save changes. Sign in and try again.' });
+          return;
+        }
+        const failures = new Map<string, string>();
+        let refresh = false;
+        for (const submitted of batch) {
+          const key = keyOf(submitted);
+          const blocked = () =>
+            get().loadError || get().conflicts.some((c) => matches(c, submitted));
+          if (blocked()) continue;
+          let change = summarize(submitted);
+          if (!change) {
+            history.forget(submitted, submitted.sequence);
+            attempts.delete(key);
+            publish(submitted);
+            continue;
+          }
+          let inserting = false;
+          try {
+            if (attempts.has(key)) {
+              const row = await findCreatedRow(submitted.kind as 'system' | 'fleet', submitted.id);
+              if (row && attempts.has(key)) remote(submitted, row);
+              if (blocked()) continue;
+              attempts.delete(key);
+            }
+            // A queued delete can be settled remotely, or an earlier create
+            // acknowledged while waiting for authentication or another row.
+            const draft = history.drafts(submitted.sequence).find((d) => matches(d, submitted));
+            if (!draft) continue;
+            change = summarize(draft)!;
+            const previous = shared(draft);
+            inserting = change.change === 'created';
+            writing = { target: draft, deleted: false };
+            const value = await write(draft, uid, previous);
+            if (!history.drafts(draft.sequence).some((d) => matches(d, draft))) {
+              // Realtime already settled this deletion. Any later actions
+              // under the same ID belong to a separate replacement row.
+              audit(draft, change);
+              continue;
+            }
+            const latest = shared(draft);
+            const superseded =
+              (writing.deleted && value !== undefined) ||
+              (!sameVersion(previous, latest) && !sameVersion(latest, value));
+            let conflicts = get().conflicts.filter((c) => !matches(c, draft));
+            if (!superseded) remember(draft, value);
+            // A successful receipt always retires the submitted steps, even
+            // if the shared map has since moved on. Keep just later work.
+            acknowledge(draft, value);
+            if (superseded) {
+              const remaining = history.drafts().find((d) => matches(d, draft));
+              if (remaining) conflicts = reconcile(remaining, conflicts);
+              else if (writing.deleted && value && typeof value === 'object' && !latest) {
+                conflicts.push({
+                  kind: draft.kind,
+                  id: draft.id,
+                  name: value.name,
+                  deleted: true,
+                  savedCopy: value,
+                });
+              }
+            }
+            publish(draft, { conflicts });
+          } catch (error) {
+            logger.error('Map write failed', error);
+            if (error instanceof MapConflictError) refresh = true;
+            if (
+              inserting &&
+              !(error && typeof error === 'object' && 'code' in error && error.code) &&
+              !(error instanceof Error && /Faction no longer exists/.test(error.message))
+            ) {
+              attempts.set(key, { draft: submitted, uid });
+              if (recoverCreate(submitted)) {
+                publish(submitted, {
+                  conflicts: get().conflicts.filter((c) => !matches(c, submitted)),
+                });
+                continue;
+              }
+            }
+            failures.set(key, issue(change, error));
+          } finally {
+            writing = undefined;
+          }
+        }
+        if (refresh) await get().initializeData();
+        const errors = get()
+          .pendingChanges.map((c) => failures.get(keyOf(c)))
+          .filter(Boolean);
+        if (errors.length) set({ writeError: errors.join(' ') });
+      } catch (error) {
+        logger.error('Failed to save changes', error);
+        set({ writeError: 'Could not save changes. Check your connection and try again.' });
+      } finally {
+        set({ isWriting: false });
+      }
+    },
+    discardAllChanges: async () => {
+      if (get().isWriting) return;
+      attempts.clear();
+      history.clear();
+      publish(undefined, { writeError: null, conflicts: [] });
+    },
+  };
+});

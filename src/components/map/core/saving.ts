@@ -41,17 +41,17 @@ export interface SavingState {
   tone: 'ready' | 'busy' | 'bad' | 'warn';
   title: string;
   detail: string;
-  /** Hidden while there is something more pressing than the list of changes. */
+  /** Empty while there is something more pressing than the list of changes. */
   changes: PendingChange[];
   canUndo: boolean;
   busy: boolean;
   actions: SavingAction[];
 }
 
-/** Hands someone their version of a planet or fleet that no longer exists on the shared map. */
-function downloadDraft({ kind, id, name }: MapConflict) {
+/** Hands someone their own version of a planet or fleet before it leaves the map. */
+function downloadDraft({ kind, id, name, savedCopy }: MapConflict) {
   const { systems, fleets } = useGalaxyDataStore.getState();
-  const draft = (kind === 'system' ? systems : fleets).find((item) => item.id === id);
+  const draft = savedCopy ?? (kind === 'system' ? systems : fleets).find((item) => item.id === id);
   if (!draft) return;
   const json = JSON.stringify({ ...draft, stored: undefined }, null, 2);
   const link = document.createElement('a');
@@ -61,54 +61,86 @@ function downloadDraft({ kind, id, name }: MapConflict) {
   URL.revokeObjectURL(link.href);
 }
 
+/** The four ways a shared map can disagree with someone's own changes. */
+function describeConflict(conflict: MapConflict, deleting: boolean) {
+  const { resolveConflict } = useGalaxyDataStore.getState();
+  const name = changeName(conflict);
+  const keepCopy = { label: 'Download mine', run: () => downloadDraft(conflict) };
+  const theirs = (label: string, primary = false): SavingAction => ({
+    label,
+    primary,
+    run: () => resolveConflict(conflict, 'remote'),
+  });
+  const mine = (label: string): SavingAction => ({
+    label,
+    primary: true,
+    run: () => resolveConflict(conflict, 'local'),
+  });
+  if (conflict.collision) {
+    return {
+      title: `${name} clashes with something already shared`,
+      detail: 'Both were given the same ID, so yours cannot be saved. Download it to keep a copy.',
+      actions: [keepCopy, theirs('Use the shared one', true)],
+    };
+  }
+  if (conflict.deleted) {
+    return {
+      title: `Someone else deleted ${name}`,
+      detail: 'It is gone from the shared map, and saving cannot bring it back.',
+      actions: [keepCopy, theirs('Let it go', true)],
+    };
+  }
+  if (deleting) {
+    return {
+      title: `Someone else changed ${name}, which you deleted`,
+      detail: 'Deleting it now also removes their newer version.',
+      actions: [theirs('Bring theirs back'), mine('Delete it anyway')],
+    };
+  }
+  return {
+    title: `Someone else also changed ${name}`,
+    detail: 'Keeping yours puts your changes on top of their newer version.',
+    actions: [theirs('Use theirs'), mine('Keep mine')],
+  };
+}
+
 /** Everything about unsaved work, in the words both looks use. Null when there is none. */
 export function useSaving(): SavingState | null {
   const changes = useGalaxyDataStore((s) => s.pendingChanges);
   const canUndo = useGalaxyDataStore((s) => s.canUndo);
-  const conflict = useGalaxyDataStore((s) => s.conflicts[0]);
+  const conflicts = useGalaxyDataStore((s) => s.conflicts);
   const isWriting = useGalaxyDataStore((s) => s.isWriting);
   const isLoading = useGalaxyDataStore((s) => s.isLoading);
   const writeError = useGalaxyDataStore((s) => s.writeError);
   const loadError = useGalaxyDataStore((s) => s.loadError);
 
-  return useMemo(() => {
-    const { resolveConflict, saveAllChanges, initializeData, dismissWriteError } =
-      useGalaxyDataStore.getState();
+  return useMemo((): SavingState | null => {
+    const { saveAllChanges, initializeData, dismissWriteError } = useGalaxyDataStore.getState();
     const base = { changes: [], canUndo: false, busy: false };
     if (loadError) {
       return {
         ...base,
         tone: 'bad',
         title: 'Lost the shared map',
-        detail: 'Saving is paused. Your changes are still here.',
-        busy: isLoading,
+        detail: changes.length
+          ? 'Saving is paused. Your changes are still here.'
+          : 'What you see may be out of date.',
         actions: [{ label: 'Try again', primary: true, run: () => void initializeData() }],
       };
     }
+    const [conflict] = conflicts;
     if (conflict && !isWriting) {
-      const name = changeName(conflict);
-      if (conflict.deleted) {
-        return {
-          ...base,
-          tone: 'warn',
-          title: `Someone else deleted ${name}`,
-          detail: 'It is gone from the shared map, so your changes to it cannot be saved.',
-          actions: [
-            { label: 'Download my version', run: () => downloadDraft(conflict) },
-            { label: 'Let it go', primary: true, run: () => resolveConflict(conflict, 'remote') },
-          ],
-        };
-      }
-      return {
-        ...base,
-        tone: 'warn',
-        title: `Someone else also changed ${name}`,
-        detail: 'Keeping yours replaces their version when you save.',
-        actions: [
-          { label: 'Use theirs', run: () => resolveConflict(conflict, 'remote') },
-          { label: 'Keep mine', primary: true, run: () => resolveConflict(conflict, 'local') },
-        ],
-      };
+      const deleting = changes.some(
+        (c) => c.kind === conflict.kind && c.id === conflict.id && c.change === 'deleted',
+      );
+      const { title, detail, actions } = describeConflict(conflict, deleting);
+      const left =
+        conflicts.length > 1
+          ? `Saving waits for this and ${count(conflicts.length - 1, 'more choice')}.`
+          : changes.length
+            ? 'Saving waits for your choice.'
+            : '';
+      return { ...base, tone: 'warn', title, detail: `${detail} ${left}`.trim(), actions };
     }
     if (!changes.length) {
       if (!writeError) return null;
@@ -120,30 +152,28 @@ export function useSaving(): SavingState | null {
         actions: [{ label: 'Close', run: dismissWriteError }],
       };
     }
-    const save = () => void saveAllChanges();
+    const failed = Boolean(writeError) && !isWriting;
     return {
       changes,
       canUndo,
       busy: isWriting || isLoading,
-      tone: isWriting ? 'busy' : writeError ? 'bad' : 'ready',
+      tone: isWriting ? 'busy' : failed ? 'bad' : 'ready',
       title: isWriting
         ? 'Saving'
-        : writeError
-          ? 'Could not save'
+        : failed
+          ? `${count(changes.length, 'change')} not saved`
           : count(changes.length, 'unsaved change'),
-      detail:
-        writeError && !isWriting
-          ? 'Nothing is lost. Your changes are still here.'
-          : changes.map((c) => `${changeName(c)}: ${changeSummary(c)}`).join('. '),
+      detail: failed
+        ? (writeError ?? '')
+        : changes.map((c) => `${changeName(c)}: ${changeSummary(c)}`).join('. '),
       actions: [
         { label: 'Discard', run: askToDiscard },
         {
-          label: isWriting ? 'Saving…' : writeError ? 'Try again' : 'Save',
+          label: isWriting ? 'Saving…' : failed ? 'Try again' : 'Save',
           primary: true,
-          run: save,
+          run: () => void saveAllChanges(),
         },
       ],
     };
-  }, [changes, canUndo, conflict, isWriting, isLoading, writeError, loadError]);
+  }, [changes, canUndo, conflicts, isWriting, isLoading, writeError, loadError]);
 }
-

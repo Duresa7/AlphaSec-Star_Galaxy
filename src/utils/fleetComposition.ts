@@ -1,6 +1,13 @@
 import type { ShipCatalogEntry } from '@/data/shipCatalog';
 import type { FleetShipEntry, ShipModelType } from '@/types';
 
+// Older rows have a count but no manifest. Never infer zero just from loading one.
+export function shipTotal(entries: FleetShipEntry[] | undefined, fallback: number) {
+  if (!entries?.length || !entries.every((entry) => Number.isFinite(entry?.quantity)))
+    return fallback;
+  return entries.reduce((total, entry) => total + entry.quantity, 0);
+}
+
 export const CUSTOM_SHIP_QUANTITY_MIN = 1;
 export const CUSTOM_SHIP_QUANTITY_MAX = 999;
 
@@ -68,9 +75,6 @@ export function addCatalogShip(
   const { id, name, shipClass, modelType } = ship;
   return [...entries, { catalogId: id, name, shipClass, modelType, quantity }];
 }
-
-export const totalShips = (entries: FleetShipEntry[]): number =>
-  entries.reduce((sum, entry) => sum + entry.quantity, 0);
 
 /** Which model leads the fleet: the ship there are most of, as long as it has a model. */
 export function leadModel(entries: FleetShipEntry[], faction: string): ShipModelType {
