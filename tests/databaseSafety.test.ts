@@ -28,6 +28,7 @@ beforeAll(async () => {
     '20260212173931',
     '20260214195743',
     '20260228181735',
+    '20260303035456',
     '20260309193958',
     '20260310133231',
     '20260315203026',
@@ -54,8 +55,7 @@ beforeAll(async () => {
     delete from custom_factions where id='contested';
   `);
   for (const file of readdirSync(dir).sort()) {
-    if (['20261230120000', '20261230121000', '20261230122000'].includes(file.slice(0, 14)))
-      await db.exec(readFileSync(dir + '/' + file, 'utf8'));
+    if (file >= '20261230120000') await db.exec(readFileSync(dir + '/' + file, 'utf8'));
   }
 }, 30000);
 beforeEach(() => asUser(admin));
@@ -157,6 +157,150 @@ it('does not bring a deleted faction back through a whole row from an old tab', 
   await expect(db.query(upsertFleets("('held','Held','brief',9)"))).rejects.toThrow(
     /no longer exists/,
   );
+});
+
+/** Which stored pieces hold a large column. The same ones after an update means nothing was sent. */
+async function piecesOf(table: string, column: string, id: string) {
+  await db.exec('reset role');
+  const [{ toast }] = (
+    await db.query<{ toast: string }>(
+      `select reltoastrelid::regclass::text as toast from pg_class where oid='${table}'::regclass`,
+    )
+  ).rows;
+  const pieces = await db.query(`select distinct chunk_id from ${toast}`);
+  const list = await db.query(`select md5(${column}::text) as sum from ${table} where id=$1`, [id]);
+  await asUser(admin);
+  return { pieces: JSON.stringify(pieces.rows), list: JSON.stringify(list.rows) };
+}
+const LARGE = `(select jsonb_agg(jsonb_build_object('faction','away','name',md5(i::text)||md5((-i)::text)))
+  from generate_series(1,200) i)`;
+
+/*
+ * A large list that an update does not write is left out of its live message, and tabs on the
+ * version before this one read that as an empty list.
+ */
+it.each([
+  [
+    'custom_fleets',
+    'composition',
+    'a faction is deleted',
+    `select delete_faction_and_reassign('away')`,
+  ],
+  [
+    'custom_fleets',
+    'composition',
+    'an account is deleted',
+    'update custom_fleets set created_by=null',
+  ],
+  [
+    'custom_systems',
+    'planets',
+    'an account is deleted',
+    'update custom_systems set created_by=null',
+  ],
+])('sends the whole list from %s (%s) when %s', async (table, column, _, change) => {
+  await db.exec(`
+    begin;
+    insert into custom_factions(id,label,marker_color,bar_color) values ('away','Away','red','red');
+    insert into custom_fleets(id,name,faction,composition) values ('big','Big','away',${LARGE});
+    insert into custom_systems(id,name,planets) values ('big','Big',${LARGE});
+    delete from custom_${table === 'custom_fleets' ? 'systems' : 'fleets'} where id='big';
+  `);
+  try {
+    const before = await piecesOf(table, column, 'big');
+    await db.query(change);
+    const after = await piecesOf(table, column, 'big');
+    expect(after.pieces).not.toBe(before.pieces);
+    expect(after.list).toBe(before.list);
+  } finally {
+    await db.exec('rollback');
+  }
+});
+
+it('leaves lists alone that are missing or something else', async () => {
+  const odd = ['null', `'null'`, `'"text"'`, `'{"a":1}'`, `'7'`, `'[]'`, `'[null]'`];
+  // The columns cannot be empty today. Nothing here should depend on that.
+  await db.exec(`
+    reset role;
+    begin;
+    alter table custom_fleets alter composition drop not null;
+    alter table custom_systems alter planets drop not null;
+    insert into custom_factions(id,label,marker_color,bar_color) values ('away','Away','red','red');
+  `);
+  await asUser(admin);
+  try {
+    for (const [i, value] of odd.entries()) {
+      await db.exec(`
+        insert into custom_fleets(id,name,faction,composition) values ('odd${i}','Odd','away',${value});
+        insert into custom_systems(id,name,planets) values ('odd${i}','Odd',${value});
+      `);
+    }
+    const read = async () =>
+      (
+        await db.query(`
+          select id, composition::text as list from custom_fleets where id like 'odd%'
+          union all select 's'||id, planets::text from custom_systems where id like 'odd%' order by 1`)
+      ).rows;
+    const before = await read();
+    await db.query("select delete_faction_and_reassign('away')");
+    await db.query("update custom_systems set position_x=position_x+1 where id like 'odd%'");
+    expect(await read()).toEqual(before);
+    expect(
+      (await db.query("select distinct faction from custom_fleets where id like 'odd%'")).rows,
+    ).toEqual([{ faction: 'neutral' }]);
+  } finally {
+    await db.exec('rollback');
+  }
+});
+
+it('stamps a row when it is written, not when the transaction began', async () => {
+  await db.exec('begin; select pg_sleep(0.01)');
+  try {
+    const stamps = async () =>
+      (
+        await db.query<{ at: string; late: boolean }>(
+          `select updated_at::text as at, updated_at > now() as late from custom_systems
+           where id in ('one','beside') order by id`,
+        )
+      ).rows;
+    const move = "update custom_systems set position_x=position_x+1 where id in ('one','beside')";
+    await db.query(move);
+    const first = await stamps();
+    expect(first.map((r) => r.late)).toEqual([true, true]);
+    // The version check of a save goes by the exact stamp, for every row of a larger update.
+    for (const [i, id] of ['beside', 'one'].entries()) {
+      const save = `update custom_systems set name=name where id='${id}' and updated_at='${first[i].at}' returning id`;
+      expect((await db.query(save)).rows).toHaveLength(1);
+      expect((await db.query(save)).rows).toHaveLength(0);
+    }
+    const second = await stamps();
+    expect(second[0].at > first[0].at && second[1].at > first[1].at).toBe(true);
+  } finally {
+    await db.exec('rollback');
+  }
+});
+
+it('gives every version of a row a newer stamp, even when the clock went back', async () => {
+  await db.exec(`
+    reset role;
+    begin;
+    alter table custom_systems disable trigger custom_systems_updated_at;
+    update custom_systems set updated_at=now() + interval '1 minute' where id='one';
+    alter table custom_systems enable trigger custom_systems_updated_at;
+  `);
+  try {
+    const save =
+      "update custom_systems set name=name where id='one' returning updated_at::text as at";
+    const ahead = await db.query<{ at: string }>(
+      "select updated_at::text as at from custom_systems where id='one'",
+    );
+    const stamps = [ahead.rows[0].at];
+    for (let i = 0; i < 3; i++) stamps.push((await db.query<{ at: string }>(save)).rows[0].at);
+    expect(new Set(stamps).size).toBe(4);
+    expect([...stamps].sort()).toEqual(stamps);
+  } finally {
+    await db.exec('rollback');
+  }
 });
 
 it('redacts existing email changes through the RPC and table, retaining the original for bossman', async () => {

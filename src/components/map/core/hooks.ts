@@ -54,7 +54,7 @@ export function useMapKeys(handlers: { onSearch: () => void; onEscape: () => voi
     if (!present) return;
     const onKey = (e: KeyboardEvent) => {
       const ui = useGalaxyUIStore.getState();
-      if (e.defaultPrevented || ui.builder || ui.question) return;
+      if (e.defaultPrevented || (ui.builder && isAdmin) || ui.question) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       if (mod && key === 'k') latest.current.onSearch();
@@ -103,8 +103,8 @@ export function useFactionStats() {
 
 /** A look opens on a faction form that was being filled in, so nothing seems lost. */
 export function isEditingFactions() {
-  const { open, edited } = useGalaxyUIStore.getState().factionForms;
-  return open !== null && open in edited;
+  const { open, edited, requests } = useGalaxyUIStore.getState().factionForms;
+  return open !== null && (open in edited || open in requests);
 }
 
 export const useHiddenFactions = () =>

@@ -1132,7 +1132,7 @@ function Palette({
       label: `Switch to the ${other.name} style`,
       words: `look theme interface ${other.detail}`,
       icon: <PanelsTopLeft />,
-      run: () => switchLook(other.id),
+      run: () => switchLook(other.id, admin),
     },
     {
       label: 'Hide interface',

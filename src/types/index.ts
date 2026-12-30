@@ -318,6 +318,17 @@ export interface FactionEdits {
 export interface FactionForms {
   open: string | null;
   edited: Record<string, FactionEdits>;
+  /** What was asked for in each form, which goes on when the form is out of sight. */
+  requests: Record<string, FactionRequest>;
+  /** The ID of the new faction. It stays the same until that is shared, so it exists only once. */
+  newId: string | null;
+}
+
+export interface FactionRequest {
+  to: 'share' | 'delete';
+  /** What someone else had changed when this was asked. */
+  clash: string;
+  state: 'asked' | 'busy' | 'failed';
 }
 
 export type MapLook = 'modern' | 'console';
@@ -445,6 +456,8 @@ export interface GalaxyDataStore {
   hasPendingChanges: boolean;
   saveAllChanges: () => Promise<void>;
   discardAllChanges: () => Promise<void>;
+  /** Drops every unsaved change at once, even in the middle of saving them. */
+  forgetChanges: () => void;
 }
 
 export type NotificationType = 'article' | 'update';

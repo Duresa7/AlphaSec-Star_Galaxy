@@ -11,6 +11,7 @@ import {
   getAuthenticatedUserId,
 } from '@/data/supabaseStorage';
 import { logger } from '@/utils/logger';
+import { withTimeout } from '@/utils/withTimeout';
 
 const DEFAULT_FACTIONS: FactionConfig[] = [
   {
@@ -55,6 +56,11 @@ const DEFAULT_FACTIONS: FactionConfig[] = [
   },
 ];
 
+/** After this long an answer is not coming, though what was sent may still have arrived. */
+const ANSWER_MS = 15_000;
+const answered = <T>(request: Promise<T>) =>
+  withTimeout(request, ANSWER_MS, 'The shared map did not answer in time.');
+
 const FALLBACK_LABEL = 'Unknown';
 const FALLBACK_COLOR = '#808080';
 
@@ -85,7 +91,7 @@ async function share(faction: FactionConfig): Promise<boolean> {
   try {
     const uid = await getAuthenticatedUserId();
     if (!uid) return false;
-    await upsertFaction(faction, uid);
+    await answered(upsertFaction(faction, uid));
     return true;
   } catch (error) {
     logger.error('[factionStore] Failed to share faction:', error);
@@ -95,6 +101,9 @@ async function share(faction: FactionConfig): Promise<boolean> {
 
 type FactionUpdate = Partial<Pick<FactionConfig, 'label' | 'markerColor' | 'barColor'>>;
 
+const holds = (faction: FactionConfig, parts: FactionUpdate) =>
+  Object.entries(parts).every(([key, value]) => faction[key as keyof FactionUpdate] === value);
+
 /** Shares only the fields that were changed, and never over a newer version of them. */
 async function shareUpdate(before: FactionConfig, updates: FactionUpdate): Promise<boolean> {
   try {
@@ -102,14 +111,16 @@ async function shareUpdate(before: FactionConfig, updates: FactionUpdate): Promi
     const seen = Object.fromEntries(
       Object.keys(updates).map((key) => [key, before[key as keyof FactionUpdate]]),
     );
-    if (await updateFactionInDb(before.id, updates, seen)) return true;
+    if (await answered(updateFactionInDb(before.id, updates, seen))) return true;
     // A builtin can be missing from an older database. Anything else was changed or deleted.
-    const stored = await loadFactions();
+    const stored = await answered(loadFactions());
     if (before.isBuiltin && !stored.some((f) => f.id === before.id)) {
       return share({ ...before, ...updates });
     }
     await useFactionStore.getState().initializeFactions();
-    return false;
+    // An earlier attempt may have been stored without its answer getting back.
+    const now = useFactionStore.getState().getFactionById(before.id);
+    return now !== undefined && holds(now, updates);
   } catch (error) {
     logger.error('[factionStore] Failed to share faction:', error);
     return false;
@@ -150,12 +161,23 @@ export const useFactionStore = create<FactionStore>((set, get) => ({
     const drop = () => get().factions.filter((f) => f.id !== faction.id);
     const next = [...drop(), faction];
     set({ factions: next, _map: buildMap(next) });
-    if (await share(faction)) {
-      logAction('faction_created', 'faction', faction.id, faction.label).catch(() => {});
-      return true;
+    let shared = await share(faction);
+    if (!shared) {
+      set({ factions: drop(), _map: buildMap(drop()) });
+      // It may have been stored without the answer getting back.
+      shared = await answered(get().initializeFactions()).then(
+        () => {
+          const now = get()._map.get(faction.id);
+          const { label, markerColor, barColor } = faction;
+          return now !== undefined && holds(now, { label, markerColor, barColor });
+        },
+        () => false,
+      );
     }
-    set({ factions: drop(), _map: buildMap(drop()) });
-    return false;
+    if (shared) {
+      logAction('faction_created', 'faction', faction.id, faction.label).catch(() => {});
+    }
+    return shared;
   },
 
   updateFaction: async (id, updates) => {
@@ -201,7 +223,7 @@ export const useFactionStore = create<FactionStore>((set, get) => ({
     }
     set({ removingFaction: true, removalError: null });
     try {
-      const { systems, fleets } = await deleteFactionFromDb(id);
+      const { systems, fleets } = await answered(deleteFactionFromDb(id));
       ++factionLoad;
       // Realtime may already have delivered this transaction or a later edit.
       for (const system of systems) {

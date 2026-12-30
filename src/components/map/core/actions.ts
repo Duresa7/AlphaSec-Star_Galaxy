@@ -551,11 +551,11 @@ export function undoDeletion(deletion: Deletion) {
   ui().dismissToast();
 }
 
-/** Changes the interface. Half-made things that the other one does not show are mentioned. */
-export function switchLook(look: MapLook) {
+/** Changes the interface. An editor hears of half-made things that the other one does not show. */
+export function switchLook(look: MapLook, isAdmin: boolean) {
   const { setLook, placement, drafts } = ui();
   setLook(look);
-  if (placement) return;
+  if (placement || !isAdmin) return;
   const kinds: NewKind[] = drafts.kind === 'planet' ? ['planet', 'fleet'] : ['fleet', 'planet'];
   const kept = kinds.map(newThing).find(isWorkedOn);
   if (kept) mentionKept(kept);
@@ -575,6 +575,33 @@ export function leaveMap() {
   });
 }
 
+/** What is not saved and would be lost with this page, in a sentence. Null when nothing is. */
+export function unsaved() {
+  const { pendingChanges, hasPendingChanges } = data();
+  const lost = [
+    ...(hasPendingChanges ? [`${count(pendingChanges.length, 'change')} on the map`] : []),
+    ...unfinishedWork(),
+  ];
+  return lost.length ? `${listOf(lost)} would be lost.` : null;
+}
+
+/** Puts everything away that only an editor may use. The work itself is kept, out of sight. */
+export function stopEditing() {
+  leaveMap();
+  if (unsaved()) {
+    ui().notify('You can no longer edit the map. What you did not save is kept in this tab.');
+  }
+}
+
+/** The map as someone finds it who was never here. Only the look stays, as it does on a reload. */
+export function forgetWork() {
+  const { look } = ui();
+  data().forgetChanges();
+  clearSelection();
+  useGalaxyUIStore.setState({ ...useGalaxyUIStore.getInitialState(), look });
+  useFactionStore.setState({ removalError: null });
+}
+
 export function askToDiscard() {
   const { pendingChanges } = data();
   ui().setQuestion({
@@ -587,21 +614,15 @@ export function askToDiscard() {
 
 /** Leaving the account with unsaved work asks first. */
 export function askToSignOut(signOut: () => Promise<unknown>) {
-  const { pendingChanges, hasPendingChanges } = data();
-  const unfinished = unfinishedWork();
-  if (!hasPendingChanges && !unfinished.length) return void signOut();
-  const lost = [
-    ...(hasPendingChanges ? [`${count(pendingChanges.length, 'change')} on the map`] : []),
-    ...unfinished,
-  ];
+  const lost = unsaved();
+  if (!lost) return void signOut();
   ui().setQuestion({
     title: 'Sign out without saving?',
-    body: `${listOf(lost)} would be lost.`,
+    body: lost,
     confirm: 'Discard and sign out',
     onConfirm: () => {
-      const { drafts, factionForms } = useGalaxyUIStore.getInitialState();
-      useGalaxyUIStore.setState({ drafts, factionForms, placement: null, builder: null });
-      void data().discardAllChanges().then(signOut);
+      forgetWork();
+      void signOut();
     },
   });
 }

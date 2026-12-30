@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Pencil } from 'lucide-react';
-import type { FactionDraft, FactionEdits } from '@/types';
+import type { FactionDraft, FactionEdits, FactionRequest } from '@/types';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
@@ -29,6 +29,31 @@ function keepEdits(key: string, form: FactionEdits = UNTOUCHED) {
   });
 }
 
+function setRequest(key: string, request?: FactionRequest) {
+  const { factionForms, setFactionForms } = useGalaxyUIStore.getState();
+  const { [key]: _, ...others } = factionForms.requests;
+  setFactionForms({ requests: request ? { ...others, [key]: request } : others });
+}
+
+const requestOf = (key: string) => useGalaxyUIStore.getState().factionForms.requests[key];
+
+/** The new faction keeps its ID through every attempt, because a failed one may have arrived. */
+function idOfNew(name: string) {
+  const { factionForms, setFactionForms } = useGalaxyUIStore.getState();
+  const newId = factionForms.newId ?? factionId(name);
+  setFactionForms({ newId });
+  return newId;
+}
+
+/** Done with a form, whichever one is open by now. */
+function close(key: string) {
+  const { setFactionForms } = useGalaxyUIStore.getState();
+  keepEdits(key);
+  setRequest(key);
+  if (key === NEW_FACTION_ID) setFactionForms({ newId: null });
+  if (useGalaxyUIStore.getState().factionForms.open === key) setFactionForms({ open: null });
+}
+
 function factionId(name: string) {
   const slug = name
     .toLowerCase()
@@ -54,29 +79,26 @@ function useAffected(id: string) {
 
 /**
  * One faction change from draft to shared. It asks first, because unlike the rest of the map it
- * reaches everyone at once, and it stays open with its draft when sharing fails.
+ * reaches everyone at once, and it stays open with its draft when sharing fails. All of that is
+ * kept in the interface store, so the other look goes on where this one was.
  */
 function FactionForm({
   id,
   initial,
   builtin,
-  onDelete,
-  onDone,
 }: {
   /** Missing for a new faction. */
   id?: string;
   initial: FactionDraft;
   builtin?: boolean;
-  /** Called as deleting it here begins. */
-  onDelete?: () => void;
-  onDone: () => void;
 }) {
   // Only what was changed, kept until it is shared or cancelled. Everything else follows the shared
   // faction.
   const key = id ?? NEW_FACTION_ID;
   const { edits, seen } = useGalaxyUIStore((s) => s.factionForms.edited[key]) ?? UNTOUCHED;
-  const [asked, setAsked] = useState<{ to: 'share' | 'delete'; clash: string } | null>(null);
-  const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const request = useGalaxyUIStore((s) => s.factionForms.requests[key]) as
+    FactionRequest | undefined;
+  const busy = request?.state === 'busy';
   const removalError = useFactionStore((s) => s.removalError);
   const affected = useAffected(id ?? '');
 
@@ -89,73 +111,74 @@ function FactionForm({
     .map((part) => `Someone else changed ${PART_WORDS[part]} to ${initial[part]}.`)
     .join(' ');
   // A yes was given to what was shown then. If someone else changed the same thing since, ask anew.
-  const asking = asked && (state === 'busy' || asked.clash === clash) ? asked.to : null;
-  const failed = state === 'failed' && asking !== null;
-  const ask = (to: 'share' | 'delete') => {
-    setAsked({ to, clash });
-    setState('idle');
-  };
+  const asking = request && (busy || request.clash === clash) ? request.to : null;
+  const failed = request?.state === 'failed' && asking !== null;
+  const ask = (to: 'share' | 'delete') => setRequest(key, { to, clash, state: 'asked' });
 
   const edit = (part: keyof FactionDraft, value: string) => {
+    if (busy) return;
     const from = part in edits ? seen[part] : initial[part];
     const { [part]: _, ...rest } = edits;
     keepEdits(key, {
       edits: value === from ? rest : { ...rest, [part]: value },
       seen: { ...seen, [part]: from },
     });
-    setAsked(null);
-    setState('idle');
+    setRequest(key);
   };
 
-  const run = async () => {
+  const run = async (to: 'share' | 'delete') => {
+    // Asked of the store, because the other look may have begun already.
+    if (requestOf(key)?.state === 'busy') return;
     const { createFaction, updateFaction, removeFaction, getFactionIds } =
       useFactionStore.getState();
     const { notify, syncFactionFilters } = useGalaxyUIStore.getState();
-    setState('busy');
-    if (asking === 'delete') onDelete?.();
+    const running: FactionRequest = { to, clash, state: 'busy' };
+    setRequest(key, running);
     const done =
-      asking === 'delete' && id
+      to === 'delete' && id
         ? await removeFaction(id)
         : id
           ? await updateFaction(id, Object.fromEntries(changed.map((part) => [part, values[part]])))
-          : await createFaction({ id: factionId(label), ...values });
-    setState(done ? 'idle' : 'failed');
-    if (!done) return;
+          : await createFaction({ id: idOfNew(label), ...values });
+    // Whoever asked for this has left, and it is nobody else's business.
+    if (requestOf(key) !== running) return;
+    if (!done) return setRequest(key, { ...running, state: 'failed' });
     syncFactionFilters(getFactionIds());
     notify(
-      asking === 'delete'
+      to === 'delete'
         ? `${initial.label} deleted for everyone`
         : id
           ? `${label} updated for everyone`
           : `${label} added for everyone`,
     );
-    onDone();
+    close(key);
   };
 
-  const busy = state === 'busy';
   return (
     <div className="p-faction-form">
-      <TextField
-        label="Name"
-        live
-        value={draft.label}
-        maxLength={30}
-        autoFocus
-        onChange={(value) => edit('label', value)}
-      />
-      <div className="p-inline">
-        <ColorField
-          label="Map marker"
-          value={draft.markerColor}
-          onChange={(value) => edit('markerColor', value)}
+      <fieldset disabled={busy}>
+        <TextField
+          label="Name"
+          live
+          value={draft.label}
+          maxLength={30}
+          autoFocus
+          onChange={(value) => edit('label', value)}
         />
-        <ColorField
-          label="Bars and text"
-          value={draft.barColor}
-          onChange={(value) => edit('barColor', value)}
-        />
-      </div>
-      {clash && state !== 'busy' && (
+        <div className="p-inline">
+          <ColorField
+            label="Map marker"
+            value={draft.markerColor}
+            onChange={(value) => edit('markerColor', value)}
+          />
+          <ColorField
+            label="Bars and text"
+            value={draft.barColor}
+            onChange={(value) => edit('barColor', value)}
+          />
+        </div>
+      </fieldset>
+      {clash && !busy && (
         <p className="p-error" role="alert">
           {clash}
         </p>
@@ -182,7 +205,7 @@ function FactionForm({
             className={`p-button ${asking === 'delete' ? 'p-danger' : 'p-primary'}`}
             autoFocus
             disabled={busy}
-            onClick={() => void run()}
+            onClick={() => void run(asking)}
           >
             {busy
               ? 'Sharing…'
@@ -198,10 +221,7 @@ function FactionForm({
             type="button"
             className="p-button"
             disabled={busy}
-            onClick={() => {
-              setAsked(null);
-              setState('idle');
-            }}
+            onClick={() => setRequest(key)}
           >
             Not yet
           </button>
@@ -216,7 +236,7 @@ function FactionForm({
           >
             {id ? 'Update faction' : 'Add faction'}
           </button>
-          <button type="button" className="p-button" onClick={onDone}>
+          <button type="button" className="p-button" onClick={() => close(key)}>
             Cancel
           </button>
           {id && !builtin && (
@@ -242,26 +262,24 @@ export function FactionManager() {
   const stats = useFactionStats();
   const { open } = useGalaxyUIStore((s) => s.factionForms);
   const setOpen = (id: string | null) => useGalaxyUIStore.getState().setFactionForms({ open: id });
-  const close = (id: string) => {
-    keepEdits(id);
-    // Sharing takes a moment, and another form can have been opened by then.
-    if (useGalaxyUIStore.getState().factionForms.open === id) setOpen(null);
-  };
   // The form goes when its faction does, so say why unless it was deleted here.
   const last = useRef<{ id: string; label: string } | null>(null);
-  const deleting = useRef<string | null>(null);
   useEffect(() => {
     const now = stats.find((f) => f.id === open);
     if (now) last.current = now;
     else if (open && open !== NEW_FACTION_ID) {
-      if (deleting.current !== open) {
-        // It can have gone while the form was out of sight, and its name with it.
-        const label =
-          last.current?.id === open ? last.current.label : 'the faction you were editing';
-        useGalaxyUIStore.getState().notify(`Someone else deleted ${label}`);
-      }
-      keepEdits(open);
-      useGalaxyUIStore.getState().setFactionForms({ open: null });
+      const { notify, setFactionForms } = useGalaxyUIStore.getState();
+      const request = requestOf(open);
+      // It can have gone while the form was out of sight, and its name with it.
+      const label = last.current?.id === open ? last.current.label : 'the faction you were editing';
+      if (request?.to === 'delete' && request.state !== 'asked') {
+        keepEdits(open);
+        setFactionForms({ open: null });
+        // While it is busy, whoever asked for it says so. After a failure it did arrive after all.
+        if (request.state === 'busy') return;
+        notify(`${label} deleted for everyone`);
+      } else notify(`Someone else deleted ${label}`);
+      close(open);
     }
   }, [stats, open]);
   return (
@@ -287,15 +305,13 @@ export function FactionManager() {
                   barColor: f.barColor.toLowerCase(),
                 }}
                 builtin={f.isBuiltin}
-                onDelete={() => (deleting.current = f.id)}
-                onDone={() => close(f.id)}
               />
             )}
           </li>
         ))}
       </ul>
       {open === NEW_FACTION_ID ? (
-        <FactionForm initial={NEW_FACTION} onDone={() => close(NEW_FACTION_ID)} />
+        <FactionForm initial={NEW_FACTION} />
       ) : (
         <button type="button" className="p-button" onClick={() => setOpen(NEW_FACTION_ID)}>
           New faction

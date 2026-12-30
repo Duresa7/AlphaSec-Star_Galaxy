@@ -158,6 +158,8 @@ const attempts = new Map<string, { draft: Draft; uid: string }>();
 const deletedVersions = new Map<string, string>();
 // A create may be echoed and then deleted before its response arrives.
 // Absence before and after the request alone cannot distinguish that case.
+/** The save under way. Another one, or none, means that this one is no longer wanted. */
+let saving: object | null = null;
 let writing: { target: Target; deleted: boolean } | undefined;
 
 function shared({ kind, id }: Target): Value {
@@ -810,6 +812,8 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       const state = get();
       if (state.isWriting || state.isLoading || state.loadError || state.conflicts.length) return;
       const batch = history.checkpoint();
+      const run = (saving = {});
+      const forgotten = () => saving !== run;
       set({ isWriting: true, writeError: null });
       try {
         const uid = await getAuthenticatedUserId();
@@ -820,6 +824,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
         const failures = new Map<string, string>();
         let refresh = false;
         for (const submitted of batch) {
+          if (forgotten()) return;
           const key = keyOf(submitted);
           const blocked = () =>
             get().loadError || get().conflicts.some((c) => matches(c, submitted));
@@ -879,6 +884,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
             publish(draft, { conflicts });
           } catch (error) {
             logger.error('Map write failed', error);
+            if (forgotten()) return;
             if (error instanceof MapConflictError) refresh = true;
             if (
               inserting &&
@@ -898,6 +904,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
             writing = undefined;
           }
         }
+        if (forgotten()) return;
         if (refresh) await get().initializeData();
         const errors = get()
           .pendingChanges.map((c) => failures.get(keyOf(c)))
@@ -905,13 +912,17 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
         if (errors.length) set({ writeError: errors.join(' ') });
       } catch (error) {
         logger.error('Failed to save changes', error);
+        if (forgotten()) return;
         set({ writeError: 'Could not save changes. Check your connection and try again.' });
       } finally {
         set({ isWriting: false });
       }
     },
     discardAllChanges: async () => {
-      if (get().isWriting) return;
+      if (!get().isWriting) get().forgetChanges();
+    },
+    forgetChanges: () => {
+      saving = null;
       attempts.clear();
       history.clear();
       publish(undefined, { writeError: null, conflicts: [] });

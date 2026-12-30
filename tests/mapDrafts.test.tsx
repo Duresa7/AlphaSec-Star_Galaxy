@@ -10,7 +10,12 @@ const auth = vi.hoisted(() => ({ signOut: vi.fn(async () => {}) }));
 const db = vi.hoisted(() => ({
   loadFactions: vi.fn<() => Promise<unknown[]>>(async () => []),
   getAuthenticatedUserId: vi.fn(async () => 'me'),
-  upsertFaction: vi.fn(async () => {}),
+  upsertFaction: vi.fn<(faction: FactionConfig, uid: string) => Promise<void>>(async () => {}),
+  updateFactionInDb: vi.fn<(...change: unknown[]) => Promise<boolean>>(async () => true),
+  deleteFactionFromDb: vi.fn<(id: string) => Promise<object>>(async () => ({
+    systems: [],
+    fleets: [],
+  })),
   logAction: vi.fn(async () => {}),
 }));
 vi.mock('@/lib/supabase', () => ({ supabase: null, supabaseConfigured: false }));
@@ -30,6 +35,7 @@ import Console from '../src/components/map/console/Console';
 import {
   askToSignOut,
   cancelPlacing,
+  forgetWork,
   leaveMap,
   newPlanetDraft,
   newThing,
@@ -253,7 +259,7 @@ describe('half-finished planets and fleets', () => {
     expect(toast()).toContain('Half Typed World');
     startPlanet('modern');
     expect(nameField().value).toBe('Half Typed World');
-    act(() => switchLook('console'));
+    act(() => switchLook('console', true));
     press('Cancel');
     expect(nameField().value).toBe('Half Typed World');
   });
@@ -411,7 +417,7 @@ describe('a half-typed faction', () => {
     show(look);
     openNew(look);
     type(nameField(), 'Typed Faction');
-    act(() => switchLook(other[look]));
+    act(() => switchLook(other[look], true));
     expect(nameField().value).toBe('Typed Faction');
   });
 
@@ -514,4 +520,166 @@ it('goes to the button that sets a new planet down after its builder in Console'
   await settle();
   await act(async () => void (await new Promise((r) => setTimeout(r, 300))));
   expect(document.activeElement?.textContent).toContain('Set it down here');
+});
+
+describe.each(['modern', 'console'] as const)('sharing a faction from %s', (look) => {
+  const other = look === 'modern' ? 'console' : 'modern';
+  const CLANS = {
+    id: 'clans',
+    label: 'Clans',
+    markerColor: '#111111',
+    barColor: '#222222',
+    sortOrder: 9,
+    isBuiltin: false,
+  };
+  const pending = () => {
+    let settleWith = { yes: () => {}, no: () => {} };
+    const answer = new Promise<void>((yes, no) => {
+      settleWith = { yes, no: () => no(new Error('offline')) };
+    });
+    return { answer, ...settleWith };
+  };
+  const openFactions = (at: MapLook) => {
+    press(at === 'modern' ? /Factions and layers/ : 'Factions');
+    press(/^Manage( factions)?$/);
+  };
+  const shareNew = () => {
+    openFactions(look);
+    press('New faction');
+    type(nameField(), 'War Clans');
+    press('Add faction');
+    press('Share it');
+  };
+  const ids = () => db.upsertFaction.mock.calls.map(([faction]) => faction.id);
+  const swap = async (to: MapLook) => {
+    act(() => ui().setLook(to));
+    await settle();
+  };
+
+  it('creates it once when the look changes in the meantime', async () => {
+    const request = pending();
+    db.upsertFaction.mockReturnValueOnce(request.answer);
+    show(look);
+    shareNew();
+    await swap(other);
+    expect(nameField().value).toBe('War Clans');
+    expect(nameField().matches(':disabled')).toBe(true);
+    expect(screen.queryByRole('button', { name: /^(Share it|Add faction|Try again)$/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sharing…' }));
+    await swap(look);
+    fireEvent.click(screen.getByRole('button', { name: 'Sharing…' }));
+    request.yes();
+    await settle();
+    expect(db.upsertFaction).toHaveBeenCalledOnce();
+    expect(toast()).toBe('War Clans added for everyone');
+    expect(screen.queryByRole('textbox', { name: /^Name/ })).toBeNull();
+    expect(ui().factionForms.edited).toEqual({});
+  });
+
+  it('is still the same faction after a failure, in either look and by another name', async () => {
+    db.upsertFaction.mockRejectedValueOnce(new Error('offline'));
+    db.upsertFaction.mockRejectedValueOnce(new Error('offline'));
+    show(look);
+    shareNew();
+    await settle();
+    await swap(other);
+    expect(screen.getByRole('alert').textContent).toMatch(/Could not share/);
+    press('Try again');
+    await settle();
+    type(nameField(), 'Peace Clans');
+    press('Add faction');
+    press('Share it');
+    await settle();
+    expect(ids()).toHaveLength(3);
+    expect(new Set(ids()).size).toBe(1);
+    expect(toast()).toBe('Peace Clans added for everyone');
+    // The next one is a faction of its own.
+    press('New faction');
+    type(nameField(), 'Others');
+    press('Add faction');
+    press('Share it');
+    await settle();
+    expect(new Set(ids()).size).toBe(2);
+  });
+
+  it('notices that it was stored when only the answer got lost', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      db.upsertFaction.mockReturnValueOnce(new Promise(() => {}));
+      show(look);
+      shareNew();
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      const [[faction]] = db.upsertFaction.mock.calls;
+      db.loadFactions.mockResolvedValue([faction]);
+      await act(() => vi.advanceTimersByTimeAsync(11_000));
+      expect(toast()).toBe('War Clans added for everyone');
+      expect(db.upsertFaction).toHaveBeenCalledOnce();
+      expect(
+        useFactionStore.getState().factions.filter((f) => f.label === 'War Clans'),
+      ).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('can be tried again when no answer ever comes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      db.upsertFaction.mockReturnValueOnce(new Promise(() => {}));
+      show(look);
+      shareNew();
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      press('Try again');
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(ids()).toHaveLength(2);
+      expect(new Set(ids()).size).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends one change and one deletion, whatever the look does', async () => {
+    db.loadFactions.mockResolvedValue([CLANS]);
+    await useFactionStore.getState().initializeFactions();
+    const change = pending();
+    db.updateFactionInDb.mockReturnValueOnce(change.answer.then(() => true));
+    show(look);
+    openFactions(look);
+    press('Edit Clans');
+    type(nameField(), 'New Clans');
+    press('Update faction');
+    press('Share it');
+    await swap(other);
+    fireEvent.click(screen.getByRole('button', { name: 'Sharing…' }));
+    change.yes();
+    await settle();
+    expect(db.updateFactionInDb).toHaveBeenCalledOnce();
+    expect(toast()).toBe('New Clans updated for everyone');
+
+    const removal = pending();
+    db.deleteFactionFromDb.mockReturnValueOnce(
+      removal.answer.then(() => ({ systems: [], fleets: [] })),
+    );
+    press('Edit New Clans');
+    press('Delete');
+    press('Delete for everyone');
+    await swap(look);
+    fireEvent.click(screen.getByRole('button', { name: 'Sharing…' }));
+    removal.yes();
+    await settle();
+    expect(db.deleteFactionFromDb).toHaveBeenCalledOnce();
+    expect(toast()).toBe('New Clans deleted for everyone');
+  });
+
+  it('tells nobody else about it when its author has left', async () => {
+    const request = pending();
+    db.upsertFaction.mockReturnValueOnce(request.answer);
+    show(look);
+    shareNew();
+    act(() => forgetWork());
+    request.yes();
+    await settle();
+    expect(ui().toast).toBeNull();
+    expect(ui().factionForms).toEqual(pristine.factionForms);
+  });
 });

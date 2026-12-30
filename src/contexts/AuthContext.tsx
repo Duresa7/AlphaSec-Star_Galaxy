@@ -17,6 +17,7 @@ import {
 } from '@/contexts/authContextHelpers';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { deleteAccount as deleteAccountRequest } from '@/data/supabaseStorage';
+import { forgetUnsavedWork, unsavedWork, unsavedWorkIsOf } from '@/store/unsavedWork';
 import { withTimeout } from '@/utils/withTimeout';
 import { clearPendingGoogleAuthIntent } from '@/utils/googleAuth';
 import { logger } from '@/utils/logger';
@@ -102,6 +103,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  /** Someone else has neither the rights nor the unsaved work of whoever was here before. */
+  const recognize = useCallback((userId: string) => {
+    if (sessionUserIdRef.current !== userId) setProfile(null);
+    sessionUserIdRef.current = userId;
+    unsavedWorkIsOf(userId);
+  }, []);
+
   const refreshProfile = useCallback(async () => {
     if (session?.user?.id) {
       const mode = resolvedProfileUserIdRef.current === session.user.id ? 'background' : 'initial';
@@ -143,10 +151,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const resolveAuthState = (newSession: Session | null, event: AuthResolutionEvent) => {
       const previousSessionUserId = sessionUserIdRef.current;
       const nextSessionUserId = newSession?.user?.id ?? null;
-      sessionUserIdRef.current = nextSessionUserId;
       setSession(newSession);
 
       if (nextSessionUserId) {
+        recognize(nextSessionUserId);
         const profileFetchMode = getProfileFetchMode({
           previousSessionUserId,
           nextSessionUserId,
@@ -157,6 +165,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         void finalizePendingGoogleAuth(newSession);
       } else {
+        // The session ran out, or another tab signed out. Unsaved work waits for its owner.
+        sessionUserIdRef.current = null;
         resolvedProfileUserIdRef.current = null;
         setProfile(null);
         setProfileLoadingInitial(false);
@@ -199,7 +209,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       subscription.unsubscribe();
       window.clearTimeout(timeout);
     };
-  }, [fetchProfile, finalizePendingGoogleAuth]);
+  }, [fetchProfile, finalizePendingGoogleAuth, recognize]);
 
   useEffect(() => {
     if (!supabaseConfigured || !session?.user?.id) return;
@@ -253,7 +263,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (data.session) {
           setSession(data.session);
           if (data.session.user?.id) {
-            sessionUserIdRef.current = data.session.user.id;
+            recognize(data.session.user.id);
             const mode =
               resolvedProfileUserIdRef.current === data.session.user.id ? 'background' : 'initial';
             void fetchProfile(data.session.user.id, mode);
@@ -268,7 +278,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         };
       }
     },
-    [fetchProfile],
+    [fetchProfile, recognize],
   );
 
   const signInWithGoogle = useCallback(async (options: GoogleSignInOptions) => {
@@ -281,6 +291,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    const lost = unsavedWork();
+    if (lost && !window.confirm(`Sign out without saving? ${lost}`)) {
+      return;
+    }
+    forgetUnsavedWork();
     setSession(null);
     setProfile(null);
     setLoading(false);
@@ -431,6 +446,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!session?.access_token) return { error: 'Not authenticated' };
     const result = await deleteAccountRequest();
     if (!result.error) {
+      forgetUnsavedWork();
       setSession(null);
       setProfile(null);
       setLoading(false);

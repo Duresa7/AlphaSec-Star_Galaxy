@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { X } from 'lucide-react';
+import { useRole } from '@/hooks/useRole';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { frameListeners, mapView } from '../scene/mapView';
@@ -138,6 +139,7 @@ export function ArrivalTitle({ resolved }: { resolved: Resolved | null }) {
 /** Switches the interface over the map. Everything else stays as it is. */
 export function LookPicker() {
   const look = useGalaxyUIStore((s) => s.look);
+  const { isAdmin } = useRole();
   return (
     <div className="p-looks" role="group" aria-label="Map style">
       {LOOKS.map(({ id, name, detail }) => (
@@ -145,7 +147,7 @@ export function LookPicker() {
           key={id}
           type="button"
           aria-pressed={look === id}
-          onClick={() => id !== look && switchLook(id)}
+          onClick={() => id !== look && switchLook(id, isAdmin)}
         >
           <i data-look={id} aria-hidden="true" />
           <span>

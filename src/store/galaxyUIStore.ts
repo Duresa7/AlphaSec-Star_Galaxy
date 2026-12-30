@@ -81,7 +81,7 @@ export const useGalaxyUIStore = create<GalaxyUIStore>((set, get) => ({
 
   drafts: { kind: 'planet', planet: null, fleet: null },
   setDrafts: (drafts) => set((state) => ({ drafts: { ...state.drafts, ...drafts } })),
-  factionForms: { open: null, edited: {} },
+  factionForms: { open: null, edited: {}, requests: {}, newId: null },
   setFactionForms: (forms) =>
     set((state) => ({ factionForms: { ...state.factionForms, ...forms } })),
 

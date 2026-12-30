@@ -1,12 +1,21 @@
-import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useState,
+} from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import type { MapLook } from '@/types';
+import { useRole } from '@/hooks/useRole';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { GalaxyLoading } from '@/components/map/GalaxyLoading';
 import { MapScene } from '@/components/map/scene/MapScene';
 import { TITLE } from '@/components/map/core/account';
-import { leaveMap } from '@/components/map/core/actions';
+import { leaveMap, stopEditing } from '@/components/map/core/actions';
 import { QuestionHost, ToastHost } from '@/components/map/core/overlays';
 import { clearSelection, useCloseUp, useResolved } from '@/components/map/core/selection';
 import { startOver } from '@/components/map/scene/mapView';
@@ -69,6 +78,7 @@ function Interface({
 export function MapPage() {
   useSharedMap();
   const load = useLoadState();
+  const { isAdmin } = useRole();
   const wanted = useGalaxyUIStore((s) => s.look);
   // The current look stays until the other one has been downloaded.
   const look = useDeferredValue(wanted);
@@ -101,6 +111,13 @@ export function MapPage() {
     if (lost) clearSelection();
   }, [lost]);
 
+  // Before anything is drawn, so that no form is ever seen by someone who may not use it.
+  useLayoutEffect(() => {
+    if (isAdmin) return;
+    stopEditing();
+    return () => useGalaxyUIStore.getState().dismissToast();
+  }, [isAdmin]);
+
   // Half-finished work does not follow someone to another page. It waits here.
   useEffect(() => leaveMap, []);
 
@@ -124,7 +141,7 @@ export function MapPage() {
       <ToastHost />
       <Suspense fallback={null}>
         <AnimatePresence>
-          {builder && load === 'ready' && <Builder key="builder" builder={builder} />}
+          {builder && isAdmin && load === 'ready' && <Builder key="builder" builder={builder} />}
         </AnimatePresence>
       </Suspense>
       <QuestionHost />

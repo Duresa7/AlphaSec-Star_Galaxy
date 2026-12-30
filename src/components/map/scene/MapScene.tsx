@@ -1,4 +1,12 @@
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type RefObject,
+} from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { CameraController } from '@/components/three/CameraController';
@@ -375,7 +383,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
   const resolved = useResolved();
   const closeUp = useCloseUp();
   const placement = useGalaxyUIStore((s) => s.placement);
-  const covered = useGalaxyUIStore((s) => s.builder !== null);
+  const covered = useGalaxyUIStore((s) => s.builder !== null) && isAdmin;
   const uiHidden = useGalaxyUIStore((s) => s.uiHidden);
   const setHovered = useGalaxyUIStore((s) => s.setHovered);
   const setCarrying = useGalaxyUIStore((s) => s.setCarrying);
@@ -487,6 +495,19 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
     else mapHandlers.current.onEmptyClick();
   };
 
+  const putBack = useCallback(() => {
+    const p = press.current;
+    if (!p?.origin || !p.marker) return;
+    cancelMarkerMove(p.marker.kind, p.marker.id);
+    p.origin = null;
+    setCarrying(false);
+  }, [setCarrying]);
+
+  // Whoever may no longer edit is not left holding anything.
+  useEffect(() => {
+    if (!isAdmin) putBack();
+  }, [isAdmin, putBack]);
+
   // Escape puts a held marker back before it can mean anything else.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -494,13 +515,11 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
       if (e.key !== 'Escape' || !p?.origin || !p.marker || !p.moved) return;
       e.preventDefault();
       e.stopPropagation();
-      cancelMarkerMove(p.marker.kind, p.marker.id);
-      p.origin = null;
-      setCarrying(false);
+      putBack();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [setCarrying]);
+  }, [putBack]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;

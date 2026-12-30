@@ -678,6 +678,11 @@ select.p-input {
   padding: 4px 0 18px 20px;
 }
 
+/* Only there to switch its fields off together. */
+.p-faction-form fieldset {
+  display: contents;
+}
+
 /* ── Messages, tour, sheet ── */
 .p-toast {
   position: absolute;

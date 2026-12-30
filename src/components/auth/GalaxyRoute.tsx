@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Navigate, useLocation } from 'react-router';
 import { useAuth } from '@/hooks/useAuth';
 import { useRole } from '@/hooks/useRole';
@@ -49,5 +49,6 @@ export function GalaxyRoute({ children }: { children: React.ReactNode }) {
     );
   }
 
-  return <>{children}</>;
+  // Someone else gets a page of their own, without what is half typed on this one.
+  return <Fragment key={session.user.id}>{children}</Fragment>;
 }
