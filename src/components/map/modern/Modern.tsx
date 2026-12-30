@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -138,7 +140,11 @@ import { useDraft } from '../core/useDraft';
 import { useMapHandlers } from '../scene/handlers';
 import { frameListeners, mapView, middleSpot } from '../scene/mapView';
 import { LANDING_SPOT, screenSpots, type Marker } from '../scene/markers';
+import { stagedInsets, useDirection } from '../prototype/direction';
 import './modern.css';
+
+// Prototype: three directions for the ship view. See prototype/README.md.
+const ShipView = import.meta.env.DEV ? lazy(() => import('../prototype/ShipView')) : null;
 
 /*
  * Modern: the map is the interface. One small bar finds or does anything by typing, and everything
@@ -225,10 +231,17 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
   const height = window.innerHeight;
   const heights = tallPanel ? [Math.round(height * 0.52), height - 84] : [250];
   const beside = !phone && inspecting && (closeUp || covered);
+  const direction = useDirection();
+  const staged =
+    ShipView && direction !== 'today' && closeUp && inspecting && resolved?.kind !== 'system'
+      ? direction
+      : null;
   useInsets(
     phone
       ? { left: 0, right: 0, top: 70, bottom: closeUp ? heights[0] : 90 }
-      : { left: 0, right: beside ? 432 : 0, top: 64, bottom: 90 },
+      : staged
+        ? stagedInsets(staged)
+        : { left: 0, right: beside ? 432 : 0, top: 64, bottom: 90 },
     !closeUp,
   );
 
@@ -319,13 +332,27 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
         Main site
       </Link>
       <MapTitle shown={!closeUp} />
-      <ArrivalTitle resolved={resolved} />
+      {(!staged || staged === 'datapad') && <ArrivalTitle resolved={resolved} />}
+      {ShipView && load === 'ready' && (
+        <Suspense fallback={null}>
+          <ShipView
+            staged={staged}
+            resolved={resolved}
+            sheet={phone ? { heights, snap, onSnap: setSnap } : null}
+            onBack={() => {
+              setPanel('none');
+              backToMap();
+            }}
+            onClose={closeDetails}
+          />
+        </Suspense>
+      )}
       {load !== 'ready' ? (
         <LoadCard load={load} onRetry={onRetry} />
       ) : (
         <>
           {phone ? (
-            (card || tallPanel) && (
+            (card || (tallPanel && !staged)) && (
               <Sheet
                 key={card ? 'card' : 'panel'}
                 className="mod-sheet"
@@ -350,7 +377,9 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
                 </Pinned>
               )}
               <AnimatePresence initial={false}>
-                {tallPanel && <SidePanel key="side">{inspector || factionsPanel}</SidePanel>}
+                {tallPanel && !staged && (
+                  <SidePanel key="side">{inspector || factionsPanel}</SidePanel>
+                )}
               </AnimatePresence>
             </>
           )}
@@ -1491,7 +1520,7 @@ function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, value: string, 
  * Text that turns into its own editor where it stands. Enter or clicking away keeps the change,
  * Escape puts the old words back.
  */
-function Inline({ editable, ...rest }: InlineProps & { editable: boolean }) {
+export function Inline({ editable, ...rest }: InlineProps & { editable: boolean }) {
   const { value, placeholder, className = '' } = rest;
   if (editable) return <InlineEdit {...rest} />;
   return (
@@ -1632,7 +1661,7 @@ function Fold({
   );
 }
 
-function PlanetPanel({
+export function PlanetPanel({
   planet,
   system,
   admin,

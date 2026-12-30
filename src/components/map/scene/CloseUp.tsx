@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { stepSpring } from '@/components/three/cameraRig';
@@ -9,6 +9,9 @@ import { escortModels } from '@/utils/fleetComposition';
 import type { Resolved } from '../core/selection';
 import { fitFleet, FLEET_DISTANCE, FLEET_SCALE, FLEET_TURN } from './fleetFit';
 import { framedView, FRAMING_SPEED, mapView, radiusFilling } from './mapView';
+
+// Prototype: tells the ship views where the ships are, and draws a table under them.
+const Table3D = import.meta.env.DEV ? lazy(() => import('../prototype/Table3D')) : null;
 
 /** Where the camera ends up, as set by its framing of a place. */
 const ARRIVAL = { azimuth: 0.46, system: 24.5 };
@@ -89,6 +92,11 @@ function FleetUpClose({ fleet }: { fleet: Fleet }) {
     <group ref={ref}>
       <group rotation={[0, FLEET_TURN, 0]} scale={FLEET_SCALE}>
         <Formation lead={lead} escorts={escorts} />
+        {Table3D && (
+          <Suspense fallback={null}>
+            <Table3D fleet={fleet} lead={lead} escorts={escorts} />
+          </Suspense>
+        )}
       </group>
     </group>
   );

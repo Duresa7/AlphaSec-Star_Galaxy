@@ -1,4 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { AnimatePresence, motion, useReducedMotion, type HTMLMotionProps } from 'framer-motion';
 import { Link } from 'react-router';
 import { Command } from 'cmdk';
@@ -120,7 +129,11 @@ import { Tour, type TourStep } from '../core/Tour';
 import { useMapHandlers } from '../scene/handlers';
 import { frameListeners, middlePixel, middleSpot, reframeInPlace } from '../scene/mapView';
 import { screenSpots } from '../scene/markers';
+import { useDirection } from '../prototype/direction';
 import './console.css';
+
+// Prototype: three directions for the ship view. See prototype/README.md.
+const ConsoleView = import.meta.env.DEV ? lazy(() => import('../prototype/ConsoleView')) : null;
 
 /*
  * Console: you sit at the helm. Everything is worked from one desk along the bottom, by station.
@@ -355,6 +368,11 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
       <div className="con-vignette" data-folded={folded ? '' : undefined} aria-hidden="true" />
       <ArrivalTitle resolved={resolved} />
       {placement && <CentreSight />}
+      {ConsoleView && load === 'ready' && (
+        <Suspense fallback={null}>
+          <ConsoleView resolved={resolved} folded={folded} />
+        </Suspense>
+      )}
       <section
         ref={desk}
         className="con-desk"
@@ -1219,6 +1237,14 @@ function Target({
 }
 
 function ReadColumns({ resolved }: { resolved: Resolved }) {
+  const direction = useDirection();
+  if (ConsoleView && direction !== 'today' && resolved.kind === 'fleet') {
+    return (
+      <Suspense fallback={null}>
+        <ConsoleView resolved={resolved} readout={direction} />
+      </Suspense>
+    );
+  }
   if (resolved.kind === 'fleet') {
     const { fleet } = resolved;
     const power = strength(fleet);
