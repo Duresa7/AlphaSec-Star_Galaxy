@@ -20,15 +20,22 @@
   --metal-hi: #3a3e45;
   --metal-lo: #14161a;
   --lit: #ffb64a;
+  /* Heavy, and quick off the mark. */
+  --p-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 /* Darkens the far edge so names stay clear where the galaxy meets the desk. */
 .con-vignette {
   position: absolute;
   inset: auto 0 0;
-  height: 380px;
+  height: 280px;
   pointer-events: none;
   background: linear-gradient(transparent, rgba(1, 5, 9, 0.7));
+  transition: opacity 300ms ease;
+}
+
+.con-vignette[data-folded] {
+  opacity: 0.4;
 }
 
 .con .map-label {
@@ -60,16 +67,53 @@
   transform: none;
 }
 
-/* ── The desk ── */
+/* ── The desk ──
+   It is always as high as it can get, and stands lower or higher in the floor. So it moves as one
+   piece, and can turn around halfway. */
 .con-desk {
+  --top: 48px;
+  --foot: 12px;
+  --safe: env(safe-area-inset-bottom, 0px);
+  --now: var(--open);
+  --move: 280ms;
   position: absolute;
   z-index: 10;
   inset: auto 0 0;
-  height: 318px;
+  height: calc(var(--tall) + var(--safe));
   display: grid;
-  grid-template-columns: 190px minmax(0, 1fr) 180px;
-  gap: 14px;
-  padding: 52px 18px 18px;
+  grid-template-columns: 212px minmax(0, 1fr) 212px;
+  align-content: start;
+  align-items: start;
+  gap: 12px;
+  padding: var(--top) 14px 0;
+  transform: translateY(calc(var(--tall) - var(--now)));
+  transition: transform var(--move) var(--p-drawer);
+}
+
+.con-desk[data-tall] {
+  --now: var(--tall);
+}
+
+.con-desk[data-folded] {
+  --now: var(--folded);
+  --move: 240ms;
+}
+
+.con-desk[data-instant],
+.con-desk[data-instant] * {
+  transition-duration: 0s !important;
+}
+
+/* Out of sight, and out of the way of the strip a phone keeps free at the bottom. */
+.con-stations,
+.con-screen,
+.con-helm {
+  transition: visibility 0s;
+}
+
+.con-desk[data-folded] > :is(.con-stations, .con-screen, .con-helm) {
+  visibility: hidden;
+  transition-delay: var(--move);
 }
 
 .con-desk::before,
@@ -102,7 +146,7 @@
   left: 50%;
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 16px;
   height: 38px;
   white-space: nowrap;
   color: #c9ced6;
@@ -131,13 +175,28 @@
   height: 28px;
 }
 
+.con-crown .con-fold {
+  gap: 6px;
+  min-height: 30px;
+  margin-left: 4px;
+  padding: 0 12px 0 8px;
+}
+
+/* On a touch screen the key takes up more than it shows. */
+.con-fold::after {
+  content: '';
+  position: absolute;
+  inset: -8px -10px;
+}
+
 .con-key,
 .con-show {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 9px;
-  min-height: 42px;
+  gap: 8px;
+  min-height: 44px;
   padding: 0 12px;
   border-radius: 5px;
   font-weight: 600;
@@ -174,28 +233,31 @@
   background: #2b2e34;
 }
 
-.con-stations {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.con-stations .con-key {
-  flex-direction: column;
-  gap: 7px;
-  font-size: 14px;
-}
-
-.con-stations svg {
-  width: 20px;
-  height: 20px;
-}
-
+/* Three rows of keys on both sides, which is all the height the desk needs. */
+.con-stations,
 .con-helm {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1.5fr 1fr 1fr;
-  gap: 10px;
+  gap: 6px;
+}
+
+.con-stations .con-key,
+.con-helm .con-key {
+  height: calc((var(--open) - var(--top) - var(--foot) - 12px) / 3);
+  min-height: 0;
+  padding: 0 8px;
+  font-size: 14px;
+}
+
+.con-stations .con-key {
+  justify-content: flex-start;
+  padding-left: 12px;
+}
+
+.con-stations svg,
+.con-helm svg {
+  width: 18px;
+  height: 18px;
 }
 
 .con-approach,
@@ -203,14 +265,19 @@
   grid-column: 1 / -1;
 }
 
-.con-approach {
-  font-size: 17px;
+.con-helm .con-approach {
+  font-size: 16px;
 }
 
 /* ── The main screen ── */
 .con-screen {
   position: relative;
+  height: calc(var(--now) - var(--top) - var(--foot));
   min-width: 0;
+  /* It keeps its full height until the desk has come down, so nothing inside is cut short. */
+  transition:
+    visibility 0s,
+    height 0s var(--move);
   overflow: hidden;
   border-radius: 8px;
   background:
@@ -219,6 +286,14 @@
   box-shadow:
     0 0 0 3px #0c0e11,
     0 1px 0 4px var(--metal-hi);
+}
+
+.con-desk[data-tall] .con-screen {
+  transition: visibility 0s;
+}
+
+.con-desk[data-folded]:not([data-tall]) .con-screen {
+  height: calc(var(--open) - var(--top) - var(--foot));
 }
 
 .con-projection {
@@ -239,14 +314,19 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 11px;
-  padding: 16px 18px;
+  gap: 7px;
+  padding: 11px 16px;
   overflow: hidden auto;
   overflow-wrap: anywhere;
 }
 
 .con-col + .con-col {
   box-shadow: inset 1px 0 0 rgba(143, 216, 255, 0.16);
+}
+
+.con-desk[data-tall] .con-col {
+  gap: 11px;
+  padding-block: 14px;
 }
 
 .con-col[data-wide] {
@@ -265,6 +345,7 @@
 
 .con .p-heading {
   letter-spacing: 0;
+  font-size: 22px;
   font-weight: 600;
 }
 
@@ -290,7 +371,7 @@
 }
 
 .con .p-facts {
-  gap: 7px;
+  gap: 5px;
 }
 
 .con-alert {
@@ -314,7 +395,7 @@
 }
 
 .con-tall {
-  min-height: 54px;
+  min-height: 48px;
   padding: 0 22px;
   white-space: nowrap;
 }
@@ -322,25 +403,26 @@
 .con-page {
   position: absolute;
   z-index: 2;
-  bottom: 12px;
-  min-height: 36px;
+  bottom: 10px;
+  min-height: 32px;
+  font-size: 14px;
 }
 
 .con-page[data-side='right'] {
-  right: 12px;
+  right: 10px;
 }
 
 .con-page[data-side='left'] {
-  left: 12px;
+  left: 10px;
 }
 
 .con-notice {
   display: grid;
   align-content: center;
   justify-items: center;
-  gap: 12px;
+  gap: 8px;
   height: 100%;
-  padding: 16px;
+  padding: 8px 16px;
   text-align: center;
 }
 
@@ -351,7 +433,7 @@
 
 .con-meter span {
   flex: 1;
-  height: 34px;
+  height: 26px;
   border-radius: 2px;
   background: #16374a;
 }
@@ -370,8 +452,9 @@
 .con-find-side {
   display: grid;
   align-content: start;
-  gap: 12px;
-  padding: 18px;
+  gap: 8px;
+  padding: 12px 16px;
+  font-size: 14px;
   color: var(--p-muted);
   overflow-wrap: anywhere;
 }
@@ -402,7 +485,7 @@
 
 .con-hits {
   overflow: hidden auto;
-  padding: 12px 12px 12px 0;
+  padding: 10px 10px 10px 0;
 }
 
 .con-hits [cmdk-list-sizer] {
@@ -417,11 +500,11 @@
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 54px;
-  padding: 8px 14px;
+  min-height: 46px;
+  padding: 4px 14px;
   border-radius: 4px;
   text-align: left;
-  line-height: 1.25;
+  line-height: 1.2;
   background: var(--p-raised);
   cursor: pointer;
 }
@@ -439,8 +522,8 @@
 
 .con small {
   display: block;
-  margin-top: 2px;
-  font-size: 13.5px;
+  margin-top: 1px;
+  font-size: 13px;
   color: var(--p-muted);
 }
 
@@ -449,7 +532,7 @@
   display: flex;
   gap: 14px;
   height: 100%;
-  padding: 14px;
+  padding: 10px;
   overflow: hidden auto;
 }
 
@@ -458,7 +541,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
   align-content: start;
-  gap: 8px;
+  gap: 6px;
 }
 
 .con-switchboard li {
@@ -496,7 +579,7 @@
 }
 
 .con-only {
-  padding: 0 14px;
+  padding: 0 11px;
   border-radius: 4px;
   font-weight: 600;
   color: var(--p-accent-text);
@@ -506,16 +589,23 @@
 .con-side {
   display: grid;
   align-content: start;
-  gap: 10px;
-  width: 120px;
+  gap: 8px;
+  width: 104px;
 }
 
 .con-note {
   display: grid;
   align-content: start;
-  gap: 8px;
-  width: 250px;
-  color: var(--p-muted);
+  gap: 6px;
+  width: 420px;
+}
+
+.con-note .p-looks {
+  grid-template-columns: 1fr 1fr;
+}
+
+.con-note .p-looks button {
+  min-height: 46px;
 }
 
 .con-row .con-key:not(.con-tall),
@@ -526,7 +616,7 @@
 
 .con-arm {
   width: auto;
-  min-height: 42px;
+  min-height: 44px;
   white-space: nowrap;
   font-weight: 600;
 }
@@ -546,22 +636,68 @@
   }
 }
 
-/* ── Saving: a strip clipped to the front edge of the desk ── */
-.con-commit {
+/* ── Plates standing on the edge of the desk ── they go up and down with it. */
+.con-plates {
   position: absolute;
   bottom: calc(100% + 10px);
   left: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: max-content;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.con-plates > * {
+  pointer-events: auto;
+}
+
+.con-commit,
+.con-plate {
   display: flex;
   align-items: center;
   gap: 10px;
   /* One width whatever it says, so its buttons stay under the pointer. */
   width: min(760px, calc(100vw - 36px));
-  padding: 10px 12px 13px 16px;
+  padding: 8px 12px 11px 16px;
   border-radius: 8px;
   background: var(--metal);
   box-shadow:
     inset 0 1px 0 var(--metal-hi),
     0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+.con-plate {
+  width: min(560px, calc(100vw - 36px));
+}
+
+.con-plate p {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.con-plate b {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 17px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.con-plate .con-key {
+  flex: none;
+}
+
+.con-plate .p-dot {
+  margin-right: 5px;
+}
+
+.con-fold i {
+  font-style: normal;
 }
 
 .con-commit > i {
@@ -668,60 +804,199 @@
   }
 }
 
-@media (max-width: 1100px) and (min-width: 761px) {
+/* Less wide: the keys carry their picture above the word. */
+@media (max-width: 1100px) {
   .con-desk {
-    grid-template-columns: 176px minmax(0, 1fr) 150px;
-    padding-inline: 12px;
+    grid-template-columns: 164px minmax(0, 1fr) 150px;
+    gap: 10px;
+    padding-inline: 10px;
+  }
+  .con-stations .con-key,
+  .con-helm .con-zoom {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    padding: 0 2px;
+    font-size: 13px;
+  }
+  .con-helm .con-approach {
+    font-size: 15px;
   }
 }
 
-/* ── Phone: the same desk, stacked ── */
-@media (max-width: 760px) {
-  .con-desk {
-    height: 404px;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto auto;
-    gap: 10px;
-    padding: 46px 10px calc(12px + env(safe-area-inset-bottom));
+@media (max-width: 1100px) {
+  .con-note {
+    width: 200px;
   }
-  .con-desk::before,
-  .con-desk::after {
-    clip-path: polygon(0 16px, 16px 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%);
+  .con-note .p-looks {
+    grid-template-columns: 1fr;
   }
+}
+
+/* Low screens: a plate lies on the edge of the desk, where the name and the year give way to it. */
+@media (max-height: 480px) {
   .con-crown {
-    left: 18px;
-    right: 18px;
+    width: 600px;
+    max-width: calc(100vw - 28px);
     justify-content: space-between;
-    transform: none;
   }
-  .con-crown > span:nth-child(2) {
+  .con-plates {
+    width: 600px;
+    max-width: calc(100vw - 28px);
+  }
+  .con-plate {
+    position: absolute;
+    bottom: -52px;
+    left: 0;
+    width: calc(100% - 122px);
+    padding: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .con-commit {
+    width: 100%;
+  }
+  .con-plate .con-key {
+    min-height: 34px;
+    padding: 0 10px;
+  }
+  .con-plate .con-key::after {
+    content: '';
+    position: absolute;
+    inset: -6px -4px;
+  }
+  .con-plate b {
+    font-size: 15px;
+    -webkit-line-clamp: 1;
+  }
+  .con-plate small {
+    overflow: hidden;
+    font-size: 12px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .con-desk:has(.con-plate) .con-crown > :not(.con-fold) {
+    visibility: hidden;
+  }
+  .con-desk:not([data-folded]) .con-plate {
+    display: none;
+  }
+}
+
+/* A phone held sideways. */
+@media (max-width: 760px) and (max-height: 480px) {
+  .con-desk {
+    grid-template-columns: 136px minmax(0, 1fr) 112px;
+    gap: 8px;
+    padding-inline: 8px;
+  }
+  .con-stations .con-key {
+    font-size: 12px;
+  }
+  .con-helm .con-key {
+    padding: 0 4px;
+    font-size: 13px;
+  }
+  .con-helm .con-zoom {
+    display: none;
+  }
+  .con-helm .con-approach,
+  .con-helm .con-wide {
+    height: calc((var(--open) - var(--top) - var(--foot) - 6px) / 2);
+    flex-direction: column;
+    gap: 4px;
+  }
+}
+
+/* A phone held upright: the same desk, stacked. The helm moves beside the screen. */
+@media (max-width: 760px) and (min-height: 481px) {
+  .con-desk {
+    --keys: 48px;
+    --foot: 10px;
+    grid-template-columns: minmax(0, 1fr) 84px;
+    grid-template-rows: auto var(--keys);
+    gap: 8px;
+    padding-inline: 8px;
+  }
+  .con-desk .con-screen {
+    height: calc(var(--now) - var(--top) - var(--foot) - var(--keys) - 8px);
+  }
+  .con-desk[data-folded]:not([data-tall]) .con-screen {
+    height: calc(var(--open) - var(--top) - var(--foot) - var(--keys) - 8px);
+  }
+  /* A form needs the whole width. */
+  .con-desk[data-tall] .con-screen {
+    grid-column: 1 / -1;
+  }
+  .con-desk[data-tall] .con-helm {
     display: none;
   }
   .con-helm {
-    grid-template-columns: 1.3fr 1fr;
-    grid-template-rows: 44px;
+    grid-template-columns: minmax(0, 1fr);
+    height: 100%;
   }
-  .con-helm > :nth-child(2),
-  .con-helm > :nth-child(3) {
+  .con-helm .con-zoom {
     display: none;
   }
-  .con-approach,
-  .con-wide {
-    grid-column: auto;
-    font-size: 15px;
+  .con-helm .con-key {
+    height: auto;
+    flex-direction: column;
+    gap: 4px;
+    padding: 0 4px;
+    font-size: 13px;
+    white-space: normal;
   }
   .con-stations {
-    order: 3;
+    grid-row: 2;
+    grid-column: 1 / -1;
     display: flex;
     gap: 5px;
   }
   .con-stations .con-key {
     flex: 1;
     min-width: 0;
-    min-height: 52px;
-    gap: 5px;
-    padding: 0 2px;
+    height: var(--keys);
+    gap: 3px;
     font-size: 12px;
+  }
+  .con-plate,
+  .con-commit {
+    flex-wrap: wrap;
+    width: calc(100vw - 20px);
+  }
+  .con-plate p {
+    flex: 1 1 100%;
+  }
+  .con-commit p {
+    flex: 1 1 70%;
+  }
+  .con-plate .con-key,
+  .con-commit .con-key {
+    flex: 1;
+  }
+}
+
+@media (max-width: 760px) {
+  .con-desk::before,
+  .con-desk::after {
+    clip-path: polygon(0 16px, 16px 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%);
+  }
+  .con-crown {
+    left: 16px;
+    right: 12px;
+    justify-content: space-between;
+    gap: 8px;
+    transform: none;
+  }
+  .con-crown > span:nth-child(2),
+  .con-year > span:first-child {
+    display: none;
+  }
+  .con-crown {
+    font-size: 14px;
+  }
+  .con-crown .con-fold {
+    margin: 0;
   }
   .con-page {
     display: none;
@@ -742,12 +1017,21 @@
     grid-template-rows: auto minmax(0, 1fr);
   }
   .con-find-side {
-    padding: 10px 10px 8px;
-    gap: 6px;
-    font-size: 14px;
+    padding: 8px;
+  }
+  .con-find-side p {
+    display: none;
+  }
+  .con-id > span:last-child {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .con-input input {
+    height: 42px;
   }
   .con-hits {
-    padding: 0 10px 10px;
+    padding: 0 8px 8px;
   }
   .con-switchboard {
     flex-direction: column;
@@ -764,21 +1048,40 @@
     flex: 1;
   }
   .con-commit {
-    flex-wrap: wrap;
     width: calc(100vw - 20px);
     max-width: none;
-  }
-  .con-commit p {
-    flex: 1 1 70%;
-  }
-  .con-commit .con-key {
-    flex: 1;
   }
   .con .p-toast {
     top: 76px;
     right: 16px;
     left: 16px;
     bottom: auto;
+  }
+}
+
+/* The narrowest phones: the year says enough without its calendar. */
+@media (max-width: 420px) {
+  .con-crown .p-stepper button {
+    width: 28px;
+  }
+  .con-crown:has(.p-stepper) .con-year > span:last-child {
+    display: none;
+  }
+}
+
+@media (max-width: 345px) {
+  .con-crown {
+    font-size: 13px;
+  }
+  .con-crown .con-fold {
+    font-size: 13px;
+    padding-inline: 4px 8px;
+  }
+  .con-fold i {
+    display: none;
+  }
+  .con-stations .con-key {
+    font-size: 11px;
   }
 }
 
@@ -789,5 +1092,9 @@
   }
   .con-key:not(:disabled):active {
     transform: translateY(1px) !important;
+  }
+  .con-desk,
+  .con-screen {
+    transition: none !important;
   }
 }

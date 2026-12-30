@@ -18,6 +18,7 @@ import { MapScene } from '@/components/map/scene/MapScene';
 import { TITLE } from '@/components/map/core/account';
 import { leaveMap, stopEditing } from '@/components/map/core/actions';
 import { OutOfDate, QuestionHost, ToastHost } from '@/components/map/core/overlays';
+import { Tooltips } from '@/components/map/core/Tooltips';
 import { clearSelection, useCloseUp, useResolved } from '@/components/map/core/selection';
 import { startOver } from '@/components/map/scene/mapView';
 import type { LoadState } from '@/components/map/core/hooks';
@@ -162,6 +163,7 @@ export function MapPage() {
         </AnimatePresence>
       </Suspense>
       <ToastHost />
+      <Tooltips />
       {load === 'ready' && <OutOfDate />}
       <Suspense fallback={null}>
         <AnimatePresence>
