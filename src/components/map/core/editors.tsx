@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { Fleet, FleetShipEntry, Planet, StarSystem } from '@/types';
 import { PLANET_PRESETS, presetForPlanetType } from '@/config/planetPresets';
@@ -33,6 +33,7 @@ import {
   TextArea,
   TextField,
 } from './fields';
+import { passFocus } from './focus';
 import type { Resolved } from './selection';
 import { count, splitList, unknownFaction, writtenRecord } from './text';
 
@@ -528,8 +529,20 @@ export function ShipRows({
   onChange: (entry: FleetShipEntry, next: FleetShipEntry | null, contested?: boolean) => void;
 }) {
   const keys = shipKeys(entries);
+  const list = useRef<HTMLUListElement>(null);
+  const remove = (entry: FleetShipEntry, i: number) => {
+    const around = list.current?.parentElement;
+    onChange(entry, null);
+    // On to the ship that takes its place, the last one before it, or where to add another.
+    passFocus(() => {
+      const left = list.current?.querySelectorAll<HTMLElement>('.p-icon');
+      return left?.length
+        ? left[Math.min(i, left.length - 1)]
+        : around?.querySelector<HTMLElement>('.p-own-ship input');
+    });
+  };
   return (
-    <ul className="p-ships">
+    <ul ref={list} className="p-ships">
       {entries.map((entry, i) => (
         <li key={keys[i]}>
           <span>
@@ -542,7 +555,7 @@ export function ShipRows({
             min={1}
             onChange={(quantity, contested) => onChange(entry, { ...entry, quantity }, contested)}
           />
-          <IconButton label={`Remove ${nameOfShip(entry)}`} onClick={() => onChange(entry, null)}>
+          <IconButton label={`Remove ${nameOfShip(entry)}`} onClick={() => remove(entry, i)}>
             <X aria-hidden="true" />
           </IconButton>
         </li>

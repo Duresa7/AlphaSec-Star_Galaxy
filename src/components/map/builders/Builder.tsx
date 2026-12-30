@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Dices, Plus, X } from 'lucide-react';
 import type {
   FleetDraft,
@@ -39,6 +39,7 @@ import {
   Stepper,
   TextField,
 } from '../core/fields';
+import { passFocus } from '../core/focus';
 import { count } from '../core/text';
 import { LivePreviews, ShipPreview } from './ShipPreview';
 import { FleetStage, PlanetStage } from './Stage';
@@ -346,7 +347,7 @@ function FleetBuilder({
   unlisted,
   onChange,
 }: BuilderProps<FleetDraft> & {
-  /** Ships an older fleet is said to have, without a list of which. */
+  /** Ships an older fleet is said to have, without saying of which how many. */
   unlisted: number;
 }) {
   const { composition, modelType, faction } = draft;
@@ -363,6 +364,14 @@ function FleetBuilder({
       contested,
     );
   };
+  const list = useRef<HTMLUListElement>(null);
+  /** A ship has a counter or a button to add it, and using the one brings the other. */
+  const passFocusTo = (id: string) =>
+    passFocus(() =>
+      list.current?.querySelector<HTMLElement>(
+        `[data-row="${id}"] :is(.p-stepper button:last-child, .p-button)`,
+      ),
+    );
   const setShip = (entry: FleetShipEntry, next: FleetShipEntry | null, contested?: boolean) =>
     update({ composition: replaceShip(composition, entry, next) }, contested);
   const escorts = useMemo(() => escortModels(composition, modelType), [composition, modelType]);
@@ -410,11 +419,11 @@ function FleetBuilder({
       <Section title="Ships">
         {composition.length === 0 && <UnlistedShips total={unlisted} />}
         <LivePreviews>
-          <ul className="b-ships">
+          <ul ref={list} className="b-ships">
             {shipCatalog.map((ship, i) => {
               const entry = inCatalog[i];
               return (
-                <li key={ship.id} data-in={entry ? '' : undefined}>
+                <li key={ship.id} data-row={ship.id} data-in={entry ? '' : undefined}>
                   <ShipPreview ship={ship} />
                   <div>
                     <h4>{ship.name}</h4>
@@ -424,16 +433,20 @@ function FleetBuilder({
                     <Stepper
                       label={`${ship.name} count`}
                       value={entry.quantity}
-                      onChange={(quantity, contested) =>
-                        setShip(entry, quantity ? { ...entry, quantity } : null, contested)
-                      }
+                      onChange={(quantity, contested) => {
+                        setShip(entry, quantity ? { ...entry, quantity } : null, contested);
+                        if (!quantity) passFocusTo(ship.id);
+                      }}
                     />
                   ) : (
                     <button
                       type="button"
                       className="p-button"
                       aria-label={`Add ${ship.name}`}
-                      onClick={() => update({ composition: addCatalogShip(composition, ship) })}
+                      onClick={() => {
+                        update({ composition: addCatalogShip(composition, ship) });
+                        passFocusTo(ship.id);
+                      }}
                     >
                       <Plus aria-hidden="true" />
                       Add
@@ -522,8 +535,13 @@ export default function Builder({ builder }: { builder: OpenBuilder }) {
     <FleetBuilder
       {...props}
       draft={builder.draft}
-      // Emptying a list that was there leaves no ships. Never having had one leaves the total.
-      unlisted={builder.editing?.start.composition.length ? 0 : (fleet?.shipCount ?? 0)}
+      // Emptying a list that was there leaves no ships. Without a list, or with a ship in it that
+      // nobody counted, the stored total stands.
+      unlisted={
+        builder.editing?.start.composition.length && !builder.draft.composition.length
+          ? 0
+          : (fleet?.shipCount ?? 0)
+      }
       onChange={(patch, contested) =>
         setBuilder({
           ...builder,

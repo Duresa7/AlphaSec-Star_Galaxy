@@ -526,6 +526,55 @@ describe('the builders', () => {
     expect(screen.getByText('42 ships')).toBeTruthy();
   });
 
+  it('shows the stored total when nobody counted one of its ships', () => {
+    const [ship] = FLEET.composition!;
+    const uncounted = { ...ship, catalogId: 'republic-frigate', quantity: undefined as never };
+    theirFleet({ composition: [ship, uncounted], shipCount: 11 });
+    outfitFleet(fleet());
+    render(<Open />);
+    expect(screen.getByText('11 ships')).toBeTruthy();
+    // It is what stays stored, too, for as long as that ship has no number.
+    fireEvent.click(screen.getByRole('button', { name: 'Valor-class Cruiser count: more' }));
+    expect(screen.getByText('11 ships')).toBeTruthy();
+    fireEvent.submit(screen.getByRole('button', { name: 'Use this fleet' }).closest('form')!);
+    expect(fleet().shipCount).toBe(11);
+  });
+
+  it('keeps the keyboard where a ship was added or taken away', async () => {
+    const own = { catalogId: 'custom-a', shipClass: 'Frigate', modelType: null, quantity: 1 };
+    theirFleet({
+      composition: [
+        { ...own, name: 'First', isCustomEntry: true },
+        { ...own, catalogId: 'custom-b', name: 'Second', isCustomEntry: true },
+      ],
+    });
+    outfitFleet(fleet());
+    render(<Open />);
+    const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 5))));
+    const press = async (name: string) => {
+      const button = screen.getByRole('button', { name });
+      button.focus();
+      fireEvent.click(button);
+      await settle();
+      return document.activeElement?.getAttribute('aria-label');
+    };
+    expect(await press('Add Valor-class Cruiser')).toBe('Valor-class Cruiser count: more');
+    expect(await press('Valor-class Cruiser count: less')).toBe('Add Valor-class Cruiser');
+    expect(await press('Remove First')).toBe('Remove Second');
+    await press('Remove Second');
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Ship name' }));
+
+    // Typing a zero and going on to something else does not pull anyone back.
+    await press('Add Valor-class Cruiser');
+    const counter = screen.getByRole('textbox', { name: 'Valor-class Cruiser count' });
+    counter.focus();
+    fireEvent.change(counter, { target: { value: '0' } });
+    screen.getByRole('textbox', { name: 'Name' }).focus();
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Name' }));
+    expect(screen.getByRole('button', { name: 'Add Valor-class Cruiser' })).toBeTruthy();
+  });
+
   it('does not double your own ships when two old entries share an ID', () => {
     const own = {
       catalogId: 'custom-a',
