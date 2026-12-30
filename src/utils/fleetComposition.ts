@@ -2,20 +2,28 @@ import { shipCatalog, type ShipCatalogEntry } from '@/data/shipCatalog';
 import type { FleetShipEntry, ShipModelType } from '@/types';
 import { clamp } from '@/utils/math';
 
-const uncounted = (entries: FleetShipEntry[]) =>
-  entries.filter((entry) => !Number.isFinite(entry?.quantity)).length;
+const isCounted = (entry: FleetShipEntry) => Number.isFinite(entry?.quantity);
+
+/** Every time someone adds a ship of their own it gets another ID, but it is still that ship. */
+export function shipKey({ catalogId, name, shipClass, isCustomEntry }: FleetShipEntry) {
+  const ship = isCustomEntry ? normalizeCustomShipName(name) : [catalogId, name];
+  return JSON.stringify([ship, shipClass, Boolean(isCustomEntry)]);
+}
+
+/** Everything about a list of ships that someone can change. Its order says nothing. */
+export const fitting = (entries: FleetShipEntry[] = []) =>
+  entries.map((entry) => JSON.stringify([shipKey(entry), entry.quantity])).sort();
+
+const isSameShip = (a: FleetShipEntry, b: FleetShipEntry) => shipKey(a) === shipKey(b);
 
 const counted = (entries: FleetShipEntry[]) =>
-  entries.reduce(
-    (total, entry) => total + (Number.isFinite(entry?.quantity) ? entry.quantity : 0),
-    0,
-  );
+  entries.reduce((total, entry) => total + (isCounted(entry) ? entry.quantity : 0), 0);
 
 // Older rows have a count but no manifest, or a manifest with a ship nobody counted. Never infer
 // zero just from loading one, nor less than the ships it names.
 export function shipTotal(entries: FleetShipEntry[] | undefined, fallback: number) {
   if (!entries?.length) return fallback;
-  return uncounted(entries) ? Math.max(fallback, counted(entries)) : counted(entries);
+  return entries.every(isCounted) ? counted(entries) : Math.max(fallback, counted(entries));
 }
 
 /** The total of a fleet whose list of ships changed. The uncounted ones stay part of it. */
@@ -25,9 +33,14 @@ export function shipTotalAfter(
   after: FleetShipEntry[] = [],
 ) {
   if (!after.length) return before.length ? 0 : total;
-  // A ship that has a number now was in the total all along.
-  const added = uncounted(after) < uncounted(before) ? 0 : counted(after) - counted(before);
-  return shipTotal(after, total + added);
+  // A ship that has a number now, and none before, was in the total all along.
+  const unknown = before.filter(
+    (entry) => !isCounted(entry) && !after.some((e) => isSameShip(e, entry) && !isCounted(e)),
+  );
+  const known = after.filter(
+    (entry) => isCounted(entry) && unknown.some((e) => isSameShip(e, entry)),
+  );
+  return shipTotal(after, total + counted(after) - counted(before) - counted(known));
 }
 
 export const CUSTOM_SHIP_QUANTITY_MIN = 1;
@@ -48,6 +61,10 @@ interface AddOrIncrementCustomShipEntryParams {
   quantityToAdd: number;
 }
 
+/**
+ * Adds to the entry that has this ship already. One without a number stays as it is and the new
+ * ships go beside it, because nobody knows how many it would come to.
+ */
 export function addOrIncrementCustomShipEntry(
   entries: FleetShipEntry[],
   { name, shipClass, quantityToAdd }: AddOrIncrementCustomShipEntryParams,
@@ -60,13 +77,14 @@ export function addOrIncrementCustomShipEntry(
   const existingIndex = entries.findIndex(
     (entry) =>
       entry.isCustomEntry &&
+      isCounted(entry) &&
       entry.shipClass === shipClass &&
       normalizeCustomShipName(entry.name) === normalizedName,
   );
 
   if (existingIndex >= 0) {
     return entries.map((entry, index) =>
-      index === existingIndex ? { ...entry, quantity: (entry.quantity || 0) + incrementBy } : entry,
+      index === existingIndex ? { ...entry, quantity: entry.quantity + incrementBy } : entry,
     );
   }
 
@@ -90,14 +108,29 @@ export function addCatalogShip(
   quantity = 1,
 ): FleetShipEntry[] {
   // An older list can hold the same ship twice. Only one of them grows.
-  const at = entries.findIndex((entry) => entry.catalogId === ship.id);
+  const at = entries.findIndex((entry) => entry.catalogId === ship.id && isCounted(entry));
   if (at >= 0) {
     return entries.map((entry, i) =>
-      i === at ? { ...entry, quantity: (entry.quantity || 0) + quantity } : entry,
+      i === at ? { ...entry, quantity: entry.quantity + quantity } : entry,
     );
   }
   const { id, name, shipClass, modelType } = ship;
   return [...entries, { catalogId: id, name, shipClass, modelType, quantity }];
+}
+
+/**
+ * A list with the ships it shares with the known one as they are there, but for their number. A
+ * ship that was taken out and added again would lose its ID and whatever else is kept with it.
+ */
+export function recognizeShips(entries: FleetShipEntry[], known: FleetShipEntry[] = []) {
+  const kept = (entry: FleetShipEntry) => JSON.stringify({ ...entry, quantity: undefined });
+  const here = new Set(entries.map(kept));
+  const missing = known.filter((entry) => !here.has(kept(entry)));
+  return entries.map((entry) => {
+    if (known.some((other) => kept(other) === kept(entry))) return entry;
+    const at = missing.findIndex((other) => isSameShip(other, entry));
+    return at < 0 ? entry : { ...missing.splice(at, 1)[0], quantity: entry.quantity };
+  });
 }
 
 /** Puts something else in the place of one entry, or nothing. Every other entry stays as it is. */

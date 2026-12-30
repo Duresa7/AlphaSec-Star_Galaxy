@@ -44,9 +44,12 @@ export function steadySession(ask: typeof fetch): typeof fetch {
       return SESSION.test(pathname) ? byThisClock(response) : response;
     }
     // Not by the clock, because a wrong one may be why there are so many.
-    const now = performance.now();
-    if (now < next) throw new TypeError('The session was renewed too often. Trying again later.');
+    if (performance.now() < next) {
+      throw new TypeError('The session was renewed too often. Trying again later.');
+    }
     const response = await ask(input, init);
+    // A wait begins when its reason is known, however long the answer took.
+    const now = performance.now();
     if (response.status === 429) {
       next = now + step(REFUSED_MS, ++refusals);
       throw new TypeError('The server refuses to renew the session for now. Trying again later.');

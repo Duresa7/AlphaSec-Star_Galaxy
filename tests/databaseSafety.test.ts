@@ -77,7 +77,8 @@ it('blocks standalone faction deletes and transfers only the removed faction and
     {
       planets: [
         { faction: 'neutral', legacy: 42 },
-        { faction: 'neutral', factionControl: { neutral: 35, other: 65 } },
+        // The other one holds more than Neutral, so the planet is theirs.
+        { faction: 'other', factionControl: { neutral: 35, other: 65 } },
       ],
     },
   ]);
@@ -99,7 +100,7 @@ it.each([
   ],
   [
     { gone1: null, neutral: null, other: 100 },
-    { neutral: 0, other: 100 },
+    { neutral: null, other: 100 },
   ],
   [
     { gone1: '25', neutral: '10', other: 65 },
@@ -118,6 +119,11 @@ it.each([
     { gone1: 30, neutral: 'none', other: 70 },
     { neutral: 30, other: 70 },
   ],
+  // These are numbers to the map as well.
+  [
+    { gone1: '1e1', neutral: ' +2.5e1 ', other: '65.' },
+    { neutral: 35, other: '65.' },
+  ],
   [
     { gone1: 12.5, neutral: { a: 1 }, other: 87.5 },
     { neutral: 12.5, other: 87.5 },
@@ -130,11 +136,72 @@ it.each([
   `);
   try {
     await db.query("insert into custom_systems(id,name,planets) values ('odd','Odd',$1)", [
-      JSON.stringify([{ faction: 'neutral', factionControl: before }]),
+      JSON.stringify([{ faction: 'other', factionControl: before }]),
     ]);
     await db.query("select delete_faction_and_reassign('gone1')");
     expect((await db.query("select planets from custom_systems where id='odd'")).rows).toEqual([
-      { planets: [{ faction: 'neutral', factionControl: after }] },
+      { planets: [{ faction: 'other', factionControl: after }] },
+    ]);
+  } finally {
+    await db.exec('rollback');
+  }
+});
+
+const OWNERS: Array<[why: string, before: object, after: object]> = [
+  [
+    'the largest holder, once Neutral has the share',
+    { faction: 'other', factionControl: { gone1: 30, neutral: 30, other: 40 } },
+    { faction: 'neutral', factionControl: { neutral: 60, other: 40 } },
+  ],
+  [
+    'whoever had it, on a tie with Neutral',
+    { faction: 'other', factionControl: { gone1: 20, neutral: 30, other: 50 } },
+    { faction: 'other', factionControl: { neutral: 50, other: 50 } },
+  ],
+  [
+    'whoever holds no share, until someone picks',
+    { faction: 'contested', factionControl: { gone1: 30, neutral: 30, other: 40 } },
+    { faction: 'contested', factionControl: { neutral: 60, other: 40 } },
+  ],
+  [
+    'Neutral, which takes over everything the faction had',
+    { faction: 'gone1', factionControl: { gone1: 60, other: 40 } },
+    { faction: 'neutral', factionControl: { neutral: 60, other: 40 } },
+  ],
+  [
+    'the largest holder, if that is more than Neutral gets',
+    { faction: 'gone1', factionControl: { gone1: 40, neutral: 5, other: 55 } },
+    { faction: 'other', factionControl: { neutral: 45, other: 55 } },
+  ],
+  [
+    'Neutral, if the faction controlled it without a share',
+    { faction: 'gone1', factionControl: { other: 100 } },
+    { faction: 'neutral', factionControl: { other: 100 } },
+  ],
+  [
+    'whoever had it, if the faction held nothing',
+    { faction: 'other', factionControl: { gone1: 0, neutral: 60, other: 40 } },
+    { faction: 'other', factionControl: { neutral: 60, other: 40 } },
+  ],
+  [
+    'nobody in an old row that names nobody',
+    { factionControl: { gone1: 30, neutral: 30, other: 40 } },
+    { factionControl: { neutral: 60, other: 40 } },
+  ],
+];
+it.each(OWNERS)('leaves a planet to %s', async (_, before, after) => {
+  await db.exec(`
+    begin;
+    insert into custom_factions(id,label,marker_color,bar_color) values
+      ('gone1','Gone','red','red'),('other','Other','red','red') on conflict do nothing;
+  `);
+  try {
+    await db.query("insert into custom_systems(id,name,planets) values ('odd','Odd',$1)", [
+      JSON.stringify([null, before, 'odd']),
+    ]);
+    await db.query("select delete_faction_and_reassign('gone1')");
+    expect((await db.query("select planets from custom_systems where id='odd'")).rows).toEqual([
+      { planets: [null, after, 'odd'] },
     ]);
   } finally {
     await db.exec('rollback');

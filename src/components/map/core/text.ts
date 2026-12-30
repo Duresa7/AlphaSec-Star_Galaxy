@@ -10,11 +10,7 @@ export const listOf = (names: string[]) =>
 /** What to call a faction that is not in the list, without passing it off as one that is. */
 export const unknownFaction = (id: string) => (id ? `Unknown faction (${id})` : 'Unknown faction');
 
-export const splitList = (text?: string) =>
-  (text ?? '')
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean);
+export { splitList } from '@/utils/splitList';
 
 /** What people wrote about a place. Default text is left out when a row is read, and only there. */
 export const writtenRecord = (text: string) => text;

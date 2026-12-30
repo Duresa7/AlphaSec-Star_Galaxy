@@ -307,6 +307,18 @@ describe('saving over a stored column of an unexpected shape', () => {
     ]);
   });
 
+  it('sends ships nobody touched as they are stored, and a changed one with only its number', async () => {
+    const { dbToFleet, saveFleet } = await import('@/data/supabaseStorage');
+    const old = { name: null, shipClass: null, quantity: '012', legacy: 1 };
+    const [valor, wasp] = ['Valor', 'Wasp'].map((name) => ({ name, quantity: 12, legacy: name }));
+    const row = { id: 'f', name: 'F', ...at, composition: [old, valor, wasp] };
+    const fleet = dbToFleet(row as unknown as DbFleet);
+    const { table } = await load([]);
+    const [first, second] = fleet.composition ?? [];
+    await saveFleet({ ...fleet, composition: [{ ...second, quantity: 13 }, first] }, 'uid', fleet);
+    expect(table.update.mock.calls[0][0].composition).toEqual([{ ...valor, quantity: 13 }, old]);
+  });
+
   it.each([
     [undefined, MapConflictError],
     [{ a: 1 }, Error],

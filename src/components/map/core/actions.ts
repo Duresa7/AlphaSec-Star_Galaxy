@@ -17,7 +17,7 @@ import { shipCatalog } from '@/data/shipCatalog';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
-import { addCatalogShip, shipTotal } from '@/utils/fleetComposition';
+import { addCatalogShip, fitting, shipTotal } from '@/utils/fleetComposition';
 import { getSolePlanet } from '@/utils/places';
 import { landing, middleSpot } from '../scene/mapView';
 import { choose, clearSelection, isCustom, markerIdOf, type Resolved } from './selection';
@@ -301,7 +301,8 @@ export function designPlanet(planet: Planet) {
 
 export function outfitFleet(fleet: Fleet) {
   const start = draftOfFleet(fleet);
-  ui().setBuilder({ kind: 'fleet', editing: { fleetId: fleet.id, start }, draft: start });
+  const editing = { fleetId: fleet.id, start, total: fleet.shipCount };
+  ui().setBuilder({ kind: 'fleet', editing, draft: start });
 }
 
 type SharedMap = Pick<ReturnType<typeof data>, 'systems' | 'fleets'>;
@@ -318,7 +319,9 @@ export const fleetNow = (
 ) => fleets.find((f) => f.id === fleetId);
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const trimmed = (value: unknown) => (typeof value === 'string' ? value.trim() : value);
+/** A part of a design by what someone can change about it. */
+const plain = (part: unknown) =>
+  typeof part === 'string' ? part.trim() : Array.isArray(part) ? fitting(part) : part;
 
 /**
  * Compares a draft with what it was copied from and with the map as it is now. `mine` is what was
@@ -326,10 +329,10 @@ const trimmed = (value: unknown) => (typeof value === 'string' ? value.trim() : 
  */
 function compareParts<T extends object>(draft: T, start: T, live: T) {
   const parts = Object.keys(live) as Array<keyof T>;
-  const differs = (a: T, b: T) => (key: keyof T) => !same(trimmed(a[key]), trimmed(b[key]));
+  const differs = (a: T, b: T) => (key: keyof T) => !same(plain(a[key]), plain(b[key]));
   return {
     mine: parts.filter(differs(draft, start)).filter(differs(draft, live)),
-    theirs: parts.filter((key) => !same(start[key], live[key])),
+    theirs: parts.filter(differs(start, live)),
   };
 }
 
@@ -353,8 +356,16 @@ export function followMap() {
     if (next) setBuilder({ kind: 'planet', ...next });
   } else {
     const fleet = fleetNow(builder.editing);
-    const next = fleet && follow(builder.draft, builder.editing, draftOfFleet(fleet));
-    if (next) setBuilder({ kind: 'fleet', ...next });
+    if (!fleet) return;
+    const { draft, editing } =
+      follow(builder.draft, builder.editing, draftOfFleet(fleet)) ?? builder;
+    if (!editing) return;
+    // The total goes with the list of ships.
+    const listed = same(editing.start.composition, fleet.composition ?? []);
+    const total = listed ? fleet.shipCount : editing.total;
+    if (editing !== builder.editing || total !== editing.total) {
+      setBuilder({ kind: 'fleet', draft, editing: { ...editing, total } });
+    }
   }
 }
 
@@ -403,7 +414,8 @@ export function finishBuilder() {
 
 /*
  * Only what was changed in the builder goes to the map. What someone else changed as well becomes
- * a conflict to settle before saving.
+ * a conflict to settle before saving. It is measured from what the builder began with: its list of
+ * ships is a whole one, which next to a newer list would seem to take back whatever is new there.
  */
 
 function applyDesign(
@@ -414,21 +426,44 @@ function applyDesign(
   ui().setBuilder(null);
   const { mine, theirs } = compareParts(draft, start, draftOfPlanet(planet));
   if (!mine.includes('appearance')) return;
-  const clash = theirs.includes('appearance') || contested.includes('appearance');
-  data().updatePlanetStats(planet.systemId, planet.id, { appearance: draft.appearance }, clash);
+  const system = data().systems.find((s) => s.id === planet.systemId);
+  const began = system && {
+    ...system,
+    planets: system.planets.map((p) =>
+      p.id === planet.id ? { ...p, appearance: start.appearance } : p,
+    ),
+  };
+  data().updatePlanetStats(
+    planet.systemId,
+    planet.id,
+    { appearance: draft.appearance },
+    contested.includes('appearance'),
+    theirs.includes('appearance') ? began : undefined,
+  );
 }
 
-function applyFit(fleet: Fleet, draft: FleetDraft, { start, contested = [] }: Editing<FleetDraft>) {
+function applyFit(
+  fleet: Fleet,
+  draft: FleetDraft,
+  { start, total, contested = [] }: Editing<FleetDraft> & { total: number },
+) {
   ui().setBuilder(null);
   const { mine, theirs } = compareParts(draft, start, draftOfFleet(fleet));
   if (!mine.length) return;
-  const next = {
-    ...draft,
-    name: draft.name.trim(),
-    commander: draft.commander.trim() || undefined,
-  };
-  const clash = mine.some((key) => theirs.includes(key) || contested.includes(key));
-  data().updateFleetStats(fleet.id, Object.fromEntries(mine.map((key) => [key, next[key]])), clash);
+  const fields = ({ name, commander, ...rest }: FleetDraft) => ({
+    ...rest,
+    name: name.trim(),
+    commander: commander.trim() || undefined,
+  });
+  const next = fields(draft);
+  data().updateFleetStats(
+    fleet.id,
+    Object.fromEntries(mine.map((key) => [key, next[key]])),
+    mine.some((key) => contested.includes(key)),
+    mine.some((key) => theirs.includes(key))
+      ? { ...fleet, ...fields(start), shipCount: total }
+      : undefined,
+  );
 }
 
 /* ── Editing ─────────────────────────────────────────────── */

@@ -967,30 +967,58 @@ describe('when the answer to a save gets lost', () => {
     expect(data().pendingChanges).toHaveLength(1);
   });
 
+  /** A new fleet whose first save got no answer, while this tab hears of nothing. */
+  const placeUnanswered = async (arrives = true) => {
+    await openMap();
+    await wait(15_000);
+    server.live = false;
+    server.drop();
+    act(() => void data().addCustomFleet({ ...fleet()!, id: 'new', name: 'New' }));
+    if (arrives) loseAnswer();
+    else {
+      server.intercept = (request, answer) => {
+        if (request.method === 'GET') return answer();
+        server.intercept = null;
+        throw new TypeError('Failed to fetch');
+      };
+    }
+    await save();
+    expect(server.tables.custom_fleets).toHaveLength(arrives ? 3 : 2);
+  };
+  const press = async (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name }));
+    await wait(500);
+  };
+
+  // Nothing tells these two apart for certain, so the person who placed it is asked.
+  it.each([
+    ['was deleted since', true, 'Leave it out', 2],
+    ['never arrived', false, 'Place it again', 3],
+  ])('asks before it sends something new again that %s', async (_, arrives, answer, left) => {
+    await placeUnanswered(arrives);
+    if (arrives) server.remove('custom_fleets', 'new');
+    await save();
+    expect(page()).toContain('New may have been saved already');
+    expect(server.tables.custom_fleets).toHaveLength(2);
+    await press(answer);
+    await save();
+    expect(server.tables.custom_fleets).toHaveLength(left);
+    expect(data().fleets).toHaveLength(left);
+    expect(data().conflicts).toEqual([]);
+    expect(data().pendingChanges).toEqual([]);
+  });
+
   it.each([true, false])(
-    'does not bring back something new that was deleted meanwhile (audited: %s)',
-    async (deleted) => {
-      await openMap();
-      await wait(15_000);
-      server.live = false;
-      server.drop();
-      act(() => void data().addCustomFleet({ ...fleet()!, id: 'new', name: 'New' }));
-      loseAnswer();
+    'deletes something new for good, whether or not it had arrived (%s)',
+    async (arrives) => {
+      await placeUnanswered(arrives);
+      act(() => remove({ kind: 'fleet', fleet: fleet('new')! }));
+      expect(fleet('new')).toBeUndefined();
+      expect(data().pendingChanges).toMatchObject([{ id: 'new', change: 'deleted' }]);
       await save();
-      expect(server.tables.custom_fleets).toHaveLength(3);
-      server.remove('custom_fleets', 'new');
-      if (deleted) {
-        server.tables.audit_logs.push({
-          action: 'fleet_deleted',
-          entity_id: 'new',
-          user_id: 'ben',
-        });
-      }
-      await save();
-      // Without a trace of a deletion, it never arrived, and losing it would be worse.
-      expect(server.tables.custom_fleets).toHaveLength(deleted ? 2 : 3);
-      expect(data().conflicts).toMatchObject(deleted ? [{ id: 'new', deleted: true }] : []);
-      expect(data().pendingChanges).toHaveLength(deleted ? 1 : 0);
+      expect(server.tables.custom_fleets).toHaveLength(2);
+      expect(data().conflicts).toEqual([]);
+      expect(data().pendingChanges).toEqual([]);
     },
   );
 

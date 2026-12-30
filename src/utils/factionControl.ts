@@ -9,6 +9,8 @@ interface NormalizeFactionControlParams {
   factionOrder: string[];
 }
 
+type Shares = Record<string, number>;
+
 /** The least a faction can hold. Only removing it takes it off a planet. */
 export const SMALLEST_SHARE = 1;
 
@@ -27,10 +29,24 @@ export function sharesOf(
 export const largestShare = (holders: number) => 100 - (holders - 1) * SMALLEST_SHARE;
 
 /**
+ * Who controls a planet once its shares changed: the one faction that holds more than every other.
+ * It stays as it is on a tie for the most, and while whoever controls it holds no share, as when it
+ * is contested. Then only an admin's own choice changes that. The database goes by the same rule
+ * when it deletes a faction, in `app_private.controller_of`.
+ */
+function controllerOf(planet: Pick<Planet, 'faction' | 'factionControl'>, shares: Shares): string {
+  const { faction } = planet;
+  // Someone taken off the planet just now had a share, and lost control with it.
+  const held = faction in shares || sharesOf(planet).some(([id]) => id === faction);
+  if (!held) return faction;
+  const most = Math.max(...Object.values(shares));
+  const first = Object.keys(shares).filter((id) => shares[id] === most);
+  return first.length === 1 ? first[0] : faction;
+}
+
+/**
  * Shares a planet out again after one share changed, where none takes that faction off it. Nobody
- * else drops off: the change stops where the others still have a little. The planet goes to whoever
- * now holds the most, unless whoever controls it holds no share of it, as when it is contested.
- * Then only an admin's own choice changes that.
+ * else drops off: the change stops where the others still have a little.
  */
 export function shareOut<T extends Pick<Planet, 'faction' | 'factionControl'>>(
   planet: T,
@@ -38,23 +54,25 @@ export function shareOut<T extends Pick<Planet, 'faction' | 'factionControl'>>(
   value: number,
   factionOrder: string[],
 ): T {
-  const current = Object.fromEntries(sharesOf(planet));
+  const current: Shares = Object.fromEntries(sharesOf(planet));
   const others = Object.keys(current).filter((id) => id !== editedFaction).length;
   const most = largestShare(others + 1);
-  // The last holder stays, and there is no room for more than a hundred.
-  if ((value <= 0 && !others) || most < SMALLEST_SHARE) return planet;
+  // The last holder stays, and someone without a share has none to lose.
+  if (value <= 0 && (!others || !(editedFaction in current))) return planet;
+  if (most < SMALLEST_SHARE || (value <= 0 && others > 100)) {
+    // An old planet can have more holders than there is room for. They can only become fewer.
+    if (value > 0) return planet;
+    delete current[editedFaction];
+    return { ...planet, faction: controllerOf(planet, current), factionControl: current };
+  }
   const editedValue = Math.min(value, most);
   const next = normalizeFactionControl({ current, editedFaction, editedValue, factionOrder });
   const shares = Object.entries(next).filter((e): e is [string, number] => Boolean(e[1]));
   const factionControl = Object.fromEntries(shares);
-  let { faction } = planet;
-  if (faction in current) {
-    // On a tie the planet stays with whoever has it.
-    for (const [id, share] of shares) {
-      if (share > (factionControl[faction] ?? 0)) faction = id;
-    }
+  if (shares.length === others + 1 && shares.every(([id, share]) => current[id] === share)) {
+    return planet;
   }
-  return { ...planet, faction, factionControl };
+  return { ...planet, faction: controllerOf(planet, factionControl), factionControl };
 }
 
 export function normalizeFactionControl({

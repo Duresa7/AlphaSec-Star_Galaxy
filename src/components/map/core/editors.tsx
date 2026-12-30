@@ -178,7 +178,7 @@ export function ControlEditor({ planet }: { planet: Planet }) {
           )}
         </div>
       ))}
-      {absent.length > 0 && (
+      {absent.length > 0 && largestShare(present.length + 1) >= SMALLEST_SHARE && (
         <select
           className="p-input"
           aria-label="Add a faction to this planet"
@@ -485,13 +485,14 @@ const nameOfShip = ({ name, catalogId }: FleetShipEntry) =>
   name || shipCatalog.find((ship) => ship.id === catalogId)?.name || 'Unnamed ship';
 
 /**
- * Two old entries can share an ID, so a row is known by its ship and its turn. It keeps that when
- * someone else adds or removes another ship, so a number being typed stays with the right one.
+ * Two old entries can share an ID, so a row is known by everything but its number, and by its turn.
+ * It keeps that when someone else adds or removes another ship, so a number being typed stays with
+ * the right one.
  */
 function shipKeys(entries: FleetShipEntry[]) {
   const seen = new Map<string, number>();
-  return entries.map(({ catalogId, name, shipClass }) => {
-    const ship = `${catalogId} ${name} ${shipClass}`;
+  return entries.map((entry) => {
+    const ship = JSON.stringify({ ...entry, quantity: undefined });
     const turn = (seen.get(ship) ?? 0) + 1;
     seen.set(ship, turn);
     return `${ship} ${turn}`;

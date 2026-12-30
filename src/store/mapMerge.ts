@@ -1,19 +1,31 @@
-import type { Fleet, FleetShipEntry, Planet, StarSystem } from '@/types';
-import { shipTotal, shipTotalAfter } from '@/utils/fleetComposition';
+import type { Clash, Fleet, FleetShipEntry, Holding, Planet, StarSystem } from '@/types';
+import { sharesOf } from '@/utils/factionControl';
+import { equalJSON } from '@/utils/equalJSON';
+import { fitting, recognizeShips, shipKey, shipTotalAfter } from '@/utils/fleetComposition';
+import { splitList } from '@/utils/splitList';
 
 /*
- * Someone's unsaved work on top of a newer shared version. Whatever they changed since the version
- * they began with wins, one value, ship or tag at a time. Everything else is as shared.
+ * Someone's unsaved work on top of a newer shared version.
+ *
+ * What counts as their change is the difference between the version they began with and what they
+ * have now, never the steps in between. So trying something and putting it back is no change, and
+ * neither undoing nor choosing twice can alter the outcome. Whatever they did not change is as
+ * shared. What they did change is taken as follows, always as something one of the two chose:
+ *
+ *   name, record, colour …    the whole value
+ *   place on the map          across as one value, the height as another
+ *   tags, climate, terrain …  each one they put in or took out
+ *   ships                     each ship they added, took out or gave another number. Your own ships
+ *                             are the same when name and class are. The total follows from the list
+ *   list of ships and total   one pair. A total without a list stays as it is with its empty list
+ *   who holds a planet        one value: who controls it together with every share, because shares
+ *                             add up to a hundred and decide who may control it
+ *   look of a planet          one value
+ *
+ * Where both changed one of the last three, or the ships cannot be matched one by one, a mixture
+ * would be something nobody chose. Then keeping one's own replaces the other's, and the clash says so
+ * beforehand with both versions.
  */
-
-// The database may reorder the keys of an object.
-const sorted = (_: string, value: unknown) =>
-  value && typeof value === 'object' && !Array.isArray(value)
-    ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)))
-    : value;
-
-export const equalJSON = (a: unknown, b: unknown) =>
-  a === b || JSON.stringify(a, sorted) === JSON.stringify(b, sorted);
 
 /** One of three versions: what someone began with, what they made of it, or what is shared now. */
 interface Versions<T> {
@@ -34,17 +46,17 @@ function mergeFields<T extends object>({ base, mine, theirs }: Versions<T>): T {
 /** Entries that both lists know by the same key are the same thing. */
 function mergeLists<T>(
   { base, mine, theirs }: Versions<Map<string, T>>,
-  merge: (versions: Versions<T>) => T,
+  equal: (a: T, b: T) => boolean,
+  merge: (mine: T, theirs: T) => T,
 ): T[] {
   const next = new Map(theirs);
   for (const key of base.keys()) if (!mine.has(key)) next.delete(key);
   for (const [key, entry] of mine) {
     const was = base.get(key);
+    // Something they took away comes back only if it was changed here.
+    if (was !== undefined && equal(was, entry)) continue;
     const their = next.get(key);
-    if (was === undefined || their === undefined) {
-      // Something they took away comes back only if it was changed here.
-      if (!equalJSON(was, entry)) next.set(key, entry);
-    } else next.set(key, merge({ base: was, mine: entry, theirs: their }));
+    next.set(key, their === undefined ? entry : merge(entry, their));
   }
   return [...next.values()];
 }
@@ -67,29 +79,10 @@ function byText(list: string[] = []) {
   );
 }
 
-const byShip = (list: FleetShipEntry[] = []) =>
-  new Map(
-    list.map((entry) => [
-      JSON.stringify([entry.catalogId, entry.name, entry.shipClass, entry.isCustomEntry]),
-      entry,
-    ]),
-  );
+const byShip = (list: FleetShipEntry[]) => new Map(list.map((entry) => [shipKey(entry), entry]));
 
 const bothChanged = <T>({ base, mine, theirs }: Versions<T>) =>
   !equalJSON(base, mine) && !equalJSON(base, theirs) && !equalJSON(mine, theirs);
-
-/**
- * Whether both changed a list in which the same ship stands twice. Nobody can say which of the two
- * was meant, so one list has to replace the other.
- */
-export function shipsClash(base: unknown, mine: unknown, theirs: unknown) {
-  if (!isFleet(base) || !isFleet(mine) || !isFleet(theirs)) return false;
-  const lists = each({ base, mine, theirs }, (fleet) => fleet.composition);
-  return (
-    bothChanged(lists) &&
-    Object.values(lists).some((list) => byShip(list).size < (list?.length ?? 0))
-  );
-}
 
 const isItem = (value: unknown): value is StarSystem | Fleet =>
   typeof value === 'object' && value !== null;
@@ -103,91 +96,112 @@ function mergePosition(versions: Versions<StarSystem | Fleet>) {
   return across.clone().setY(base.y === mine.y ? theirs.y : mine.y);
 }
 
-function mergeFleets(versions: Versions<Fleet>): Fleet {
-  const { base, mine, theirs } = versions;
-  const next = { ...mergeFields(versions), position: mergePosition(versions) };
-  const lists = each(versions, (fleet) => fleet.composition);
-  if (bothChanged(lists) && !shipsClash(base, mine, theirs)) {
-    next.composition = mergeLists(each(lists, byShip), mergeFields);
-  }
-  // The total follows from the ships there are now, not from the ones either of them saw.
-  const ships = ({ composition, shipCount }: Fleet) => [composition, shipCount];
-  if (equalJSON(ships(base), ships(theirs))) next.shipCount = mine.shipCount;
-  else if (next.composition?.length) {
-    next.shipCount = equalJSON(next.composition, theirs.composition)
-      ? shipTotal(next.composition, next.shipCount)
-      : shipTotalAfter(theirs.shipCount, theirs.composition, next.composition);
-  } else if (mine.composition?.length) next.shipCount = 0;
-  return next;
+type Ships = Pick<Fleet, 'composition' | 'shipCount'>;
+
+const shipsOf = ({ composition, shipCount }: Fleet): Ships => ({ composition, shipCount });
+
+const fitted = ({ composition, shipCount }: Ships) => [fitting(composition), shipCount];
+
+/** Whether two versions differ in nothing that anyone could see or choose. */
+export function sameWork(a: unknown, b: unknown) {
+  if (!isFleet(a) || !isFleet(b)) return equalJSON(a, b);
+  const seen = (fleet: Fleet) => ({ ...fleet, composition: undefined, ships: fitted(fleet) });
+  return a === b || equalJSON(seen(a), seen(b));
 }
 
-/** One step of someone's work, as far as it matters for who holds a planet. */
-interface HolderStep {
-  fields: string[];
-  planetId?: string;
-  apply: (system: StarSystem) => StarSystem;
-}
-
-const holders = ({ faction, factionControl }: Planet) => ({ faction, factionControl });
-
-/**
- * Changing one share changes the others, and can hand the planet to someone else. What that comes
- * to depends on who holds how much by now, so those steps are taken again on the newest version.
- */
-function mergeHolders(
-  versions: Versions<Planet>,
-  systems: Versions<StarSystem>,
-  steps: HolderStep[],
-): Pick<Planet, 'faction' | 'factionControl'> {
-  const { base, mine, theirs } = versions;
-  if (!bothChanged(each(versions, holders))) {
-    return holders(equalJSON(holders(base), holders(mine)) ? theirs : mine);
-  }
-  // With the shares as they were, there is only the choice of who controls it.
-  if (equalJSON(base.factionControl, mine.factionControl)) {
-    return { faction: mine.faction, factionControl: theirs.factionControl };
-  }
-  const sharing = ({ fields }: HolderStep) => fields.includes('factionControl');
-  const choosing = (step: HolderStep) => step.fields.includes('faction') && !sharing(step);
-  const own = steps.filter(
-    (step) => step.planetId === mine.id && (sharing(step) || choosing(step)),
+/** Nothing if they cannot be matched one by one, or if no ship would be left of two lists. */
+function mergeShips(versions: Versions<Ships>): Ships | undefined {
+  const lists = each(versions, ({ composition = [] }) => composition);
+  const { mine, theirs } = lists;
+  const known = each(lists, byShip);
+  const twice = (['base', 'mine', 'theirs'] as const).some(
+    (version) => known[version].size < lists[version].length,
   );
-  const again = (system: StarSystem, wanted: HolderStep[]) =>
-    wanted
-      .reduce((next, step) => step.apply(next), system)
-      .planets.find((planet) => planet.id === mine.id) ?? theirs;
-  const shares = own.filter(sharing);
-  // Whoever controls it here was chosen if the shares alone would have come to something else, or
-  // if choosing was the last thing done. Otherwise that follows from the shares there are now.
-  const chosen =
-    again(systems.base, shares).faction !== mine.faction ||
-    (mine.faction !== base.faction && own.slice(-1).some(choosing));
-  return holders(again(systems.theirs, chosen ? own : shares));
+  if (!mine.length || !theirs.length || twice) return;
+  const composition = mergeLists(
+    known,
+    (a, b) => a.quantity === b.quantity,
+    ({ quantity }, their) => ({ ...their, quantity }),
+  );
+  if (!composition.length) return;
+  return {
+    composition,
+    shipCount: shipTotalAfter(versions.theirs.shipCount, theirs, composition),
+  };
 }
 
-function mergePlanets(
-  versions: Versions<Planet>,
-  systems: Versions<StarSystem>,
-  steps: HolderStep[],
-): Planet {
-  const next = { ...mergeFields(versions), ...mergeHolders(versions, systems, steps) };
-  for (const key of ['hyperlanes', 'notable'] as const) {
-    const lists = each(versions, (planet) => planet[key]);
-    if (!bothChanged(lists)) continue;
-    const list = mergeLists(each(lists, byText), ({ mine }) => mine);
+function mergeFleets(versions: Versions<Fleet>, clashes: Clash[]): Fleet {
+  const next = { ...mergeFields(versions), position: mergePosition(versions) };
+  const ships = each(versions, shipsOf);
+  const [base, mine, theirs] = [ships.base, ships.mine, ships.theirs].map(fitted);
+  if (equalJSON(base, mine) || equalJSON(mine, theirs)) return { ...next, ...ships.theirs };
+  if (!equalJSON(base, theirs)) {
+    const merged = mergeShips(ships);
+    if (merged) return { ...next, ...merged };
+    clashes.push({ about: 'ships', mine: ships.mine, theirs: ships.theirs });
+  }
+  const { composition, shipCount } = ships.mine;
+  return {
+    ...next,
+    composition: composition && recognizeShips(composition, ships.theirs.composition),
+    shipCount,
+  };
+}
+
+const holdingOf = ({ faction, factionControl }: Planet): Holding => ({ faction, factionControl });
+
+/** The same shares, however they are written. */
+const held = (planet: Planet) => [planet.faction, Object.fromEntries(sharesOf(planet))];
+
+const TAGS = ['hyperlanes', 'notable'] as const;
+const WRITTEN_TAGS = ['climate', 'terrain', 'nativeInhabitants'] as const;
+
+function mergePlanets(versions: Versions<Planet>, clashes: Clash[]): Planet {
+  const { base, mine, theirs } = versions;
+  const holders = each(versions, held);
+  const next = {
+    ...mergeFields(versions),
+    ...holdingOf(
+      [holders.base, holders.theirs].some((other) => equalJSON(other, holders.mine))
+        ? theirs
+        : mine,
+    ),
+  };
+  if (bothChanged(holders)) {
+    clashes.push({
+      about: 'holders',
+      planet: theirs.name,
+      mine: holdingOf(mine),
+      theirs: holdingOf(theirs),
+    });
+  }
+  if (bothChanged(each(versions, ({ appearance }) => appearance))) {
+    clashes.push({ about: 'look', planet: theirs.name });
+  }
+  const tags = (read: (planet: Planet) => string[] | undefined) =>
+    mergeLists(
+      each(versions, (planet) => byText(read(planet))),
+      () => true,
+      (tag) => tag,
+    );
+  for (const key of TAGS) {
+    if (!bothChanged({ base: base[key], mine: mine[key], theirs: theirs[key] })) continue;
+    const list = tags((planet) => planet[key]);
     next[key] = list.length ? list : undefined;
   }
+  for (const key of WRITTEN_TAGS) {
+    if (!bothChanged({ base: base[key], mine: mine[key], theirs: theirs[key] })) continue;
+    next[key] = tags((planet) => splitList(planet[key])).join(', ') || undefined;
+  }
   return next;
 }
 
-function mergeSystems(versions: Versions<StarSystem>, steps: HolderStep[]): StarSystem {
+function mergeSystems(versions: Versions<StarSystem>, clashes: Clash[]): StarSystem {
   const { base, mine, theirs } = versions;
   const planets = theirs.planets.map((planet) => {
     const same = ({ id }: Planet) => id === planet.id;
     const [was, now] = [base.planets.find(same), mine.planets.find(same)];
-    return was && now
-      ? mergePlanets({ base: was, mine: now, theirs: planet }, versions, steps)
-      : planet;
+    return was && now ? mergePlanets({ base: was, mine: now, theirs: planet }, clashes) : planet;
   });
   return withPlanets(
     { ...mergeFields(versions), faction: theirs.faction, position: mergePosition(versions) },
@@ -203,18 +217,20 @@ export function withPlanets(system: StarSystem, before: Planet[], planets: Plane
   return { ...system, planets, faction: kept ? system.faction : first.faction };
 }
 
-/** `steps` are the ones that led from the base to this version of someone's own work. */
+/** What it comes to if someone keeps their work, and what of the other's it would replace. */
 export function mergeWork<T>(
   base: T,
   mine: T,
   theirs: T,
-  steps: HolderStep[],
-): T | StarSystem | Fleet {
+): { value: T | StarSystem | Fleet; clashes: Clash[] } {
+  const clashes: Clash[] = [];
+  let value: T | StarSystem | Fleet = mine;
   if (isSystem(base) && isSystem(mine) && isSystem(theirs)) {
-    return mergeSystems({ base, mine, theirs }, steps);
+    value = mergeSystems({ base, mine, theirs }, clashes);
+  } else if (isFleet(base) && isFleet(mine) && isFleet(theirs)) {
+    value = mergeFleets({ base, mine, theirs }, clashes);
   }
-  if (isFleet(base) && isFleet(mine) && isFleet(theirs)) return mergeFleets({ base, mine, theirs });
-  return mine;
+  return { value, clashes };
 }
 
 /** Whether there is work on a planet that the shared system no longer has. */

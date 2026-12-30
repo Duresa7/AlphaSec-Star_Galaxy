@@ -282,7 +282,12 @@ export type OpenBuilder =
       draft: PlanetDraft;
       editing?: Editing<PlanetDraft> & { systemId: string; planetId: string };
     }
-  | { kind: 'fleet'; draft: FleetDraft; editing?: Editing<FleetDraft> & { fleetId: string } };
+  | {
+      kind: 'fleet';
+      draft: FleetDraft;
+      /** `total` is how many ships there were with the list it started from. */
+      editing?: Editing<FleetDraft> & { fleetId: string; total: number };
+    };
 
 /** What a builder keeps about something that already exists. */
 export interface Editing<Draft> {
@@ -381,14 +386,29 @@ export interface GalaxyUIStore {
   dismissToast: () => void;
 }
 
+/** Who controls a planet and how much of it everybody holds. */
+export type Holding = Pick<Planet, 'faction' | 'factionControl'>;
+
+/** Something both changed that only one of them can have decided. */
+export type Clash =
+  | { about: 'holders'; planet: string; mine: Holding; theirs: Holding }
+  | { about: 'look'; planet: string }
+  | {
+      about: 'ships';
+      mine: Pick<Fleet, 'composition' | 'shipCount'>;
+      theirs: Pick<Fleet, 'composition' | 'shipCount'>;
+    };
+
 export interface MapConflict {
   kind: 'system' | 'fleet' | 'timeline';
   id: string;
   name: string;
   deleted: boolean;
   collision?: boolean;
-  /** Both changed the ship list, and only one list as a whole can be kept. */
-  shipsClash?: boolean;
+  /** What of the other's work would be replaced as a whole by keeping one's own. */
+  clashes?: Clash[];
+  /** It is new and its save got no answer. By now it is not there, and nobody can tell why. */
+  unsure?: boolean;
   savedCopy?: StarSystem | Fleet;
 }
 
@@ -450,6 +470,7 @@ export interface GalaxyDataStore {
     planetId: string,
     stats: PlanetStatsUpdate,
     contested?: boolean,
+    seen?: StarSystem,
   ) => void;
   /** Gives a faction this share of a planet, or takes it off the planet with none. */
   updatePlanetShare: (systemId: string, planetId: string, faction: Faction, share: number) => void;
@@ -467,7 +488,13 @@ export interface GalaxyDataStore {
   /** Shows a marker where it really is again. */
   cancelPositionPreview: (kind: 'system' | 'fleet', id: string) => void;
   updateFleetMarkerSize: (id: string, markerSize: number) => void;
-  updateFleetStats: (id: string, updates: FleetStatsUpdate, contested?: boolean) => void;
+  /** `seen` is the version this change was begun on, if someone else changed the same since. */
+  updateFleetStats: (
+    id: string,
+    updates: FleetStatsUpdate,
+    contested?: boolean,
+    seen?: Fleet,
+  ) => void;
   getFilteredSystems: () => StarSystem[];
   getFactionStats: () => Record<string, { planets: number; fleets: number; shipUnits: number }>;
   dirtySystemIds: Set<string>;

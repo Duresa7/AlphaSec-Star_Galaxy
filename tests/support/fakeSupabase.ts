@@ -7,7 +7,7 @@
 export type Row = Record<string, unknown>;
 export type Tables = Record<string, Row[]>;
 
-interface Answer {
+export interface Answer {
   status: number;
   body: unknown;
   headers?: Record<string, string>;
