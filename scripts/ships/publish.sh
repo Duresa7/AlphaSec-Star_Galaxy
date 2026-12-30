@@ -8,17 +8,15 @@ finished=(sith_dreadnought)
 for s in "${finished[@]}"; do
   cp ".cache/out/full/$s.glb" "$M/full/"
   cp ".cache/out/light/$s.glb" "$M/light/"
-done
-for s in republic_frigate thranta_corvette valor_cruiser terminus_destroyer interdictor_cruiser; do
-  cp ".cache/out/shape/$s.glb" "$M/shape/"
+  rm -f "$M"/{shape,earlier}/"$s.glb"
 done
 node stills.mjs
-python - "$M" <<'PY'
+"$(command -v python3 || command -v python)" - "$M" <<'PY'
 import json, os, struct, sys
 out = {}
 for stage in ("full", "light", "shape", "earlier"):
     folder = os.path.join(sys.argv[1], stage)
-    for name in sorted(os.listdir(folder)):
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
         data = open(os.path.join(folder, name), "rb").read()
         doc = json.loads(data[20 : 20 + struct.unpack("<I", data[12:16])[0]])
         tris = sum(doc["accessors"][p["indices"]]["count"] // 3 for m in doc["meshes"] for p in m["primitives"])

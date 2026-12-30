@@ -59,7 +59,7 @@ export function patchHull(
 ${painted ? '' : ATLAS_LIGHTS}
           // Starlight from below: the belly gets a little fill, so its plates still read.
           float under = max(-inverseTransformDirection(normal, viewMatrix).y, 0.0);
-          totalEmissiveRadiance += diffuseColor.rgb * vec3(0.92, 0.97, 1.06) * 0.15 * under;
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(0.96, 0.99, 1.04) * 0.1 * under;
           totalEmissiveRadiance += diffuseColor.rgb
             * (uEngineLight * pow(vGlow.x, 1.5) + uBayLight * vGlow.y * uBay);
         }`,

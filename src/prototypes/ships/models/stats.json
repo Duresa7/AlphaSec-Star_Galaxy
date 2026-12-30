@@ -1,11 +1,11 @@
 {
   "full/sith_dreadnought": {
-    "triangles": 117382,
-    "bytes": 3844648
+    "triangles": 115942,
+    "bytes": 3818416
   },
   "light/sith_dreadnought": {
-    "triangles": 23919,
-    "bytes": 923688
+    "triangles": 24364,
+    "bytes": 931748
   },
   "shape/interdictor_cruiser": {
     "triangles": 7718,

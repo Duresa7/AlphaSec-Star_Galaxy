@@ -239,34 +239,51 @@ def fork(s):
     face(s, a if newell(a)[2] > 0 else a[::-1], size=0.05, along=(1, 0, 0), busy=1.2)
 
 
+def chevron(w, front, back, sweep, nose=0.009, clip=0.012):
+    """Half of a bridge deck from above: a broad V with clipped ends and a square back."""
+    return [(0.0, front), (0.0, back), (w - clip, back), (w, back + clip), (w, front - sweep), (nose, front)]
+
+
+# height, half width, front, back and how far the front sides sweep aft: base first, then
+# the wide deck, the widest one with the horns, and three more set back on top
+DECKS = ((0.0930, 0.1055, 0.070, -0.330, -0.444, 0.046), (0.1055, 0.1165, 0.083, -0.332, -0.454, 0.060), (0.1165, 0.1285, 0.095, -0.340, -0.458, 0.066),
+         (0.1285, 0.1370, 0.068, -0.362, -0.450, 0.044), (0.1370, 0.1445, 0.053, -0.371, -0.446, 0.034), (0.1445, 0.1510, 0.036, -0.381, -0.440, 0.022))
+
+
 def bridge(s):
-    """Compact stepped command stack over the after end of the ridge."""
-    tiers = ((0.0940, 0.1070, 0.070, -0.334, -0.450, 0.5), (0.1070, 0.1200, 0.092, -0.350, -0.466, 1.0), (0.1200, 0.1310, 0.080, -0.362, -0.464, 1.0), (0.1310, 0.1410, 0.060, -0.374, -0.460, 1.0), (0.1410, 0.1490, 0.038, -0.388, -0.454, 1.0))
+    """Stepped command blocks over the after end of the ridge, flat sided and swept like an arrow."""
+    plans = [chevron(w, front, back, sweep) for _, _, w, front, back, sweep in DECKS]
     with s.mirrored():
-        for k, (z0, z1, w, y0, y1, win) in enumerate(tiers):
-            m = (y0 + y1) / 2 - 0.014
-            o = [(0.0, y0), (0.0, y1), (w * 0.80, y1), (w, m), (w * 0.46, y0 - 0.010)]
-            tilt = -0.045 if k else 0.0
-            t, b = edge(s, o, (z1, tilt, -0.02 * (k > 0)), (z0, 0.02, 0), lips=0.0030, inset=0.0050, windows=win, buttress=0.02, busy=0.6)
-            face(s, t, [((w * 0.42, y0), (w * 0.42, y1))], size=0.05, busy=1.1, hidden=[(-1, y0 - 0.02), (-1, y1 + 0.006), (w * 0.5, y1 + 0.006), (w * 0.62, m), (w * 0.3, y0 - 0.02)] if k < 4 else None)
+        for k, (z0, z1, w, front, back, sweep) in enumerate(DECKS):
+            heavy = 1 <= k <= 2
+            t, b = edge(s, plans[k], (z1, -0.02 if heavy else 0.0, 0), (z0, 0.0, 0), lips=0.0036 if heavy else 0.0022, inset=0.0085 if heavy else 0.0050, windows=1.0, buttress=0.024, busy=0.6)
+            roof = None
+            if k < 5:
+                roof = [(-1, plans[k + 1][0][1]), (-1, plans[k + 1][1][1])] + plans[k + 1][2:]
+            # seams follow the arrow: one down the middle of each side, the rest across it
+            face(s, t, [((w * 0.55, front), (w * 0.55, back)), ((w * 0.3, front - sweep * 0.3 - 0.012), (w, front - sweep - 0.012))], size=0.06, busy=0.7, hidden=roof)
             face(s, b, size=0.07, busy=0.3)
-        # horns trailing from the widest tier
-        h = [(0.074, -0.452), (0.077, -0.492), (0.083, -0.490), (0.090, -0.440)]
-        t, b = edge(s, h, (0.1175, -0.03, 0), (0.1095, 0.0, 0), lips=0.0018, inset=0.0026, open_edges=(3,), windows=0, buttress=1, busy=0.4)
-        face(s, t, size=0.05, busy=0.4)
-        face(s, b, size=0.05, busy=0.2)
-        s.lamp((0.080, -0.4920, 0.1130), up=(0, -1, 0), kind="nav", size=0.0014)
-        s.mast((0.026, -0.440, 0.1470), 0.030)
-        s.mast((0.030, -0.436, 0.1470), 0.018)
-        s.ballgun((0.046, -0.404, 0.1390), s=0.6)
-    # command deck glazing across the front of the top two tiers
-    for z, w, y in ((0.1452, 0.016, -0.3868), (0.1362, 0.026, -0.3728)):
-        for k in range(9):
-            x = (k - 4) * w / 4.5
-            lightbar(s, (x, y - abs(x) * 0.36 + 0.0012, z), (1, -math.copysign(0.36, x) if x else 0, 0), (0, 0, 1), w / 6.2, 0.0022, 0)
-    s.dome((0, -0.424, 0.1492), 0.0085, n=16 if s.full else 8, m=5 if s.full else 2, tiles="METAL", tint=0.95)
-    s.dish((0.016, -0.446, 0.1490), 0.0062, aim=(0.3, -0.5, 0.7))
-    s.dish((-0.018, -0.440, 0.1490), 0.0048, aim=(-0.5, 0.2, 0.7))
+        # long horns trailing aft and outboard from the widest deck
+        h = [(0.068, -0.452), (0.0870, -0.522), (0.0948, -0.519), (0.0950, -0.440)]
+        t, b = edge(s, h, (0.1275, -0.02, 0), (0.1180, 0.0, 0), lips=0.0026, inset=0.0036, open_edges=(3,), windows=1.0, buttress=0.03, busy=0.5)
+        face(s, t, [((0.0815, -0.440), (0.0910, -0.521))], size=0.05, busy=0.3)
+        face(s, b, size=0.06, busy=0.2)
+        s.lamp((0.0910, -0.5220, 0.1218), up=(0, -1, 0), kind="nav", size=0.0014)
+        s.mast((0.020, -0.430, 0.1506), 0.024)
+        s.mast((0.024, -0.427, 0.1506), 0.014)
+        s.ballgun((0.078, -0.432, 0.1272), s=0.6)
+        # command deck glazing across both swept fronts
+        for z0, z1, w, front, back, sweep in DECKS[3:5]:
+            a, b = V(0.009, front, 0), V(w, front - sweep, 0)
+            d = unit(b - a)
+            out = V(-d[1], d[0], 0)
+            for k in range(6):
+                p = a + (b - a) * (k + 0.5) / 6.4 - out * 0.0024
+                lightbar(s, (p[0], p[1], (z0 + z1) / 2), d, (0, 0, 1), math.dist(a, b) / 7.6, 0.0018, 0)
+    # sensor block on the roof, squared off like the decks below it
+    s.box((0, -0.418, 0.1508), (0.030, 0.022, 0.0030), SECOND, taper=0.12)
+    s.box((0, -0.420, 0.1537), (0.017, 0.013, 0.0022), SECOND, taper=0.15)
+    s.dish((0.012, -0.433, 0.1508), 0.0048, aim=(0.3, -0.5, 0.7))
 
 
 def drive(s):
