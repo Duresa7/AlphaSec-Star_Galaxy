@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clock, noiseTexture } from './clock';
+import { noiseTexture, type ShipTime } from './clock';
 import type { FlameLook } from './looks';
 
 export interface EnginePoint {
@@ -229,7 +229,12 @@ const FRAGMENT = /* glsl */ `
 
 const box = new THREE.BoxGeometry(2, 2, 1);
 
-export function createFlames(engines: EnginePoint[], look: FlameLook, steps: number) {
+export function createFlames(
+  engines: EnginePoint[],
+  look: FlameLook,
+  steps: number,
+  time: ShipTime,
+) {
   const geometry = new THREE.InstancedBufferGeometry();
   geometry.index = box.index;
   geometry.setAttribute('position', box.getAttribute('position'));
@@ -259,9 +264,9 @@ export function createFlames(engines: EnginePoint[], look: FlameLook, steps: num
     blendDstAlpha: THREE.OneFactor,
     uniforms: {
       uNoise: { value: noiseTexture() },
-      uTime: clock.uTime,
-      uMotion: clock.motion,
-      uFlow: clock.uFlow,
+      uTime: time.uTime,
+      uMotion: time.uMotion,
+      uFlow: time.uFlow,
       uFlicker: { value: look.flicker },
       uWide: { value: wide },
       uFill: { value: look.fill },
@@ -316,5 +321,6 @@ export function createFlames(engines: EnginePoint[], look: FlameLook, steps: num
   mesh.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
   mesh.renderOrder = 3;
   mesh.name = 'live_flames';
+  mesh.raycast = () => {}; // light cannot be clicked
   return mesh;
 }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clock, wobble } from './clock';
+import { clock, createShipTime, wobble } from './clock';
 import { createFlames, type EnginePoint } from './flames';
 import { createLamps, type LampPoint, type LampType } from './lamps';
 import { lookFor } from './looks';
@@ -48,7 +48,12 @@ function readPoints(scene: THREE.Object3D): Points {
 }
 
 /** Brings any exported ship to life. It needs nothing beyond what is in the file. */
-export function createLiveShip(scene: THREE.Object3D, quality: 'full' | 'light'): LiveShip {
+export function createLiveShip(
+  scene: THREE.Object3D,
+  quality: 'full' | 'light',
+  moment = 0,
+): LiveShip {
+  const time = createShipTime(moment);
   scene.updateMatrixWorld(true);
   const object = new THREE.Group();
   let ship: THREE.Object3D | undefined;
@@ -85,36 +90,36 @@ export function createLiveShip(scene: THREE.Object3D, quality: 'full' | 'light')
       geometry.deleteAttribute('uv1');
     }
     let material: THREE.Material = source;
-    if (source.name === 'hull') material = patchHull(source, uniforms, false);
-    else if (source.name === 'plates') {
-      material = patchHull(source, uniforms, true);
+    if (source.name === 'hull') material = patchHull(source, uniforms, time, false);
+    else if (source.name === 'plates' || source.name === 'accent') {
+      material = patchHull(source, uniforms, time, true);
       for (const map of [source.map, source.normalMap]) if (map) map.anisotropy = 8;
-    } else if (source.name === 'windows') material = createWindowMaterial(uniforms);
+    } else if (source.name === 'windows') material = createWindowMaterial(uniforms, time, look);
     else if (source.name === 'engine_glow') material = throat = source.clone();
     if (material !== source) owned.push(material);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = source.name;
     mesh.matrixAutoUpdate = false;
     // Armour first: it hides most of the machinery, which then costs nothing.
-    if (source.name === 'plates') mesh.renderOrder = -1;
+    if (source.name === 'plates' || source.name === 'accent') mesh.renderOrder = -1;
     mesh.matrix.copy(node.matrixWorld);
     object.add(mesh);
     if (source.name === 'exhaust') still.push(mesh);
   });
 
   if (points.engines.length) {
-    const flames = createFlames(points.engines, look.flame, quality === 'full' ? 18 : 9);
+    const flames = createFlames(points.engines, look.flame, quality === 'full' ? 18 : 9, time);
     live.push(flames);
     owned.push(flames.geometry, flames.material as THREE.Material);
   }
   if (points.lamps.length || points.engines.length) {
-    const lamps = createLamps(points.lamps, points.engines, look);
+    const lamps = createLamps(points.lamps, points.engines, look, time);
     live.push(lamps);
     owned.push(lamps.geometry, lamps.material as THREE.Material);
   }
   if (live.length) object.add(...live);
 
-  const seed = points.engines.length + points.lamps.length * 0.37;
+  const seed = moment + points.engines.length + points.lamps.length * 0.37;
   const glow = throat?.emissiveIntensity ?? 1;
   let on = true;
   const setEffects = (value: boolean) => {
@@ -125,12 +130,13 @@ export function createLiveShip(scene: THREE.Object3D, quality: 'full' | 'light')
     for (const part of still) part.visible = !value || !points.engines.length;
   };
   setEffects(true);
+  time.update();
 
   return {
     object,
     setEffects,
     update() {
-      const t = clock.time;
+      const t = time.update();
       const flicker = on ? wobble(t, seed, look.flame.flicker) : 1;
       uniforms.uEngineLight.value.copy(body).multiplyScalar(flicker);
       if (throat) throat.emissiveIntensity = glow * (on ? 0.35 * flicker : 1);

@@ -9,6 +9,7 @@ import {
 } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
+import { LiveShip } from '@/components/three/liveShip/LiveShip';
 import { ProceduralSkybox } from '@/components/three/ProceduralSkybox';
 import {
   AMBIENT_LIGHT,
@@ -17,7 +18,6 @@ import {
   HEMISPHERE_LIGHT,
   POINT_LIGHTS,
 } from '@/config/lightingConfig';
-import { EffectClock, LiveShipModel } from './LiveShipModel';
 import { LoadBoundary } from './LoadBoundary';
 import { PROPOSED_LIGHTING } from './proposedLighting';
 import type { SharedView } from './sharedView';
@@ -165,7 +165,6 @@ export function ShipStage({
             flipflops={3}
           />
         )}
-        {typeof ship !== 'string' && <EffectClock still={still} />}
         <ProceduralSkybox />
         <LoadBoundary key={url}>
           <Suspense fallback={null}>
@@ -173,7 +172,7 @@ export function ShipStage({
               {typeof ship === 'string' ? (
                 <CurrentModel url={url} />
               ) : (
-                <LiveShipModel key={url} url={url} quality={version} effects={effects} />
+                <LiveShip model={url} version={version} effects={effects} />
               )}
             </group>
             {escorts &&
@@ -185,7 +184,7 @@ export function ShipStage({
                   scale={SHIP_SCALE * 0.4}
                   rotation={SHIP_ROTATION}
                 >
-                  <LiveShipModel url={ship.files.light.url} quality="light" effects={effects} />
+                  <LiveShip model={ship.files.light.url} version="light" effects={effects} />
                 </group>
               ))}
           </Suspense>

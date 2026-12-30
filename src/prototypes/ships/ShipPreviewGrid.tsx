@@ -1,7 +1,7 @@
 import { Suspense, useLayoutEffect, useRef, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { Environment, OrbitControls } from '@react-three/drei';
-import { EffectClock, LiveShipModel } from './LiveShipModel';
+import { LiveShip } from '@/components/three/liveShip/LiveShip';
 import { LoadBoundary } from './LoadBoundary';
 import { REVIEW_SHIPS, STAGE_NOTE, type ReviewShip } from './ships';
 import { useOnScreen, useStillLights } from './useStageState';
@@ -53,7 +53,6 @@ function LivePreview({
         className="fleet-ship-preview-canvas"
         gl={{ alpha: true, antialias: true }}
       >
-        <EffectClock still={false} />
         <ambientLight intensity={0.6} />
         <directionalLight position={[5, 5, 5]} intensity={1.2} color="#ffffff" />
         <pointLight position={[-3, 2, -3]} intensity={0.4} color="#4DD0E1" />
@@ -65,7 +64,7 @@ function LivePreview({
         <LoadBoundary key={ship.id}>
           <Suspense fallback={null}>
             <group scale={2} rotation={[0, -Math.PI / 5, 0]}>
-              <LiveShipModel url={ship.files.light.url} quality="light" effects={effects} />
+              <LiveShip model={ship.files.light.url} version="light" effects={effects} />
             </group>
             <FirstFrame onDrawn={() => setDrawn(ship.id)} />
             <OrbitControls

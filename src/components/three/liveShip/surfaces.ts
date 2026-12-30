@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { clock } from './clock';
+import type { ShipTime } from './clock';
+import type { ShipLook } from './looks';
 
 export interface SurfaceUniforms {
   uEngineLight: { value: THREE.Color };
@@ -27,11 +28,15 @@ const ATLAS_LIGHTS = /* glsl */ `
 export function patchHull(
   material: THREE.MeshStandardMaterial,
   uniforms: SurfaceUniforms,
+  time: ShipTime,
   painted: boolean,
 ) {
   const own = material.clone();
   own.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms, { uTime: clock.uTime, uMotion: clock.motion });
+    Object.assign(shader.uniforms, uniforms, {
+      uTime: time.uTime,
+      uMotion: time.uMotion,
+    });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 aGlow;\nvarying vec2 vGlow;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = aGlow;');
@@ -52,6 +57,9 @@ export function patchHull(
         /* glsl */ `#include <emissivemap_fragment>
         {
 ${painted ? '' : ATLAS_LIGHTS}
+          // Starlight from below: the belly gets a little fill, so its plates still read.
+          float under = max(-inverseTransformDirection(normal, viewMatrix).y, 0.0);
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(0.92, 0.97, 1.06) * 0.15 * under;
           totalEmissiveRadiance += diffuseColor.rgb
             * (uEngineLight * pow(vGlow.x, 1.5) + uBayLight * vGlow.y * uBay);
         }`,
@@ -71,6 +79,8 @@ const WINDOW_VERTEX = /* glsl */ `
   uniform float uTime;
   uniform float uMotion;
   uniform float uLive;
+  uniform vec4 uRooms; // shortest shift, extra, share that keep their state, drift
+  uniform float uLantern;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 
@@ -88,15 +98,16 @@ const WINDOW_VERTEX = /* glsl */ `
     if (strip) power = 1.25;
     if (live > 0.0 && !strip) {
       // Every pane has its own long shift. When it ends, a few rooms change state.
-      float shift = 38.0 + 97.0 * hash(vec2(seed, 2.0));
+      float shift = uRooms.x + uRooms.y * hash(vec2(seed, 2.0));
       float clockAt = uTime / shift + hash(vec2(seed, 3.0));
       float now = floor(clockAt);
       float in_ = smoothstep(0.0, 0.9 / shift, fract(clockAt));
-      float keep = 0.90;
+      float keep = uRooms.z;
       float a = hash(vec2(seed, now)) < keep ? power : (lit > 0.5 ? 0.03 : 0.6);
       float b = hash(vec2(seed, now - 1.0)) < keep ? power : (lit > 0.5 ? 0.03 : 0.6);
       power = mix(b, a, in_);
-      power *= 1.0 + 0.10 * sin(uTime * (0.09 + 0.4 * hash(vec2(seed, 4.0))) + seed * 60.0);
+      power *= 1.0 + uRooms.w * sin(uTime * (0.09 + 0.4 * hash(vec2(seed, 4.0))) + seed * 60.0);
+      power *= 1.0 - uLantern * (0.13 + 0.08 * sin(uTime * 6.1 + seed * 71.0) + 0.05 * sin(uTime * 11.3 + seed * 29.0));
       // One pane in a couple of hundred has a tired lamp.
       float bad = step(0.995, hash(vec2(seed, 5.0)));
       power *= 1.0 - bad * 0.7 * step(0.6, fract(sin(floor(uTime * 7.0) * 12.9 + seed) * 4375.5));
@@ -154,10 +165,16 @@ const WINDOW_FRAGMENT = /* glsl */ `
   }
 `;
 
-export function createWindowMaterial(uniforms: SurfaceUniforms) {
+export function createWindowMaterial(uniforms: SurfaceUniforms, time: ShipTime, look: ShipLook) {
   return new THREE.ShaderMaterial({
     vertexShader: WINDOW_VERTEX,
     fragmentShader: WINDOW_FRAGMENT,
-    uniforms: { uTime: clock.uTime, uMotion: clock.motion, uLive: uniforms.uLive },
+    uniforms: {
+      uTime: time.uTime,
+      uMotion: time.uMotion,
+      uLive: uniforms.uLive,
+      uRooms: { value: new THREE.Vector4(...look.rhythm.rooms) },
+      uLantern: { value: look.rhythm.lantern },
+    },
   });
 }

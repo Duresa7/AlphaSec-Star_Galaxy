@@ -1,28 +1,47 @@
 import * as THREE from 'three';
 
-/**
- * One clock for every ship on the page. Shaders read these shared uniforms, so a
- * frame costs a handful of number writes however many lamps and flames there are.
- */
+/** One clock for every ship on the page, however many ships and canvases there are. */
 export const clock = {
   time: 0,
   /** 1 while animating, 0 for reduced motion: everything stays lit but holds still. */
   motion: { value: 1 },
-  uTime: { value: 0 },
-  /** Scroll offsets into the repeating noise, at speeds that never line up again. */
-  uFlow: { value: new THREE.Vector4() },
-  /** Half the drawing height in device pixels, used to keep small lamps steady. */
-  uHalfHeight: { value: 540 },
 };
 
 export function advanceClock(delta: number, reducedMotion: boolean) {
   clock.motion.value = reducedMotion ? 0 : 1;
   // A hidden tab or a stall must not make the next frame jump.
   if (!reducedMotion) clock.time += Math.min(delta, 0.1);
-  const t = clock.time;
-  clock.uTime.value = t;
-  clock.uFlow.value.set((t * 1.13) % 1, (t * 1.871) % 1, (t * 0.2713) % 1, (t * 0.0619) % 1);
 }
+
+let lastFrame = 0;
+
+/** Moves the clock with the page. Every ship calls it; only the first call in a frame counts. */
+export function followPageTime(reducedMotion: boolean) {
+  const now = Number(document.timeline.currentTime ?? performance.now());
+  if (now === lastFrame) return;
+  advanceClock((now - lastFrame) / 1000, reducedMotion);
+  lastFrame = now;
+}
+
+/** One ship's own view of the clock. Shaders read these few numbers and do the rest. */
+export function createShipTime(moment: number) {
+  const uTime = { value: moment };
+  // Scroll offsets into the repeating noise, at speeds that never line up again.
+  const uFlow = { value: new THREE.Vector4() };
+  return {
+    uTime,
+    uFlow,
+    uMotion: clock.motion,
+    update() {
+      const t = clock.time + moment;
+      uTime.value = t;
+      uFlow.value.set((t * 1.13) % 1, (t * 1.871) % 1, (t * 0.2713) % 1, (t * 0.0619) % 1);
+      return t;
+    },
+  };
+}
+
+export type ShipTime = ReturnType<typeof createShipTime>;
 
 /** Slow uneven wobble around 1. The frequencies share no common period. */
 export function wobble(t: number, seed: number, amount: number) {

@@ -30,7 +30,29 @@ export interface ShipLook {
   flame: FlameLook;
   beacon: Colour;
   marker: Colour;
+  rhythm: Rhythm;
 }
+
+type Four = [number, number, number, number];
+
+/** How a ship's lights behave over time, so no two classes blink alike. Seconds. */
+export interface Rhythm {
+  /** Shortest period, extra at random, rise and fall of one swell. */
+  beacon: Four;
+  /** Shortest period, extra at random, gap to a second flash (0 for none), fall. */
+  strobe: Four;
+  /** Shortest shift of a room, extra, share of rooms that stay as they are, drift. */
+  rooms: Four;
+  /** 0 is electric light, 1 is an open flame. */
+  lantern: number;
+}
+
+const STEADY: Rhythm = {
+  beacon: [2.9, 4.3, 0.16, 0.55],
+  strobe: [5.3, 6.1, 0.24, 0.09],
+  rooms: [38, 97, 0.9, 0.1],
+  lantern: 0,
+};
 
 const CLEAN = {
   width: 0.8,
@@ -53,6 +75,13 @@ const SITH_LAMPS = { beacon: [1, 0.06, 0.03], marker: [0.75, 0.86, 1] } satisfie
 
 const HAMMERHEAD: ShipLook = {
   ...REPUBLIC_LAMPS,
+  // Slow, soft swells: an old hull with warm lamps.
+  rhythm: {
+    ...STEADY,
+    beacon: [4.2, 1.8, 0.7, 1.1],
+    strobe: [7.5, 3, 0, 0.16],
+    rooms: [45, 80, 0.88, 0.08],
+  },
   // Pale yellow discs and slots with a short, soft cream exhaust.
   flame: {
     ...CLEAN,
@@ -71,6 +100,12 @@ const HAMMERHEAD: ShipLook = {
 export const LOOKS: Record<string, ShipLook> = {
   republic_frigate: HAMMERHEAD,
   thranta_corvette: {
+    rhythm: {
+      ...STEADY,
+      beacon: [2.1, 1.1, 0.06, 0.22],
+      strobe: [3.1, 1.7, 0.16, 0.05],
+      rooms: [24, 50, 0.86, 0.12],
+    },
     ...REPUBLIC_LAMPS,
     // Cream rings round dark centres, running to yellow-white as the gas closes up.
     flame: {
@@ -84,6 +119,12 @@ export const LOOKS: Record<string, ShipLook> = {
     },
   },
   valor_cruiser: {
+    rhythm: {
+      ...STEADY,
+      beacon: [5.5, 2.5, 1.2, 1.5],
+      strobe: [8, 4, 0.3, 0.1],
+      rooms: [80, 160, 0.95, 0.05],
+    },
     ...REPUBLIC_LAMPS,
     // Warm yellow cores, amber rims and a short golden bloom.
     flame: {
@@ -99,6 +140,7 @@ export const LOOKS: Record<string, ShipLook> = {
     },
   },
   sith_dreadnought: {
+    rhythm: STEADY,
     ...SITH_LAMPS,
     // White with a pale blue falloff, filling the triangular mouths.
     flame: {
@@ -116,6 +158,12 @@ export const LOOKS: Record<string, ShipLook> = {
     },
   },
   terminus_destroyer: {
+    rhythm: {
+      ...STEADY,
+      beacon: [6, 5, 0.04, 0.14],
+      strobe: [9, 8, 0, 0.05],
+      rooms: [60, 140, 0.93, 0.06],
+    },
     ...SITH_LAMPS,
     // Bright white centres with short, tight blue halos.
     flame: {
@@ -129,6 +177,12 @@ export const LOOKS: Record<string, ShipLook> = {
     },
   },
   interdictor_cruiser: {
+    rhythm: {
+      ...STEADY,
+      beacon: [7, 3, 2.2, 2.6],
+      strobe: [12, 9, 0, 0.3],
+      rooms: [90, 150, 0.94, 0.14],
+    },
     ...SITH_LAMPS,
     // Almost white discs with a compact cool halo.
     flame: {
@@ -143,19 +197,26 @@ export const LOOKS: Record<string, ShipLook> = {
     },
   },
   hutt_cartel_cruiser: {
+    rhythm: {
+      ...STEADY,
+      beacon: [3.4, 5.2, 0.9, 0.7],
+      strobe: [8, 9, 0, 0.4],
+      rooms: [18, 60, 0.8, 0.16],
+      lantern: 1,
+    },
     beacon: [1, 0.42, 0.05],
     marker: [1, 0.7, 0.3],
-    // Amber fire with a soft green-gold edge.
+    // A rich, rolling green-gold fire.
     flame: {
       ...CLEAN,
-      core: [1, 0.9, 0.55],
-      body: [0.9, 0.6, 0.12],
-      edge: [0.34, 0.42, 0.06],
-      length: 4.4,
-      spread: 0.08,
-      turbulence: 0.8,
+      core: [1, 0.96, 0.62],
+      body: [0.74, 0.76, 0.15],
+      edge: [0.18, 0.46, 0.07],
+      length: 4.6,
+      spread: 0.09,
+      turbulence: 0.85,
       knots: 0,
-      flicker: 0.14,
+      flicker: 0.13,
     },
   },
 };

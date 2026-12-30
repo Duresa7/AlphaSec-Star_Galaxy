@@ -9,8 +9,8 @@ import {
   DIRECTIONAL_LIGHT,
   HEMISPHERE_LIGHT,
 } from '/src/config/lightingConfig.ts';
-import { advanceClock, clock } from '/src/prototypes/ships/effects/clock.ts';
-import { createLiveShip } from '/src/prototypes/ships/effects/liveShip.ts';
+import { advanceClock, clock } from '/src/components/three/liveShip/clock.ts';
+import { createLiveShip } from '/src/components/three/liveShip/createLiveShip.ts';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -67,7 +67,6 @@ globalThis.frame = async (v) => {
     .add(target);
   cam.lookAt(target);
   clock.time = v.time ?? 3;
-  clock.uHalfHeight.value = h / 2;
   advanceClock(0, false);
   ship.update();
   renderer.render(scene, cam);
@@ -121,7 +120,6 @@ globalThis.measure = async (v, seconds) => {
     live.push(ship);
   }
   renderer.setSize(v.w ?? 1920, v.h ?? 1080);
-  clock.uHalfHeight.value = (v.h ?? 1080) / 2;
   const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.004, 50);
   const az = THREE.MathUtils.degToRad(v.az ?? -21);
   const el = THREE.MathUtils.degToRad(v.el ?? 19);
@@ -221,7 +219,6 @@ globalThis.card = async (url) => {
   cam.position.set(1.5, 0.9, 2.2);
   cam.lookAt(0, 0, 0);
   clock.time = 3;
-  clock.uHalfHeight.value = 158;
   advanceClock(0, false);
   ship.update();
   own.render(stage, cam);

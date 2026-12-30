@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clock } from './clock';
+import type { ShipTime } from './clock';
 import { outletSpots, type EnginePoint } from './flames';
 import type { ShipLook } from './looks';
 
@@ -24,6 +24,9 @@ const VERTEX = /* glsl */ `
   uniform float uTime;
   uniform float uMotion;
   uniform float uHalfHeight;
+  uniform vec4 uBeacon; // period, extra period, rise, fall
+  uniform vec4 uStrobe; // period, extra period, gap to the second flash or 0, fall
+  uniform float uLantern;
   varying vec2 vQuad;
   varying vec3 vColor;
   flat varying float vMode;
@@ -38,17 +41,21 @@ const VERTEX = /* glsl */ `
   float level(float rhythm, float seed) {
     float t = uTime;
     float drift = 0.5 + 0.5 * sin(t * (0.17 + 0.31 * seed) + seed * 50.0);
-    if (rhythm < 0.5) return mix(0.80, 0.68 + 0.24 * drift, uMotion);
+    // An open flame gutters: three quick waves that never line up.
+    float gutter = 1.0 - uLantern * uMotion * (0.20 + 0.10 * sin(t * 7.3 + seed * 91.0)
+                 + 0.07 * sin(t * 12.7 + seed * 37.0) + 0.06 * sin(t * 19.1 + seed * 13.0));
+    if (rhythm < 0.5) return mix(0.80, 0.68 + 0.24 * drift, uMotion) * gutter;
     if (rhythm < 1.5) return mix(0.90, 0.78 + 0.22 * drift, uMotion);
     if (rhythm < 2.5) {
-      float period = 2.9 + 4.3 * hash(seed + 0.31);
+      float period = uBeacon.x + uBeacon.y * hash(seed + 0.31);
       float at = fract(t / period + seed) * period;
-      return mix(0.60, 0.05 + 0.95 * flash(at, 0.16, 0.55), uMotion);
+      return mix(0.60, 0.05 + 0.95 * flash(at, uBeacon.z, uBeacon.w), uMotion);
     }
     if (rhythm < 3.5) {
-      float period = 5.3 + 6.1 * hash(seed + 0.77);
+      float period = uStrobe.x + uStrobe.y * hash(seed + 0.77);
       float at = fract(t / period + seed) * period;
-      return mix(0.45, max(flash(at, 0.03, 0.09), 0.75 * flash(at - 0.24, 0.03, 0.12)), uMotion);
+      float second = uStrobe.z > 0.0 ? 0.75 * flash(at - uStrobe.z, 0.03, uStrobe.w * 1.33) : 0.0;
+      return mix(0.45, max(flash(at, 0.03, uStrobe.w), second), uMotion);
     }
     // Guide lamps: a slow swell travels along the sill.
     float swell = pow(0.5 + 0.5 * sin(t * 1.1 - seed * 6.2831853), 4.0);
@@ -117,7 +124,12 @@ const FRAGMENT = /* glsl */ `
   }
 `;
 
-export function createLamps(lamps: LampPoint[], engines: EnginePoint[], look: ShipLook) {
+export function createLamps(
+  lamps: LampPoint[],
+  engines: EnginePoint[],
+  look: ShipLook,
+  time: ShipTime,
+) {
   const rows: number[][] = [];
   const guides = lamps.filter((lamp) => lamp.type === 'guide').length;
   let guide = 0;
@@ -179,6 +191,8 @@ export function createLamps(lamps: LampPoint[], engines: EnginePoint[], look: Sh
   geometry.setAttribute('aData', column(9, 4));
   geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 0.8);
 
+  const uHalfHeight = { value: 540 };
+  const viewport = new THREE.Vector4();
   const mesh = new THREE.Mesh(
     geometry,
     new THREE.ShaderMaterial({
@@ -195,13 +209,21 @@ export function createLamps(lamps: LampPoint[], engines: EnginePoint[], look: Sh
       blendSrcAlpha: THREE.ZeroFactor,
       blendDstAlpha: THREE.OneFactor,
       uniforms: {
-        uTime: clock.uTime,
-        uMotion: clock.motion,
-        uHalfHeight: clock.uHalfHeight,
+        uTime: time.uTime,
+        uMotion: time.uMotion,
+        uHalfHeight,
+        uBeacon: { value: new THREE.Vector4(...look.rhythm.beacon) },
+        uStrobe: { value: new THREE.Vector4(...look.rhythm.strobe) },
+        uLantern: { value: look.rhythm.lantern },
       },
     }),
   );
   mesh.renderOrder = 4;
   mesh.name = 'live_lamps';
+  mesh.raycast = () => {};
+  // Half the drawing height in device pixels keeps small lamps steady in any canvas.
+  mesh.onBeforeRender = (renderer) => {
+    uHalfHeight.value = renderer.getCurrentViewport(viewport).w / 2;
+  };
   return mesh;
 }

@@ -57,7 +57,7 @@ Set `BLENDER` if Blender is installed somewhere else. Paint colours are in `SCHE
 - `render.mjs` expects the app's night sky map at `.cache/night.hdr`. Download it from the address in
   `node_modules/@react-three/drei/helpers/environment-assets.js`.
 - Engines, lamps and hangar bays are exported as named points (`engine_01`, `light_nav_01`, `bay_01`).
-  `src/prototypes/ships/effects` attaches the live flames and lights to them, so the effects work on
-  any ship built here. Flame colours are in `effects/looks.ts`.
+  `src/components/three/liveShip` attaches the live flames and lights to them, so the effects work on
+  any ship built here. Flame colours are in `looks.ts` there.
 - An engine outlet is a point, line or triangle grown by a rounding, which gives round, slot and
   triangular nozzles. `hole` adds the dark centre of a ring drive.
