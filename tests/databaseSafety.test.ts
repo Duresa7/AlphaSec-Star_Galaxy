@@ -87,6 +87,42 @@ it('blocks standalone faction deletes and transfers only the removed faction and
   await expect(db.query("update custom_fleets set faction='former'")).rejects.toThrow();
 });
 
+it.each([
+  [
+    { gone1: null, neutral: 35, other: 65 },
+    { neutral: 35, other: 65 },
+  ],
+  [
+    { gone1: 25, neutral: null, other: 75 },
+    { neutral: 25, other: 75 },
+  ],
+  [
+    { gone1: null, neutral: null, other: 100 },
+    { neutral: 0, other: 100 },
+  ],
+  [
+    { gone1: '25', neutral: '10', other: 65 },
+    { neutral: 35, other: 65 },
+  ],
+])('hands over only what is there when shares are odd (%j)', async (before, after) => {
+  await db.exec(`
+    begin;
+    insert into custom_factions(id,label,marker_color,bar_color) values
+      ('gone1','Gone','red','red'),('other','Other','red','red');
+  `);
+  try {
+    await db.query("insert into custom_systems(id,name,planets) values ('odd','Odd',$1)", [
+      JSON.stringify([{ faction: 'neutral', factionControl: before }]),
+    ]);
+    await db.query("select delete_faction_and_reassign('gone1')");
+    expect((await db.query("select planets from custom_systems where id='odd'")).rows).toEqual([
+      { planets: [{ faction: 'neutral', factionControl: after }] },
+    ]);
+  } finally {
+    await db.exec('rollback');
+  }
+});
+
 it('accepts a built-in faction whose row was missing before the migration', async () => {
   await db.exec(
     "begin; insert into custom_fleets(id,name,faction) values ('new','New','contested')",

@@ -94,7 +94,7 @@ begin
           then jsonb_build_object('factionControl',
             ((planet->'factionControl') - p_id) || jsonb_build_object('neutral',
               coalesce((planet->'factionControl'->>'neutral')::numeric, 0)
-              + (planet->'factionControl'->>p_id)::numeric))
+              + coalesce((planet->'factionControl'->>p_id)::numeric, 0)))
           else '{}'::jsonb end end
         order by ord)
       from jsonb_array_elements(s.planets) with ordinality as p(planet, ord)
