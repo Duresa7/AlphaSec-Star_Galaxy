@@ -731,9 +731,12 @@
   overflow-wrap: anywhere;
 }
 
+/* A question names what would be replaced, so none of it may be cut off. */
 .con-commit[data-tone='bad'] p,
 .con-commit[data-tone='warn'] p {
-  -webkit-line-clamp: 5;
+  display: block;
+  max-height: min(38vh, 260px);
+  overflow-y: auto;
 }
 
 .con-commit b {
