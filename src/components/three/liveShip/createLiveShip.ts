@@ -71,6 +71,7 @@ export function createLiveShip(
     uBayLight: { value: bay.multiplyScalar(1.5) },
     uBay: { value: 1 },
     uLive: { value: 1 },
+    uBelly: { value: look.belly ?? 0.1 },
   };
 
   const owned: { dispose: () => void }[] = [];

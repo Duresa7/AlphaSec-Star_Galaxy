@@ -4,8 +4,8 @@
     "bytes": 5011160
   },
   "full/interdictor_cruiser": {
-    "triangles": 93392,
-    "bytes": 3707524
+    "triangles": 82685,
+    "bytes": 3461732
   },
   "full/republic_frigate": {
     "triangles": 86126,
@@ -32,8 +32,8 @@
     "bytes": 977900
   },
   "light/interdictor_cruiser": {
-    "triangles": 16839,
-    "bytes": 776140
+    "triangles": 15874,
+    "bytes": 751128
   },
   "light/republic_frigate": {
     "triangles": 22592,

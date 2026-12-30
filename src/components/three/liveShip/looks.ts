@@ -31,6 +31,8 @@ export interface ShipLook {
   beacon: Colour;
   marker: Colour;
   rhythm: Rhythm;
+  /** How much the underside is lifted out of the dark. 0.1 unless given. */
+  belly?: number;
 }
 
 type Four = [number, number, number, number];
@@ -177,6 +179,7 @@ export const LOOKS: Record<string, ShipLook> = {
     },
   },
   interdictor_cruiser: {
+    belly: 0.142,
     rhythm: {
       ...STEADY,
       beacon: [7, 3, 2.2, 2.6],

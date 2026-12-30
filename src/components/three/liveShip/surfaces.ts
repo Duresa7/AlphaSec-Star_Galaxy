@@ -7,6 +7,8 @@ export interface SurfaceUniforms {
   uBayLight: { value: THREE.Color };
   uBay: { value: number };
   uLive: { value: number };
+  /** Starlight from below, so the plates of the belly still read. */
+  uBelly: { value: number };
 }
 
 const ATLAS_LIGHTS = /* glsl */ `
@@ -49,6 +51,7 @@ export function patchHull(
         uniform vec3 uBayLight;
         uniform float uBay;
         uniform float uLive;
+        uniform float uBelly;
         uniform float uTime;
         uniform float uMotion;`,
       )
@@ -59,7 +62,7 @@ export function patchHull(
 ${painted ? '' : ATLAS_LIGHTS}
           // Starlight from below: the belly gets a little fill, so its plates still read.
           float under = max(-inverseTransformDirection(normal, viewMatrix).y, 0.0);
-          totalEmissiveRadiance += diffuseColor.rgb * vec3(0.96, 0.99, 1.04) * 0.1 * under;
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(0.96, 0.99, 1.04) * uBelly * under;
           totalEmissiveRadiance += diffuseColor.rgb
             * (uEngineLight * pow(vGlow.x, 1.5) + uBayLight * vGlow.y * uBay);
         }`,
