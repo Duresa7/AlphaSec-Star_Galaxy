@@ -20,44 +20,83 @@ import { stayInTouch } from './connection';
 import { refetch, stopFetching, type MarkerKind } from './refetch';
 
 const FACTION_REFRESH_MS = 300;
+/** Live messages that come faster than this are shown together. */
+const TOGETHER_MS = 100;
 
 // The changed row is applied straight from the realtime payload rather than refetched. A full
 // reload costs ~247kB per save per connected client, the pattern most likely to burn through the
 // free tier. Only a message that does not hold the whole row fetches it, and that row alone.
 function onSystemChange(payload: RealtimePostgresChangesPayload<DbSystem>) {
-  if (payload.eventType === 'DELETE') return onDelete('system', payload.old.id);
+  if (payload.eventType === 'DELETE') return onDelete('system', payload.old.id, true);
   const row = payload.new;
   if (isComplete(payload) && isWholeSystem(row)) {
+    // It is newer than whatever is still being read.
+    stopFetching('system', row.id);
     useGalaxyDataStore.getState().applyRemoteSystemUpsert(dbToSystem(row));
   } else fetchRow('system', row);
 }
 
 function onFleetChange(payload: RealtimePostgresChangesPayload<DbFleet>) {
-  if (payload.eventType === 'DELETE') return onDelete('fleet', payload.old.id);
+  if (payload.eventType === 'DELETE') return onDelete('fleet', payload.old.id, true);
   const row = payload.new;
   if (isComplete(payload) && isWholeFleet(row)) {
+    stopFetching('fleet', row.id);
     useGalaxyDataStore.getState().applyRemoteFleetUpsert(dbToFleet(row));
   } else fetchRow('fleet', row);
 }
 
 const isComplete = ({ errors }: { errors?: string[] | null }) => !errors?.length;
 
+/**
+ * Handles live messages in the order they came. The first is shown at once. Many can follow, as when
+ * a faction is deleted that held a lot of planets, and drawing the map for each takes too long.
+ */
+function inOrder() {
+  let waiting: Array<() => void> = [];
+  let timer = 0;
+  const handle = () => {
+    const messages = waiting;
+    waiting = [];
+    timer = messages.length ? window.setTimeout(handle, TOGETHER_MS) : 0;
+    if (!messages.length) return;
+    useGalaxyDataStore.getState().applyTogether(() => messages.forEach((message) => message()));
+  };
+  return {
+    take:
+      <T>(onMessage: (payload: T) => void) =>
+      (payload: T) => {
+        waiting.push(() => {
+          try {
+            onMessage(payload);
+          } catch (error) {
+            lostTouch(error);
+          }
+        });
+        if (!timer) handle();
+      },
+    stop: () => {
+      window.clearTimeout(timer);
+      waiting = [];
+    },
+  };
+}
+
 /** What live messages said was deleted since catching up began. */
 const deletions = new Set<string>();
 
-function onDelete(kind: MarkerKind, id: string | undefined) {
+function onDelete(kind: MarkerKind, id: string | undefined, told = false) {
   if (!id) return;
   deletions.add(`${kind}:${id}`);
   // A read that is still under way may have seen the row just before it went.
   stopFetching(kind, id);
-  applyDelete(kind, id);
+  applyDelete(kind, id, told);
 }
 
-function applyDelete(kind: MarkerKind, id: string) {
+function applyDelete(kind: MarkerKind, id: string, told = false) {
   const store = useGalaxyDataStore.getState();
   mentionDeletion(kind, id);
-  if (kind === 'system') store.applyRemoteSystemDelete(id);
-  else store.applyRemoteFleetDelete(id);
+  if (kind === 'system') store.applyRemoteSystemDelete(id, told);
+  else store.applyRemoteFleetDelete(id, told);
 }
 
 function fetchRow(kind: MarkerKind, { id, updated_at }: { id?: string; updated_at?: string }) {
@@ -106,6 +145,8 @@ function newerYear() {
 /** Finds out what happened while no live messages came. */
 function catchUp(signal: AbortSignal) {
   deletions.clear();
+  // What is still being read began before this, which asks for the same rows again.
+  stopFetching();
   const both = (['system', 'fleet'] as const).map((kind) =>
     catchUpWith(kind, {
       signal,
@@ -150,12 +191,13 @@ export function useSharedMap() {
     if (!supabaseConfigured) return;
 
     let refresh: number | undefined;
+    const messages = inOrder();
     const table = (name: string) => ({ event: '*', schema: 'public', table: name }) as const;
     const stop = stayInTouch(
       (channel) =>
         channel
-          .on('postgres_changes', table('custom_systems'), onSystemChange)
-          .on('postgres_changes', table('custom_fleets'), onFleetChange)
+          .on('postgres_changes', table('custom_systems'), messages.take(onSystemChange))
+          .on('postgres_changes', table('custom_fleets'), messages.take(onFleetChange))
           .on('postgres_changes', table('app_settings'), onSettingChange)
           .on('postgres_changes', table('custom_factions'), () => {
             window.clearTimeout(refresh);
@@ -168,6 +210,7 @@ export function useSharedMap() {
       stopFetching();
       yearMessages++;
       stop();
+      messages.stop();
     };
   }, []);
 }

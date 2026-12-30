@@ -1,12 +1,33 @@
-import type { ShipCatalogEntry } from '@/data/shipCatalog';
+import { shipCatalog, type ShipCatalogEntry } from '@/data/shipCatalog';
 import type { FleetShipEntry, ShipModelType } from '@/types';
 import { clamp } from '@/utils/math';
 
-// Older rows have a count but no manifest. Never infer zero just from loading one.
+const uncounted = (entries: FleetShipEntry[]) =>
+  entries.filter((entry) => !Number.isFinite(entry?.quantity)).length;
+
+const counted = (entries: FleetShipEntry[]) =>
+  entries.reduce(
+    (total, entry) => total + (Number.isFinite(entry?.quantity) ? entry.quantity : 0),
+    0,
+  );
+
+// Older rows have a count but no manifest, or a manifest with a ship nobody counted. Never infer
+// zero just from loading one, nor less than the ships it names.
 export function shipTotal(entries: FleetShipEntry[] | undefined, fallback: number) {
-  if (!entries?.length || !entries.every((entry) => Number.isFinite(entry?.quantity)))
-    return fallback;
-  return entries.reduce((total, entry) => total + entry.quantity, 0);
+  if (!entries?.length) return fallback;
+  return uncounted(entries) ? Math.max(fallback, counted(entries)) : counted(entries);
+}
+
+/** The total of a fleet whose list of ships changed. The uncounted ones stay part of it. */
+export function shipTotalAfter(
+  total: number,
+  before: FleetShipEntry[] = [],
+  after: FleetShipEntry[] = [],
+) {
+  if (!after.length) return before.length ? 0 : total;
+  // A ship that has a number now was in the total all along.
+  const added = uncounted(after) < uncounted(before) ? 0 : counted(after) - counted(before);
+  return shipTotal(after, total + added);
 }
 
 export const CUSTOM_SHIP_QUANTITY_MIN = 1;
@@ -92,7 +113,7 @@ const FACTION_SHIP: Partial<Record<string, ShipModelType>> = {
   hutt_cartel: 'hutt',
 };
 
-/** Which model leads the fleet: the ship there are most of, as long as it has a model. */
+/** Which model leads the fleet: the ship there are most of, as long as it has a model we know. */
 export function leadModel(entries: FleetShipEntry[], faction: string): ShipModelType {
   let lead: FleetShipEntry | null = null;
   for (const entry of entries) {
@@ -100,7 +121,8 @@ export function leadModel(entries: FleetShipEntry[], faction: string): ShipModel
       lead = entry;
     }
   }
-  return lead?.modelType ?? FACTION_SHIP[faction] ?? 'republic';
+  const known = shipCatalog.find((ship) => ship.modelType === lead?.modelType);
+  return known?.modelType ?? FACTION_SHIP[faction] ?? 'republic';
 }
 
 /** How many ships fly behind the lead ship when a fleet is seen up close. */

@@ -44,9 +44,11 @@ import {
   outfitFleet,
   previewMarkerMove,
   remove,
+  setControl,
   setDown,
   startMoving,
 } from '../src/components/map/core/actions';
+import { editFleet as edit, editPlanet as editOn } from '../src/components/map/core/edits';
 import { FactionManager } from '../src/components/map/core/FactionManager';
 import { FleetShipsFields, NotablePlacesField } from '../src/components/map/core/editors';
 import { QuestionHost, ToastHost } from '../src/components/map/core/overlays';
@@ -128,6 +130,8 @@ const theirSystem = (extra: Partial<StarSystem> = {}) =>
 
 const fleet = () => data().fleets.find((f) => f.id === 'fleet-1')!;
 const system = () => data().systems.find((s) => s.id === 'sys-1')!;
+const editFleet: typeof edit = (...args) => act(() => edit(...args));
+const editPlanet: typeof editOn = (...args) => act(() => editOn(...args));
 
 function show(Look: Look) {
   render(
@@ -334,10 +338,217 @@ describe('numbers and lists', () => {
     ]);
   });
 
+  it('does not hand a typed number to a ship of another class', () => {
+    const wasp = (shipClass: string) => ({
+      ...{ catalogId: 'old-wasp', name: 'Wasp', modelType: null, quantity: 2, isCustomEntry: true },
+      shipClass,
+    });
+    theirFleet({ composition: [wasp('Frigate'), wasp('Destroyer')] });
+    render(<Ships />);
+    const [frigate] = screen.getAllByRole('textbox', { name: 'Wasp count' });
+    type(frigate, '10');
+    theirFleet({ composition: [wasp('Destroyer')] });
+    fireEvent.blur(frigate);
+    expect(fleet().composition).toEqual([wasp('Destroyer')]);
+  });
+
+  it('takes one ship away from a number beyond the usual limit, not thousands', () => {
+    theirFleet({ composition: undefined, shipCount: 110_000 });
+    render(<Ships />);
+    fireEvent.click(screen.getByRole('button', { name: 'Ships in total: less' }));
+    expect(fleet().shipCount).toBe(109_999);
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Ships in total: more' }).disabled,
+    ).toBe(true);
+    const field = screen.getByRole('textbox', { name: 'Ships in total' });
+    type(field, '105000');
+    fireEvent.blur(field);
+    expect(fleet().shipCount).toBe(105_000);
+    type(field, '99999999');
+    fireEvent.blur(field);
+    expect(fleet().shipCount).toBe(105_000);
+  });
+
+  it('counts at least the ships it knows of, and the uncounted ones as before', () => {
+    const [ship] = FLEET.composition!;
+    const uncounted = { ...ship, catalogId: 'old', name: 'Old', quantity: undefined as never };
+    theirFleet({ composition: [ship, uncounted], shipCount: 20 });
+    render(<Ships />);
+    const field = screen.getByRole('textbox', { name: 'Valor-class Cruiser count' });
+    const set = (value: string) => {
+      type(field, value);
+      fireEvent.blur(field);
+      return fleet().shipCount;
+    };
+    expect(set('800')).toBe(808);
+    expect(set('80')).toBe(88);
+    // Those eight are part of the total already.
+    const other = screen.getByRole('textbox', { name: 'Old count' });
+    type(other, '5');
+    fireEvent.blur(other);
+    expect(fleet().shipCount).toBe(85);
+    theirFleet({ composition: [{ ...ship, quantity: 80 }, uncounted], shipCount: 20 });
+    act(() => data().revertChange('fleet', 'fleet-1'));
+    expect(fleet().shipCount).toBe(80);
+  });
+
+  it('takes back one tag at a time', () => {
+    theirSystem({ planets: [planet('p1', 'Vhal', { notable: ['A', 'B', 'C'] })] });
+    render(<Places />);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove A' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove B' }));
+    act(() => data().undo());
+    expect(system().planets[0].notable).toEqual(['B', 'C']);
+  });
+
   it('says that a ship list replaces a total nobody listed', () => {
     theirFleet({ composition: undefined, shipCount: 42 });
     render(<Ships />);
     expect(screen.getByText(/42 ships .*no list/)).toBeTruthy();
+  });
+});
+
+describe('keeping your own work after someone else saved', () => {
+  const ship = (name: string, quantity: number, catalogId = name) => ({
+    ...{ catalogId, name, shipClass: 'Frigate', modelType: null, isCustomEntry: true },
+    quantity,
+  });
+  const list = () => fleet().composition?.map((e) => [e.name, e.quantity]);
+  const keep = () => act(() => data().resolveConflict(data().conflicts[0], 'local'));
+
+  it('adds up what both did to the ships', () => {
+    theirFleet({ composition: [ship('Valor', 12), ship('B', 5), ship('D', 1)] });
+    editFleet(fleet(), { composition: [ship('Valor', 13), ship('B', 5), ship('E', 2)] });
+    theirFleet({ composition: [ship('Valor', 12), ship('D', 4), ship('C', 20)] });
+    show(Modern);
+    expect(screen.getByText(/puts your changes on top/)).toBeTruthy();
+    expect(screen.queryByText(/whole ship list/)).toBeNull();
+    keep();
+    expect(list()).toEqual([['Valor', 13], ['C', 20], ['E', 2]]); // prettier-ignore
+    expect(fleet().shipCount).toBe(35);
+    act(() => data().undo());
+    expect(list()).toEqual([['Valor', 12], ['D', 4], ['C', 20]]); // prettier-ignore
+    expect(data().pendingChanges).toEqual([]);
+  });
+
+  it.each(Object.entries(looks))(
+    '%s says so when it can only replace the whole ship list',
+    (_, Look) => {
+      const twice = [ship('Wasp', 2, 'old'), ship('Wasp', 3, 'old')];
+      theirFleet({ composition: twice });
+      editFleet(fleet(), { composition: [ship('Wasp', 9, 'old'), twice[1]] });
+      choose({ kind: 'fleet', id: 'fleet-1' }, true);
+      show(Look);
+      theirFleet({ composition: [...twice, ship('C', 20)] });
+      expect(screen.getByText(/your whole ship list replaces theirs/)).toBeTruthy();
+      keep();
+      expect(list()).toEqual([['Wasp', 9], ['Wasp', 3]]); // prettier-ignore
+    },
+  );
+
+  it('asks nothing extra about such a list when only one of them changed it', () => {
+    const twice = [ship('Wasp', 2, 'old'), ship('Wasp', 3, 'old')];
+    theirFleet({ composition: twice });
+    editFleet(fleet(), { commander: 'Mine' });
+    theirFleet({ composition: [...twice, ship('C', 20)] });
+    show(Modern);
+    expect(screen.queryByText(/whole ship list/)).toBeNull();
+    keep();
+    expect(list()).toHaveLength(3);
+  });
+
+  it('puts tags of both together', () => {
+    const tags = (...notable: string[]) => ({ planets: [planet('p1', 'Vhal', { notable })] });
+    theirSystem(tags('A', 'B', 'B'));
+    editPlanet(system().planets[0], { notable: ['A', 'B', 'Mine'] });
+    theirSystem(tags('A', 'B', 'B', 'Theirs'));
+    keep();
+    expect(system().planets[0].notable).toEqual(['A', 'B', 'Theirs', 'Mine']);
+  });
+
+  it('leaves the choice of who controls a planet to whoever made it', () => {
+    const held = (faction: string, sith: number) => ({
+      planets: [
+        planet('p1', 'Vhal', {
+          faction,
+          factionControl: { sith_empire: sith, neutral: 100 - sith },
+        }),
+      ],
+    });
+    theirSystem(held('sith_empire', 65));
+    act(() => setControl(system().planets[0], 'neutral', 30));
+    theirSystem(held('contested', 65));
+    keep();
+    expect(system().planets[0]).toMatchObject({
+      faction: 'contested',
+      factionControl: { sith_empire: 70, neutral: 30 },
+    });
+    // Without such a choice the planet goes to whoever holds the most by now.
+    act(() => data().revertChange('system', 'sys-1'));
+    theirSystem(held('sith_empire', 65));
+    act(() => setControl(system().planets[0], 'hutt_cartel', 45));
+    expect(system().planets[0].faction).toBe('hutt_cartel');
+    theirSystem(held('sith_empire', 95));
+    keep();
+    expect(system().planets[0]).toMatchObject({
+      faction: 'sith_empire',
+      factionControl: { sith_empire: 52, neutral: 3, hutt_cartel: 45 },
+    });
+  });
+
+  it('keeps a controller that was picked after the shares had moved the planet', () => {
+    const held = (faction: string, sith: number) => ({
+      planets: [
+        planet('p1', 'Vhal', {
+          faction,
+          factionControl: { sith_empire: sith, neutral: 100 - sith },
+        }),
+      ],
+    });
+    theirSystem(held('sith_empire', 65));
+    act(() => setControl(system().planets[0], 'neutral', 70));
+    expect(system().planets[0].faction).toBe('neutral');
+    editPlanet(system().planets[0], { faction: 'sith_empire' });
+    theirSystem(held('sith_empire', 60));
+    keep();
+    expect(system().planets[0]).toMatchObject({
+      faction: 'sith_empire',
+      factionControl: { sith_empire: 30, neutral: 70 },
+    });
+  });
+
+  it('does not put back a value that was changed and changed back', () => {
+    editFleet(fleet(), { name: 'X' });
+    editFleet(fleet(), { name: 'Dawn' });
+    editFleet(fleet(), { commander: 'Mine' });
+    theirFleet({ name: 'Dusk' });
+    keep();
+    expect(fleet()).toMatchObject({ name: 'Dusk', commander: 'Mine' });
+    act(() => data().undo());
+    expect(fleet()).toMatchObject({ name: 'Dusk', commander: 'Old Commander' });
+  });
+
+  it('keeps the height someone gave it', () => {
+    commitMarkerMove('fleet', 'fleet-1', { x: 8, z: 7 }, { x: 5, z: 5 });
+    theirFleet({ position: new THREE.Vector3(1, 9, 1) });
+    keep();
+    expect(fleet().position).toMatchObject({ x: 8, y: 9, z: 7 });
+  });
+
+  it('says that a planet is gone for as long as work on it waits, and no longer', () => {
+    const two = [planet('p1', 'Vhal'), planet('p2', 'Ord')];
+    theirSystem({ planets: two });
+    editPlanet(two[0], { climate: 'Cold' });
+    theirSystem({ planets: [two[0]] });
+    expect(data().conflicts[0].deleted).toBe(false);
+    editPlanet(two[1], { description: 'Work' });
+    expect(data().conflicts[0].deleted).toBe(true);
+    keep();
+    expect(system().planets[1].description).toBe('Work');
+    act(() => data().undo());
+    expect(data().conflicts[0].deleted).toBe(false);
+    keep();
+    expect(system().planets).toMatchObject([{ id: 'p1', climate: 'Cold' }]);
   });
 });
 
@@ -355,6 +566,13 @@ describe('moving a marker', () => {
     commitMarkerMove('system', 'sys-1', { x: 30, z: 30 }, { x: 10, z: 10 });
     expect(data().conflicts).toEqual([]);
     expect(system()).toMatchObject({ markerSize: 3, position: { x: 30, y: 3, z: 30 } });
+  });
+
+  it('goes back to where it was when it is let go right there', () => {
+    previewMarkerMove('fleet', 'fleet-1', { x: 20, z: 20 });
+    commitMarkerMove('fleet', 'fleet-1', { x: 5, z: 5 }, { x: 5, z: 5 });
+    expect(fleet().position).toMatchObject({ x: 5, z: 5 });
+    expect(data().pendingChanges).toEqual([]);
   });
 
   it('goes back to where it now is when the move is called off', () => {
@@ -529,15 +747,15 @@ describe('the builders', () => {
   it('shows the stored total when nobody counted one of its ships', () => {
     const [ship] = FLEET.composition!;
     const uncounted = { ...ship, catalogId: 'republic-frigate', quantity: undefined as never };
-    theirFleet({ composition: [ship, uncounted], shipCount: 11 });
+    theirFleet({ composition: [ship, uncounted], shipCount: 20 });
     outfitFleet(fleet());
     render(<Open />);
-    expect(screen.getByText('11 ships')).toBeTruthy();
-    // It is what stays stored, too, for as long as that ship has no number.
+    expect(screen.getByText('20 ships')).toBeTruthy();
+    // The others stay part of it for as long as that ship has no number.
     fireEvent.click(screen.getByRole('button', { name: 'Valor-class Cruiser count: more' }));
-    expect(screen.getByText('11 ships')).toBeTruthy();
+    expect(screen.getByText('21 ships')).toBeTruthy();
     fireEvent.submit(screen.getByRole('button', { name: 'Use this fleet' }).closest('form')!);
-    expect(fleet().shipCount).toBe(11);
+    expect(fleet().shipCount).toBe(21);
   });
 
   it('keeps the keyboard where a ship was added or taken away', async () => {
@@ -992,11 +1210,25 @@ describe('older data', () => {
       name: 'Old',
       planets: [null, { name: 'Two', climate: ['hot', 'dry'] }],
     } as unknown as DbSystem);
-    expect(loaded.planets.map((p) => p.name)).toEqual(['Old', 'Two']);
-    expect(loaded.planets[1].climate).toBe('hot, dry');
+    expect(loaded.planets).toMatchObject([
+      { id: 'old-planet-2', name: 'Two', climate: 'hot, dry' },
+    ]);
     const ships = { ...row, id: 'f', name: 'F', faction: 'neutral', ship_count: 9 };
     const old = dbToFleet({ ...ships, composition: [null] } as unknown as DbFleet);
     expect(old).toMatchObject({ shipCount: 9, composition: undefined });
+  });
+
+  it('shows a system without planets as a system, and gives it none', () => {
+    theirSystem({ planets: [] });
+    choose({ kind: 'system', id: 'sys-1' }, true);
+    for (const Look of [Modern, Console]) {
+      show(Look as Look);
+      expect(screen.getAllByText(/0 planets/).length).toBeGreaterThan(0);
+      cleanup();
+    }
+    act(() => data().renameCustomSystem('sys-1', 'Ord'));
+    act(() => data().updateCustomSystemMarkerSize('sys-1', 3));
+    expect(system()).toMatchObject({ name: 'Ord', markerSize: 3, planets: [] });
   });
 
   it('shows who controls a planet whose list of shares is empty', () => {

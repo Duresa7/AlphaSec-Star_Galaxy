@@ -95,17 +95,14 @@ function noteFailure(error: unknown) {
   logger.error('[factionStore] Failed to share faction:', error);
 }
 
-/** Factions are shared straight away, not with the rest of the map's unsaved changes. */
-async function share(faction: FactionConfig): Promise<boolean> {
-  try {
-    const uid = await getAuthenticatedUserId();
-    if (!uid) return false;
-    await answered(upsertFaction(faction, uid));
-    return true;
-  } catch (error) {
-    noteFailure(error);
-    return false;
-  }
+/**
+ * Factions are shared straight away, not with the rest of the map's unsaved changes. This resolves
+ * to true when there is one with that ID already, which then stays as it is.
+ */
+async function add(faction: FactionConfig): Promise<boolean> {
+  const uid = await getAuthenticatedUserId();
+  if (!uid) throw new Error('Could not confirm who is signed in.');
+  return answered(upsertFaction(faction, uid));
 }
 
 type FactionUpdate = Partial<Pick<FactionConfig, 'label' | 'markerColor' | 'barColor' | 'icon'>>;
@@ -126,12 +123,42 @@ async function shareUpdate(before: FactionConfig, updates: FactionUpdate): Promi
     // A builtin can be missing from an older database. Anything else was changed or deleted.
     const stored = await answered(loadFactions());
     if (before.isBuiltin && !stored.some((f) => f.id === before.id)) {
-      return share({ ...before, ...updates });
+      return !(await add({ ...before, ...updates }));
     }
     await useFactionStore.getState().initializeFactions();
     // An earlier attempt may have been stored without its answer getting back.
     const now = useFactionStore.getState().getFactionById(before.id);
     return now !== undefined && holds(now, updates);
+  } catch (error) {
+    noteFailure(error);
+    return false;
+  }
+}
+
+/** New factions as they were first sent. The answer can get lost after one was stored. */
+const firstSent = new Map<string, FactionConfig>();
+
+/**
+ * Shares a new faction. If an earlier attempt did arrive, only what was changed here since is
+ * shared, because someone else may have changed the rest.
+ */
+async function shareNew(faction: FactionConfig): Promise<boolean> {
+  const { id, label, markerColor, barColor, icon = null } = faction;
+  const earlier = firstSent.get(id);
+  if (!earlier) firstSent.set(id, faction);
+  try {
+    if (await add(faction)) {
+      if (!earlier) return false;
+      const updates = Object.fromEntries(
+        Object.entries({ label, markerColor, barColor, icon }).filter(
+          ([key, value]) => (earlier[key as keyof FactionUpdate] ?? null) !== value,
+        ),
+      );
+      if (Object.keys(updates).length && !(await shareUpdate(earlier, updates))) return false;
+      await answered(useFactionStore.getState().initializeFactions());
+    }
+    firstSent.delete(id);
+    return true;
   } catch (error) {
     noteFailure(error);
     return false;
@@ -173,7 +200,7 @@ export const useFactionStore = create<FactionStore>((set, get) => ({
     const drop = () => get().factions.filter((f) => f.id !== faction.id);
     const next = [...drop(), faction];
     set({ factions: next, _map: buildMap(next) });
-    let shared = await share(faction);
+    let shared = await shareNew(faction);
     if (!shared) {
       set({ factions: drop(), _map: buildMap(drop()) });
       // It may have been stored without the answer getting back.
@@ -239,16 +266,18 @@ export const useFactionStore = create<FactionStore>((set, get) => ({
       const { systems, fleets } = await answered(deleteFactionFromDb(id));
       ++factionLoad;
       // Realtime may already have delivered this transaction or a later edit.
-      for (const system of systems) {
-        const before = map.systems.find((s) => s.id === system.id);
-        const current = useGalaxyDataStore.getState().systems.find((s) => s.id === system.id);
-        if (current?.stored === before?.stored) map.applyRemoteSystemUpsert(system);
-      }
-      for (const fleet of fleets) {
-        const before = map.fleets.find((f) => f.id === fleet.id);
-        const current = useGalaxyDataStore.getState().fleets.find((f) => f.id === fleet.id);
-        if (current?.stored === before?.stored) map.applyRemoteFleetUpsert(fleet);
-      }
+      map.applyTogether(() => {
+        for (const system of systems) {
+          const before = map.systems.find((s) => s.id === system.id);
+          const current = useGalaxyDataStore.getState().systems.find((s) => s.id === system.id);
+          if (current?.stored === before?.stored) map.applyRemoteSystemUpsert(system);
+        }
+        for (const fleet of fleets) {
+          const before = map.fleets.find((f) => f.id === fleet.id);
+          const current = useGalaxyDataStore.getState().fleets.find((f) => f.id === fleet.id);
+          if (current?.stored === before?.stored) map.applyRemoteFleetUpsert(fleet);
+        }
+      });
       const next = get().factions.filter((f) => f.id !== id);
       set({ factions: next, _map: buildMap(next) });
       logAction('faction_deleted', 'faction', id, faction.label).catch(() => {});

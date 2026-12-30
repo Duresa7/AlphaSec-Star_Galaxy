@@ -387,6 +387,8 @@ export interface MapConflict {
   name: string;
   deleted: boolean;
   collision?: boolean;
+  /** Both changed the ship list, and only one list as a whole can be kept. */
+  shipsClash?: boolean;
   savedCopy?: StarSystem | Fleet;
 }
 
@@ -431,10 +433,13 @@ export interface GalaxyDataStore {
    */
   setCurrentYear: (year: number, contested?: boolean) => void;
   initializeData: () => Promise<void>;
+  /** Shows everything that others changed in one go, once it has all been applied. */
+  applyTogether: (apply: () => void) => void;
   applyRemoteSystemUpsert: (system: StarSystem) => void;
-  applyRemoteSystemDelete: (id: string) => void;
+  /** `told` means that a live message said so, and not that a read came back without it. */
+  applyRemoteSystemDelete: (id: string, told?: boolean) => void;
   applyRemoteFleetUpsert: (fleet: Fleet) => void;
-  applyRemoteFleetDelete: (id: string) => void;
+  applyRemoteFleetDelete: (id: string, told?: boolean) => void;
   applyRemoteYear: (year: number) => void;
   /** The stored version of everything on the shared map that is not built in. */
   versions: (kind: 'system' | 'fleet') => Map<string, string | undefined>;
@@ -446,14 +451,17 @@ export interface GalaxyDataStore {
     stats: PlanetStatsUpdate,
     contested?: boolean,
   ) => void;
+  /** Gives a faction this share of a planet, or takes it off the planet with none. */
+  updatePlanetShare: (systemId: string, planetId: string, faction: Faction, share: number) => void;
   addCustomSystem: (system: StarSystem) => Promise<void>;
-  removeCustomSystem: (id: string) => Promise<void>;
+  /** `seen` is what it looked like when it was chosen, in case someone else has changed it since. */
+  removeCustomSystem: (id: string, seen?: StarSystem) => Promise<void>;
   previewCustomSystemPosition: (id: string, position: THREE.Vector3) => void;
   /** `from` is where it stood when the move began. */
   updateCustomSystemPosition: (id: string, position: THREE.Vector3, from?: Spot) => void;
   updateCustomSystemMarkerSize: (id: string, markerSize: number) => void;
   addCustomFleet: (fleet: Fleet) => Promise<void>;
-  removeCustomFleet: (id: string) => Promise<void>;
+  removeCustomFleet: (id: string, seen?: Fleet) => Promise<void>;
   previewCustomFleetPosition: (id: string, position: THREE.Vector3) => void;
   updateCustomFleetPosition: (id: string, position: THREE.Vector3, from?: Spot) => void;
   /** Shows a marker where it really is again. */
@@ -466,6 +474,8 @@ export interface GalaxyDataStore {
   dirtyFleetIds: Set<string>;
   dirtyTimeline: boolean;
   hasPendingChanges: boolean;
+  /** Unsaved work can wait out of sight, so that the map shows only what is shared. */
+  showUnsaved: (show: boolean) => void;
   saveAllChanges: () => Promise<void>;
   discardAllChanges: () => Promise<void>;
   /** Drops every unsaved change at once, even in the middle of saving them. */

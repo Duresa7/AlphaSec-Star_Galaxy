@@ -75,6 +75,13 @@ describe.each(Object.keys(screens) as Array<keyof typeof screens>)(
   },
 );
 
+it('shows a fleet with a ship nobody knows, whether it leads or follows', () => {
+  // Older versions stored this one, and lists of ships can still hold it.
+  const venator = 'venator' as ShipModelType;
+  expect(look('Modern, desktop', 'valor', [venator]).over).toBeLessThan(0);
+  expect(look('Modern, desktop', venator, ['valor']).over).toBeLessThan(0);
+});
+
 describe.each(['Console, desktop', 'Modern, desktop'] as const)('in %s', (at) => {
   it('a fleet stays exactly as it was, because there is room', () => {
     for (const lead of types) {

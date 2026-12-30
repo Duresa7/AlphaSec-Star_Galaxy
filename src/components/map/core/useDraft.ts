@@ -16,6 +16,12 @@ export function finishTyping() {
 }
 
 /**
+ * For a part of the page that is going away with its fields. React tells it before them, so it waits
+ * until they have all gone, which is still in the same moment.
+ */
+export const onceFieldsAreGone = (then: () => void) => queueMicrotask(then);
+
+/**
  * Text that is handed over when its field is left, so one edit is one step to undo. Until the first
  * keystroke the field follows the shared value, and leaving it as it was found writes nothing.
  */

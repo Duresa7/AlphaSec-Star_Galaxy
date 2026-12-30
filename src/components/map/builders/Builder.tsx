@@ -18,6 +18,7 @@ import {
   leadModel,
   replaceShip,
   shipTotal,
+  shipTotalAfter,
 } from '@/utils/fleetComposition';
 import {
   canPlace,
@@ -535,13 +536,11 @@ export default function Builder({ builder }: { builder: OpenBuilder }) {
     <FleetBuilder
       {...props}
       draft={builder.draft}
-      // Emptying a list that was there leaves no ships. Without a list, or with a ship in it that
-      // nobody counted, the stored total stands.
-      unlisted={
-        builder.editing?.start.composition.length && !builder.draft.composition.length
-          ? 0
-          : (fleet?.shipCount ?? 0)
-      }
+      unlisted={shipTotalAfter(
+        fleet?.shipCount ?? 0,
+        builder.editing?.start.composition,
+        builder.draft.composition,
+      )}
       onChange={(patch, contested) =>
         setBuilder({
           ...builder,

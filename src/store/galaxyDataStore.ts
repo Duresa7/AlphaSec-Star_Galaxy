@@ -26,6 +26,7 @@ import {
   loadSetting,
   updateSetting,
   mayEditMap,
+  wasDeleted,
   getAuthenticatedUserId,
 } from '@/data/supabaseStorage';
 import { TOPDOWN_MARKER_MAX_SIZE, TOPDOWN_MARKER_MIN_SIZE } from '@/config/topDownMarkerConfig';
@@ -38,7 +39,9 @@ import {
   type Draft,
   type Operation,
 } from './mapHistory';
-import { shipTotal } from '@/utils/fleetComposition';
+import { equalJSON, planetIsGone, shipsClash, withPlanets } from './mapMerge';
+import { shareOut } from '@/utils/factionControl';
+import { shipTotal, shipTotalAfter } from '@/utils/fleetComposition';
 import { clamp } from '@/utils/math';
 import { getSolePlanet } from '@/utils/places';
 import { logger } from '@/utils/logger';
@@ -100,6 +103,13 @@ const applyPlanetStatsPatch = (planet: Planet, updates: PlanetStatsUpdate): Plan
 
   return next;
 };
+
+const withPlanet = (system: StarSystem, id: string, change: (planet: Planet) => Planet) =>
+  withPlanets(
+    system,
+    system.planets,
+    system.planets.map((planet) => (planet.id === id ? change(planet) : planet)),
+  );
 
 const auditLog = (
   action: import('@/types').AuditAction,
@@ -294,7 +304,6 @@ function sameContent(sent: StarSystem | Fleet, row: StarSystem | Fleet) {
       equalJSON(
         sent.planets.map((planet) => ({
           ...planet,
-          description: planet.description || 'Custom planet: ' + planet.name,
           hyperlanes: planet.hyperlanes?.length ? planet.hyperlanes : undefined,
         })),
         row.planets,
@@ -312,15 +321,19 @@ function sameContent(sent: StarSystem | Fleet, row: StarSystem | Fleet) {
   );
 }
 
-// JSONB may reorder object keys.
-function equalJSON(a: unknown, b: unknown) {
-  const sorted = (_: string, value: unknown) =>
-    value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(
-          Object.entries(value).sort(([left], [right]) => left.localeCompare(right)),
-        )
-      : value;
-  return JSON.stringify(a, sorted) === JSON.stringify(b, sorted);
+/** What stands between unsaved work and the shared version, as both are at this moment. */
+function trouble({ before, after, ...target }: Draft): Pick<MapConflict, 'deleted' | 'shipsClash'> {
+  const remote = shared(target);
+  const gone =
+    remote === undefined ||
+    (typeof remote === 'object' &&
+      !remote.stored &&
+      typeof before === 'object' &&
+      Boolean(before.stored));
+  return {
+    deleted: gone || planetIsGone(before, after, remote),
+    shipsClash: shipsClash(before, after, remote),
+  };
 }
 
 function reconcile(draft: Draft, conflicts: MapConflict[]) {
@@ -337,24 +350,13 @@ function reconcile(draft: Draft, conflicts: MapConflict[]) {
     forget(draft);
     return rest;
   }
-  const removed =
-    remote === undefined ||
-    (typeof remote === 'object' &&
-      'planets' in remote &&
-      draft.steps.some(
-        (step) => step.planetId && !remote.planets.some((p) => p.id === step.planetId),
-      )) ||
-    (typeof remote !== 'number' &&
-      !remote.stored &&
-      typeof draft.before === 'object' &&
-      !!draft.before.stored);
   return [
     ...rest,
     {
       kind,
       id,
       name: change.name,
-      deleted: removed,
+      ...trouble(draft),
       collision: change.change === 'created' && !!remote,
     },
   ];
@@ -424,10 +426,13 @@ async function write(draft: Draft, uid: string, previous: Value): Promise<Value>
     : saveFleet(after as Fleet, uid, previous as Fleet | undefined);
 }
 
+/** Whether the map shows unsaved work, which it does only to someone who can save it. */
+let showsUnsaved = true;
+
 export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
   // Project the same journal into the visible map, pending list and legacy
   // dirty flags in one notification. Keep selector references on unrelated events.
-  function publish(target?: Target, extra: Partial<GalaxyDataStore> = {}) {
+  function publish(changed?: Target | Target[], extra: Partial<GalaxyDataStore> = {}) {
     const state = get();
     const drafts = history.drafts();
     const changes = drafts.map(summarize).filter((c): c is PendingChange => !!c);
@@ -435,25 +440,30 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       JSON.stringify(changes) === JSON.stringify(state.pendingChanges)
         ? state.pendingChanges
         : changes;
-    const conflicts = (extra.conflicts ?? state.conflicts).filter(
-      (c) => c.savedCopy || changes.some((d) => matches(c, d)),
-    );
+    const conflicts = (extra.conflicts ?? state.conflicts).flatMap((c): MapConflict[] => {
+      if (c.savedCopy) return [c];
+      if (!changes.some((d) => matches(c, d))) return [];
+      // Work goes on while the choice is open, and that can change what there is to choose.
+      const next = { ...c, ...trouble(drafts.find((d) => matches(d, c))!) };
+      return [equalJSON(c, next) ? c : next];
+    });
     const dirtySystemIds = new Set(changes.filter((c) => c.kind === 'system').map((c) => c.id));
     const dirtyFleetIds = new Set(changes.filter((c) => c.kind === 'fleet').map((c) => c.id));
     const dirtyTimeline = changes.some((c) => c.kind === 'timeline');
-    let systems = target ? state.systems : _systemsSnapshot.map(cloneSystem);
-    let fleets = target ? state.fleets : _fleetsSnapshot.map(cloneFleet);
-    let currentYear = target ? state.currentYear : _yearSnapshot;
-    for (const item of target ? [target] : changes) {
-      const draft = drafts.find((d) => matches(d, item));
-      const value = draft && summarize(draft) ? draft.after : shared(item);
+    let systems = changed ? state.systems : _systemsSnapshot.map(cloneSystem);
+    let fleets = changed ? state.fleets : _fleetsSnapshot.map(cloneFleet);
+    let currentYear = changed ? state.currentYear : _yearSnapshot;
+    const mine = showsUnsaved ? drafts : [];
+    for (const item of changed ? [changed].flat() : mine) {
+      const draft = mine.find((d) => matches(d, item));
+      const value = draft ? draft.after : shared(item);
       if (item.kind === 'system')
         systems = replace(systems, item.id, value as StarSystem | undefined);
       if (item.kind === 'fleet') fleets = replace(fleets, item.id, value as Fleet | undefined);
       if (item.kind === 'timeline') currentYear = value as number;
       if (!value && item.kind !== 'timeline') clearSelection(item);
     }
-    if (!target) {
+    if (!changed) {
       for (const s of state.systems)
         if (!systems.some((item) => item.id === s.id)) clearSelection({ kind: 'system', id: s.id });
       for (const f of state.fleets)
@@ -479,6 +489,29 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     });
   }
 
+  /**
+   * `told` means that a live message said so. Those come in order, so whatever they say about the
+   * same item next is newer, and nothing older has to be kept from coming back.
+   */
+  function remoteDelete(target: Target, told: boolean) {
+    remote(target, undefined);
+    if (told) deletedVersions.delete(keyOf(target));
+  }
+
+  /** What others changed and is still to be shown, while several changes are being applied. */
+  let together: { targets: Target[]; conflicts: MapConflict[] } | undefined;
+
+  function applyTogether(apply: () => void) {
+    if (together) return apply();
+    const batch = (together = { targets: [], conflicts: get().conflicts });
+    try {
+      apply();
+    } finally {
+      together = undefined;
+      if (batch.targets.length) publish(batch.targets, { conflicts: batch.conflicts });
+    }
+  }
+
   function remote(target: Target, value: Value) {
     const previous = shared(target);
     if (value && typeof value !== 'number') {
@@ -492,11 +525,13 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     const missedInsert =
       value === undefined &&
       (attempts.has(keyOf(target)) || (writing && matches(writing.target, target)));
-    const conflicts =
-      draft && (missedInsert || !sameVersion(previous, shared(target)))
-        ? reconcile(draft, get().conflicts)
-        : get().conflicts;
-    publish(target, { conflicts });
+    applyTogether(() => {
+      if (!together) return;
+      together.targets.push(target);
+      if (draft && (missedInsert || !sameVersion(previous, shared(target)))) {
+        together.conflicts = reconcile(draft, together.conflicts);
+      }
+    });
   }
 
   // What an item is without the drag previews, which exist only in the rendered arrays.
@@ -507,10 +542,19 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
 
   function record(target: Target, current: Value, operation: Operation, contested = false) {
     const before = settled(target) ?? current;
-    if (!history.record(target, before, operation)) return;
+    if (!history.record(target, before, operation)) {
+      // A marker let go right where it was still has to leave its last preview.
+      publish(target);
+      return;
+    }
     const { conflicts } = get();
     const change = summarize(history.drafts().find((d) => matches(d, target))!);
-    if (!contested || change?.change !== 'edited' || conflicts.some((c) => matches(c, target))) {
+    if (
+      !contested ||
+      !change ||
+      change.change === 'created' ||
+      conflicts.some((c) => matches(c, target))
+    ) {
       publish(target);
       return;
     }
@@ -528,12 +572,10 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     if (!step) return;
     const remaining = history.drafts().find((d) => matches(d, step));
     if (!remaining) attempts.delete(keyOf(step));
-    else if (
-      remaining.before !== undefined &&
-      shared(step) !== undefined &&
-      get().conflicts.some((c) => matches(c, step) && !c.deleted)
-    )
-      history.rebase(step, shared(step));
+    else if (remaining.before !== undefined && get().conflicts.some((c) => matches(c, step))) {
+      const { deleted, shipsClash } = trouble(remaining);
+      if (!deleted && !shipsClash) history.rebase(step, shared(step));
+    }
     publish(step, { writeError: null });
   }
 
@@ -541,7 +583,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     id: string,
     fields: string[],
     apply: (s: StarSystem) => StarSystem,
-    continuous = false,
+    repeats?: string,
     planetId?: string,
     contested?: boolean,
   ) {
@@ -550,7 +592,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     record(
       { kind: 'system', id },
       current,
-      { fields, continuous, planetId, apply: (value) => apply(value as StarSystem) },
+      { fields, repeats, planetId, apply: (value) => apply(value as StarSystem) },
       contested,
     );
   }
@@ -558,7 +600,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     id: string,
     fields: string[],
     apply: (f: Fleet) => Fleet,
-    continuous = false,
+    repeats?: string,
     contested?: boolean,
   ) {
     const current = get().fleets.find((f) => f.id === id);
@@ -566,7 +608,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     record(
       { kind: 'fleet', id },
       current,
-      { fields, continuous, apply: (value) => apply(value as Fleet) },
+      { fields, repeats, apply: (value) => apply(value as Fleet) },
       contested,
     );
   }
@@ -583,17 +625,20 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     }
     record(target, undefined, { fields: [], apply: () => item });
   }
-  function remove(kind: 'system' | 'fleet', id: string) {
+  function remove(kind: 'system' | 'fleet', id: string, seen?: StarSystem | Fleet) {
     const target = { kind, id };
     const current = (kind === 'system' ? get().systems : get().fleets).find((s) => s.id === id);
     if (!current?.isCustom || (kind === 'system' ? _baseSystemsById : _baseFleetsById).has(id))
       return;
     const conflict = get().conflicts.find((c) => matches(c, target));
-    if (conflict?.deleted || conflict?.collision) {
+    // During a save, something new clashes with its own echo until the answer comes. The deletion
+    // then waits like any other change made meanwhile.
+    if (!get().isWriting && (conflict?.deleted || conflict?.collision)) {
       get().revertChange(kind, id);
       return;
     }
-    record(target, current, { fields: [], apply: () => undefined });
+    const contested = seen !== undefined && !sameContent(seen, current);
+    record(target, current, { fields: [], apply: () => undefined }, contested);
   }
 
   return {
@@ -617,7 +662,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       record(
         timeline,
         get().currentYear,
-        { fields: ['currentYear'], continuous: true, apply: () => year },
+        { fields: ['currentYear'], repeats: 'currentYear', apply: () => year },
         contested,
       ),
 
@@ -703,10 +748,11 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       }
     },
 
+    applyTogether,
     applyRemoteSystemUpsert: (system) => remote({ kind: 'system', id: system.id }, system),
-    applyRemoteSystemDelete: (id) => remote({ kind: 'system', id }, undefined),
+    applyRemoteSystemDelete: (id, told = false) => remoteDelete({ kind: 'system', id }, told),
     applyRemoteFleetUpsert: (fleet) => remote({ kind: 'fleet', id: fleet.id }, fleet),
-    applyRemoteFleetDelete: (id) => remote({ kind: 'fleet', id }, undefined),
+    applyRemoteFleetDelete: (id, told = false) => remoteDelete({ kind: 'fleet', id }, told),
     applyRemoteYear: (year) => remote(timeline, year),
     versions: (kind) => {
       const items: Array<StarSystem | Fleet> =
@@ -726,8 +772,8 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       add('system', cloneSystem({ ...system, isCustom: true, stored: undefined })),
     addCustomFleet: async (fleet) =>
       add('fleet', cloneFleet({ ...fleet, isCustom: true, stored: undefined })),
-    removeCustomSystem: async (id) => remove('system', id),
-    removeCustomFleet: async (id) => remove('fleet', id),
+    removeCustomSystem: async (id, seen) => remove('system', id, seen),
+    removeCustomFleet: async (id, seen) => remove('fleet', id, seen),
 
     updatePlanetStats: (id, planetId, updates, contested) => {
       const system = get().systems.find((s) => s.id === id);
@@ -739,21 +785,29 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       const fields = Object.keys(stats);
       if (name) fields.push('name');
       if (!fields.length) return;
+      // A choice, or a tag put in or taken out, is a step of its own.
+      const single = ['faction', 'hyperlanes', 'notable'];
       editSystem(
         id,
         fields,
-        (s) => ({
-          ...s,
-          name: name && linked ? name : s.name,
-          // The first planet speaks for its system, as it does when the system is loaded.
-          faction: (s.planets[0].id === planetId && stats.faction) || s.faction,
-          planets: s.planets.map((p) =>
-            p.id === planetId ? { ...applyPlanetStatsPatch(p, stats), name: name || p.name } : p,
-          ),
-        }),
-        fields.some((field) => field !== 'faction'),
+        (s) =>
+          withPlanet({ ...s, name: name && linked ? name : s.name }, planetId, (p) => ({
+            ...applyPlanetStatsPatch(p, stats),
+            name: name || p.name,
+          })),
+        fields.every((field) => single.includes(field)) ? undefined : fields.join(),
         planetId,
         contested,
+      );
+    },
+    updatePlanetShare: (id, planetId, faction, share) => {
+      const order = useFactionStore.getState().getFactionIds();
+      editSystem(
+        id,
+        ['factionControl', 'faction'],
+        (s) => withPlanet(s, planetId, (p) => shareOut(p, faction, share, order)),
+        `share ${faction}`,
+        planetId,
       );
     },
     renameCustomSystem: (id, raw) => {
@@ -763,7 +817,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       const sole = getSolePlanet(system);
       if (sole) {
         get().updatePlanetStats(id, sole.id, { name });
-      } else editSystem(id, ['name'], (s) => ({ ...s, name }), true);
+      } else editSystem(id, ['name'], (s) => ({ ...s, name }), 'name');
     },
     previewCustomSystemPosition: (id, position) =>
       set((state) => ({
@@ -778,37 +832,46 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       const next = position.clone();
       const contested = moved({ kind: 'system', id }, from);
       const apply = (s: StarSystem) => ({ ...s, position: next });
-      editSystem(id, ['position'], apply, false, undefined, contested);
+      editSystem(id, ['position'], apply, undefined, undefined, contested);
     },
     updateCustomFleetPosition: (id, position, from) => {
       const next = position.clone();
       const contested = moved({ kind: 'fleet', id }, from);
-      editFleet(id, ['position'], (f) => ({ ...f, position: next }), false, contested);
+      editFleet(id, ['position'], (f) => ({ ...f, position: next }), undefined, contested);
     },
     updateCustomSystemMarkerSize: (id, value) =>
-      editSystem(id, ['markerSize'], (s) => ({ ...s, markerSize: clampMarkerSize(value) }), true),
+      editSystem(
+        id,
+        ['markerSize'],
+        (s) => ({ ...s, markerSize: clampMarkerSize(value) }),
+        'markerSize',
+      ),
     updateFleetMarkerSize: (id, value) =>
-      editFleet(id, ['markerSize'], (f) => ({ ...f, markerSize: clampMarkerSize(value) }), true),
+      editFleet(
+        id,
+        ['markerSize'],
+        (f) => ({ ...f, markerSize: clampMarkerSize(value) }),
+        'markerSize',
+      ),
     updateFleetStats: (id, updates, contested) => {
       const allowed = ['name', 'commander', 'faction', 'modelType', 'composition', 'shipCount'];
       const patch = Object.fromEntries(
         Object.entries(updates).filter(([field]) => allowed.includes(field)),
       );
       const fields = Object.keys(patch);
-      const continuous =
-        fields.length === 1 && ['name', 'commander', 'shipCount'].includes(fields[0]);
+      const typed = fields.length === 1 && ['name', 'commander', 'shipCount'].includes(fields[0]);
       editFleet(
         id,
         fields,
         (fleet) => {
           const next = { ...fleet, ...patch };
-          next.shipCount = shipTotal(
-            next.composition,
-            updates.composition?.length === 0 ? 0 : next.shipCount,
-          );
+          next.shipCount =
+            'composition' in patch
+              ? shipTotalAfter(fleet.shipCount, fleet.composition, next.composition)
+              : shipTotal(next.composition, next.shipCount);
           return next;
         },
-        continuous,
+        typed ? fields[0] : undefined,
         contested,
       );
     },
@@ -879,7 +942,16 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
             if (attempts.has(key)) {
               const { kind, id } = submitted;
               const now = await (kind === 'timeline' ? loadYear() : loadMapRow(kind, id));
-              if (now && attempts.has(key)) remote(submitted, now);
+              // Something new can have arrived after all and been deleted since. Without a trace
+              // of that it never arrived, and is sent again.
+              const gone =
+                !now &&
+                kind !== 'timeline' &&
+                change.change === 'created' &&
+                (await wasDeleted(kind, id));
+              // A live message can have settled it during these questions.
+              if (blocked()) continue;
+              if ((now || gone) && attempts.has(key)) remote(submitted, now || undefined);
               if (blocked()) continue;
               attempts.delete(key);
             }
@@ -968,6 +1040,11 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       } finally {
         set({ isWriting: false });
       }
+    },
+    showUnsaved: (show) => {
+      if (show === showsUnsaved) return;
+      showsUnsaved = show;
+      publish();
     },
     discardAllChanges: async () => {
       if (!get().isWriting) get().forgetChanges();

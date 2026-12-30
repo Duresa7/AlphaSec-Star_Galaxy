@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { membersOnly } from '@/lib/membersOnly';
+import { steadySession } from '@/lib/steadySession';
 import { logger } from '@/utils/logger';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
@@ -21,6 +22,12 @@ export const supabase: SupabaseClient = supabaseConfigured
         detectSessionInUrl: true,
         flowType: 'pkce',
       },
-      global: { fetch: membersOnly(supabaseAnonKey!) },
+      global: {
+        fetch: membersOnly(
+          supabaseAnonKey!,
+          steadySession((input, init) => fetch(input, init)),
+          () => supabase.auth.refreshSession(),
+        ),
+      },
     })
   : (null as unknown as SupabaseClient);

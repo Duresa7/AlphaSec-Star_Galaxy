@@ -75,5 +75,5 @@ export function summary(r: Resolved): string {
       .filter(Boolean)
       .join(', ');
   }
-  return writtenRecord((r.kind === 'planet' && r.planet.description) || r.system.description);
+  return writtenRecord((r.kind === 'planet' ? r.planet : r.system).description);
 }

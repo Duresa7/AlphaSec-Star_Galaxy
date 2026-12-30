@@ -31,7 +31,8 @@ export function findPlaces(query: string, systems: StarSystem[], fleets: Fleet[]
     if (!planet) return [];
     return [
       {
-        key: `planet-${planet.id}`,
+        // Planets of two systems can share an ID in old rows.
+        key: `planet-${system.id}-${planet.id}`,
         name: planet.name,
         detail: result.parentName ? `Planet in ${result.parentName}` : 'Planet',
         faction: planet.faction,

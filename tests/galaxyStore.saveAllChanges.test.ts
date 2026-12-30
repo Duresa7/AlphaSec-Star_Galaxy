@@ -32,6 +32,7 @@ vi.mock('@/data/supabaseStorage', () => ({
   loadCustomFleets: mocks.loadCustomFleets,
   loadMapRow: mocks.loadMapRow,
   mayEditMap: async () => true,
+  wasDeleted: async () => false,
   insertCustomSystem: mocks.insertCustomSystem,
   saveSystem: mocks.saveSystem,
   deleteCustomSystem: mocks.deleteCustomSystem,
@@ -687,9 +688,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     expect(get().writeError).toBeTruthy();
     get().applyRemoteSystemUpsert({
       ...item,
-      planets: [
-        { ...item.planets[0], description: 'Custom planet: new Prime', hyperlanes: undefined },
-      ],
+      planets: [{ ...item.planets[0], hyperlanes: undefined }],
       stored: {
         createdBy: 'user-1',
         updatedAt: 'v7',

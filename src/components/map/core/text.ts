@@ -16,5 +16,5 @@ export const splitList = (text?: string) =>
     .map((part) => part.trim())
     .filter(Boolean);
 
-/** Rows without a record come back as "Custom planet: Name", which nobody wrote. */
-export const writtenRecord = (text: string) => (/^Custom planet: /.test(text) ? '' : text);
+/** What people wrote about a place. Default text is left out when a row is read, and only there. */
+export const writtenRecord = (text: string) => text;

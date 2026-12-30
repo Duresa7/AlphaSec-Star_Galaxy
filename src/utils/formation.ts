@@ -1,3 +1,4 @@
+import { shipOfModel } from '@/data/shipCatalog';
 import type { ShipModelType } from '@/types';
 
 /** How long the ships of a fleet are when it is seen up close. */
@@ -42,7 +43,9 @@ export function formationCorners(lead: ShipModelType, escorts: ShipModelType[]):
     { type: lead, at: [0, 0, 0], size: LEAD_SIZE },
     ...escorts.map((type, i) => ({ type, at: WING[i], size: ESCORT_SIZE })),
   ];
-  return ships.flatMap(({ type, at, size }) => {
+  return ships.flatMap(({ type: stored, at, size }) => {
+    // An old fleet can name a ship there is no longer. This is the one drawn for it.
+    const type = shipOfModel(stored).modelType;
     const [side, up] = REACH[type];
     const wedge = WEDGE[type];
     const ends = [

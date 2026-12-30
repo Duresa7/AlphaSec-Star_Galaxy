@@ -45,7 +45,7 @@ it('does not upsert a stored override if the version no longer matches', async (
   table.select.mockReturnThis();
   await expect(saveSystem({ ...original, markerSize: 3 }, 'uid', original)).rejects.toThrow();
   expect(table.upsert).not.toHaveBeenCalled();
-  expect(table.update).toHaveBeenCalledWith({ marker_size: 3, planets: [] });
+  expect(table.update).toHaveBeenCalledWith({ marker_size: 3 });
   expect(table.eq).toHaveBeenCalledWith('updated_at', 'v1');
 });
 
@@ -86,9 +86,9 @@ it('checks unchanged edits without an empty update and preserves legacy planet J
   const edited = { ...original, planets: [{ ...original.planets[0], climate: 'Cold' }] };
   await saveSystem(edited, 'uid', original);
   expect(table.update).toHaveBeenCalledWith({ planets: [{ ...raw.planets[0], climate: 'Cold' }] });
-  // Older tabs lose planets that a live update leaves out, so they always go along, untouched.
+  // Reading JSON already rounds what a browser cannot hold, so nobody's list is sent back unasked.
   await saveSystem({ ...original, markerSize: 3 }, 'uid', original);
-  expect(table.update).toHaveBeenLastCalledWith({ marker_size: 3, planets: raw.planets });
+  expect(table.update).toHaveBeenLastCalledWith({ marker_size: 3 });
 });
 
 it('rejects zero-row writes for fleets, deletes and timeline changes', async () => {
@@ -159,9 +159,73 @@ it('derives ship totals on read without writing back legacy rows on unrelated ed
   expect(many.shipCount).toBe(5);
   expect(old.shipCount).toBe(50);
   await saveFleet({ ...many, name: 'Other' }, 'uid', many);
-  expect(table.update).toHaveBeenCalledWith({
-    name: 'Other',
-    composition: [{ quantity: 2 }, { quantity: 3 }],
+  expect(table.update).toHaveBeenCalledWith({ name: 'Other' });
+});
+
+describe('planets as they were stored long ago', () => {
+  const at = { position_x: 0, position_y: 0, position_z: 0, updated_at: 'v1', created_by: null };
+  /** What is on the map, and what one edit to a planet writes back. */
+  const read = async (planets: object[]) => {
+    const { dbToSystem, saveSystem } = await import('@/data/supabaseStorage');
+    const row = { id: 'w', name: 'World', ...at, planets } as unknown as DbSystem;
+    const system = dbToSystem(row);
+    const save = async (index: number, patch: Partial<Planet>) => {
+      const table = {
+        select: vi.fn().mockReturnThis(),
+        update: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        maybeSingle: vi.fn().mockResolvedValue({ data: row, error: null }),
+      };
+      from.mockReturnValue(table);
+      const next = system.planets.map((p, i) => (i === index ? { ...p, ...patch } : p));
+      await saveSystem({ ...system, planets: next }, 'uid', system);
+      return table.update.mock.calls[0][0].planets as object[];
+    };
+    return { system, save };
+  };
+
+  it.each([
+    [[{ id: 'a' }, { id: 'a' }, { id: 'a' }]],
+    // The ID that one planet gets for want of its own can belong to another.
+    [[{ id: 'w-planet-2' }, {}, { id: 'w-planet-2' }]],
+    [[{}, { id: 'w-prime' }, { id: 'w-prime-2' }]],
+  ])('tells planets apart that share an ID, and keeps what is stored (%j)', async (planets) => {
+    const { system, save } = await read(planets);
+    expect(new Set(system.planets.map((p) => p.id)).size).toBe(3);
+    expect((await read(planets)).system.planets.map((p) => p.id)).toEqual(
+      system.planets.map((p) => p.id),
+    );
+    expect(await save(1, { climate: 'Cold' })).toEqual([
+      planets[0],
+      { ...planets[1], climate: 'Cold' },
+      planets[2],
+    ]);
+  });
+
+  it.each([
+    ['Custom planet: Vhal. Home of ancient ruins', 'Custom planet: Vhal. Home of ancient ruins'],
+    ['Custom planet: Vhal II', 'Custom planet: Vhal II'],
+    ['Custom planet: Vhal', ''],
+    ['', ''],
+    [undefined, ''],
+  ])('takes only the untouched default text for no record (%j)', async (description, shown) => {
+    const { system, save } = await read([{ id: 'a', name: 'Vhal', description }]);
+    expect(system.planets[0].description).toBe(shown);
+    expect(system.description).toBe(shown);
+    expect(await save(0, { climate: 'Cold' })).toEqual([
+      { id: 'a', name: 'Vhal', ...(description !== undefined && { description }), climate: 'Cold' },
+    ]);
+  });
+
+  it('does not turn the default text into a record when the planet is renamed', async () => {
+    const { save } = await read([{ id: 'a', name: 'Vhal', description: 'Custom planet: Vhal' }]);
+    expect(await save(0, { name: 'Ord' })).toEqual([{ id: 'a', name: 'Ord', description: '' }]);
+  });
+
+  it('keeps a written record when the planet is renamed', async () => {
+    const description = 'Custom planet: Vhal. Home of ancient ruins';
+    const { save } = await read([{ id: 'a', name: 'Vhal', description }]);
+    expect(await save(0, { name: 'Ord' })).toEqual([{ id: 'a', name: 'Ord', description }]);
   });
 });
 
@@ -188,8 +252,10 @@ describe('saving over a stored column of an unexpected shape', () => {
   };
 
   it('refuses a base that never held the planets', async () => {
-    const { save, table } = await load(undefined);
-    await expect(save(0, { climate: 'Cold' })).rejects.toBeInstanceOf(MapConflictError);
+    const { before, table, storage } = await load(undefined);
+    const { before: whole } = await load([{ id: 'a' }]);
+    const next = { ...before, planets: whole.planets };
+    await expect(storage.saveSystem(next, 'uid', before)).rejects.toBeInstanceOf(MapConflictError);
     expect(table.update).not.toHaveBeenCalled();
   });
 
@@ -199,32 +265,46 @@ describe('saving over a stored column of an unexpected shape', () => {
     expect(table.update).toHaveBeenCalledWith({ marker_size: 3 });
   });
 
-  it.each([null, []])('fills in planets that are really empty (%j)', async (planets) => {
-    const { save, table } = await load(planets);
-    await save(0, { climate: 'Cold' });
-    expect(table.update.mock.calls[0][0].planets).toMatchObject([
-      { id: 'w-prime', climate: 'Cold' },
-    ]);
-  });
-
-  it.each(['text', { a: 1 }, 7])(
-    'does not replace planets it cannot read (%j)',
+  it.each([null, [], [null], 'text', { a: 1 }, 7])(
+    'shows no planet where none is stored, and never adds one (%j)',
     async (planets) => {
-      const { before, save, table } = await load(planets);
-      expect(before.planets).toHaveLength(1);
-      await expect(save(0, { climate: 'Cold' })).rejects.toThrow(/cannot be read/);
-      expect(table.update).not.toHaveBeenCalled();
+      const { before, table, storage } = await load(planets);
+      expect(before).toMatchObject({ planets: [], faction: 'neutral', description: '' });
+      await storage.saveSystem({ ...before, name: 'New' }, 'uid', before);
+      expect(table.update).toHaveBeenCalledWith({ name: 'New' });
     },
   );
 
   it('leaves the other entries exactly as they are stored', async () => {
     const stored = [null, 'odd', { id: 'b', name: 'B', legacy: 1 }];
-    const { save, table } = await load(stored);
-    await save(2, { climate: 'Cold' });
+    const { before, save, table } = await load(stored);
+    // The empty place is not a planet, but it stays where it is.
+    expect(before.planets.map((p) => p.id)).toEqual(['w-planet-2', 'b']);
+    await save(1, { climate: 'Cold' });
     expect(table.update).toHaveBeenCalledWith({
       planets: [null, 'odd', { id: 'b', name: 'B', legacy: 1, climate: 'Cold' }],
     });
-    await expect(save(1, { climate: 'Cold' })).rejects.toThrow(/cannot be read/);
+    await expect(save(0, { climate: 'Cold' })).rejects.toThrow(/cannot be read/);
+  });
+
+  it('shows words where words belong, and keeps what is stored', async () => {
+    const odd = { id: 7, name: { a: 1 }, type: 3, faction: ['x'], customColor: 5, customType: {} };
+    const { before, save, table } = await load([odd]);
+    const [planet] = before.planets;
+    expect(planet).toMatchObject({ id: '7', name: 'World', type: '3', faction: 'neutral' });
+    expect(planet).toMatchObject({ customColor: '5', customType: undefined });
+    await save(0, { climate: 'Cold' });
+    expect(table.update).toHaveBeenCalledWith({ planets: [{ ...odd, climate: 'Cold' }] });
+  });
+
+  it('counts with numbers that were stored as text, and names what has no name', async () => {
+    const { dbToFleet } = await import('@/data/supabaseStorage');
+    const composition = [{ name: null, quantity: '12' }, { name: 'B', quantity: '' }, null];
+    const fleet = dbToFleet({ id: 'f', name: 'F', ...at, composition } as unknown as DbFleet);
+    expect(fleet.composition).toEqual([
+      { name: '', shipClass: '', quantity: 12 },
+      { name: 'B', shipClass: '', quantity: '' },
+    ]);
   });
 
   it.each([

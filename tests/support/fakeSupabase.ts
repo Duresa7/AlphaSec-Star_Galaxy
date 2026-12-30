@@ -27,7 +27,6 @@ export const PUBLIC_KEY = 'public-key';
 export const STORAGE_KEY = 'sb-fake-auth-token';
 
 const HOUR = 3600;
-const now = () => Math.floor(Date.now() / 1000);
 
 const EDITORS = ['admin', 'bossman'];
 const MAP_TABLES = ['custom_systems', 'custom_fleets', 'custom_factions', 'app_settings'];
@@ -61,6 +60,7 @@ const NOT_FILTERS = ['select', 'order', 'limit', 'offset', 'columns', 'on_confli
 export function fakeSupabase(tables: Tables) {
   let stamps = 0;
   let sockets: FakeSocket[] = [];
+  const now = () => Math.floor(Date.now() / 1000) + server.ahead;
 
   const server = {
     tables,
@@ -68,6 +68,10 @@ export function fakeSupabase(tables: Tables) {
     maxRows: 1000,
     /** What happens to a request to renew a session. */
     renewal: 'works' as 'works' | 'unreachable' | 'refused',
+    /** After this many renewals the server wants no more of them for now. */
+    mostRenewals: Infinity,
+    /** How many seconds the clock of the server is ahead of the one here. */
+    ahead: 0,
     /** Without it, no live connection can be made. */
     live: true,
     /** How long the server needs before it passes on changes to a channel that has joined. */
@@ -122,7 +126,10 @@ export function fakeSupabase(tables: Tables) {
   function session(user: string, lasts = HOUR) {
     const expires = now() + lasts;
     return {
-      access_token: `member.${user}.${expires}.${++issued}`,
+      // Shaped like the real ones: whose it is can be read, and the last part would be the signature.
+      access_token: ['member', btoa(JSON.stringify({ sub: user, exp: expires })), ++issued].join(
+        '.',
+      ),
       refresh_token: `renew.${user}.${issued}`,
       token_type: 'bearer',
       expires_in: lasts,
@@ -145,8 +152,9 @@ export function fakeSupabase(tables: Tables) {
   function whoIs(token: string | null | undefined) {
     const parts = (token ?? '').replace(/^Bearer /, '').split('.');
     if (parts[0] !== 'member') return null;
-    if (Number(parts[2]) <= now()) throw new Error('JWT expired');
-    return parts[1];
+    const { sub, exp } = JSON.parse(atob(parts[1])) as { sub: string; exp: number };
+    if (exp <= now()) throw new Error('JWT expired');
+    return sub;
   }
   const roleOf = (user: string | null) =>
     user === null ? null : (tables.profiles.find((p) => p.id === user)?.role ?? 'user');
@@ -185,6 +193,12 @@ export function fakeSupabase(tables: Tables) {
       }
       server.renewals++;
       if (server.renewal === 'unreachable') throw offline();
+      if (server.renewals > server.mostRenewals) {
+        return {
+          status: 429,
+          body: { code: 'over_request_rate_limit', message: 'Request rate limit reached' },
+        };
+      }
       if (server.renewal === 'refused') {
         return {
           status: 400,
@@ -232,6 +246,7 @@ export function fakeSupabase(tables: Tables) {
       found = [];
       for (const sent of [body].flat() as Row[]) {
         const known = rows.find((r) => r.id !== undefined && r.id === sent.id);
+        if (known && prefer.includes('ignore-duplicates')) continue;
         if (known && !prefer.includes('merge-duplicates')) {
           return { status: 409, body: { code: '23505', message: 'duplicate key' } };
         }

@@ -439,6 +439,21 @@ describe('where icons are shown', () => {
   });
 });
 
+it('shares an icon that was changed after the answer to a new faction got lost', async () => {
+  const faction = { id: 'moon', label: 'Moon', markerColor: '#111111', barColor: '#222222' };
+  server.intercept = (request, go) => {
+    if (request.table !== 'custom_factions') return go();
+    if (request.method !== 'GET') go();
+    throw new TypeError('Failed to fetch');
+  };
+  expect(await store().createFaction({ ...faction, icon: 'witches' })).toBe(false);
+  expect(row('moon')).toMatchObject({ icon: 'witches' });
+  server.intercept = null;
+  expect(await store().createFaction({ ...faction, icon: 'jedi' })).toBe(true);
+  expect(row('moon')).toMatchObject({ icon: 'jedi', label: 'Moon' });
+  expect(server.tables.custom_factions.filter((f) => f.id === 'moon')).toHaveLength(1);
+});
+
 it('keeps an icon through an edit in the version of the map that knows none', async () => {
   server.edit('custom_factions', 'clans', { icon: 'mandalorian' });
   // Word for word what the released map sends when someone renames a faction.

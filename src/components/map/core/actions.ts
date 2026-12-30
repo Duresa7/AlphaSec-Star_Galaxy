@@ -17,7 +17,6 @@ import { shipCatalog } from '@/data/shipCatalog';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
-import { largestShare, normalizeFactionControl, sharesOf } from '@/utils/factionControl';
 import { addCatalogShip, shipTotal } from '@/utils/fleetComposition';
 import { getSolePlanet } from '@/utils/places';
 import { landing, middleSpot } from '../scene/mapView';
@@ -434,47 +433,12 @@ function applyFit(fleet: Fleet, draft: FleetDraft, { start, contested = [] }: Ed
 
 /* ── Editing ─────────────────────────────────────────────── */
 
-/**
- * Shares a planet out again after one share changed. Nobody drops off by sliding: the change stops
- * where the others still have a little. The planet goes to whoever now holds the most, unless
- * whoever controls it holds no share of it, as when it is contested. Then only an admin's own
- * choice changes that.
- */
-export function setControl(planet: Planet, faction: string, value: number) {
-  const current = Object.fromEntries(sharesOf(planet));
-  const holders = new Set([...Object.keys(current), faction]).size;
-  shareOut(planet, current, faction, Math.min(value, largestShare(holders)));
-}
+/** Gives a faction this share of a planet. The others keep what is left between them. */
+export const setControl = (planet: Planet, faction: string, value: number) =>
+  data().updatePlanetShare(planet.systemId, planet.id, faction, value);
 
 /** Takes one faction off a planet. Its share goes to the others. */
-export function removeControl(planet: Planet, faction: string) {
-  const current = Object.fromEntries(sharesOf(planet));
-  if (Object.keys(current).some((id) => id !== faction)) shareOut(planet, current, faction, 0);
-}
-
-function shareOut(
-  planet: Planet,
-  current: Record<string, number>,
-  editedFaction: string,
-  editedValue: number,
-) {
-  const next = normalizeFactionControl({
-    current,
-    editedFaction,
-    editedValue,
-    factionOrder: useFactionStore.getState().getFactionIds(),
-  });
-  const shares = Object.entries(next).filter((e): e is [string, number] => Boolean(e[1]));
-  const factionControl = Object.fromEntries(shares);
-  let faction = planet.faction;
-  if (faction in current) {
-    // On a tie the planet stays with whoever has it.
-    for (const [id, share] of shares) {
-      if (share > (factionControl[faction] ?? 0)) faction = id;
-    }
-  }
-  data().updatePlanetStats(planet.systemId, planet.id, { factionControl, faction });
-}
+export const removeControl = (planet: Planet, faction: string) => setControl(planet, faction, 0);
 
 export function setMarkerSize(resolved: Resolved, size: number) {
   if (resolved.kind === 'fleet') data().updateFleetMarkerSize(resolved.fleet.id, size);
@@ -508,19 +472,20 @@ function deleted(kind: MarkerKind, id: string, name: string) {
 export function remove(resolved: Resolved) {
   if (!isCustom(resolved)) return;
   if (resolved.kind === 'fleet') {
-    void data().removeCustomFleet(resolved.fleet.id);
+    void data().removeCustomFleet(resolved.fleet.id, resolved.fleet);
     deleted('fleet', resolved.fleet.id, resolved.fleet.name);
     return;
   }
   // A menu can have been open for a while, so this goes by the system as it is now.
   const system = data().systems.find((s) => s.id === resolved.system.id);
   if (!system) return;
-  if (isOnePlace(system)) removeSystem(system);
+  if (isOnePlace(system)) removeSystem(system, resolved.system);
   else askToDeleteSystem(system);
 }
 
-function removeSystem(system: StarSystem) {
-  void data().removeCustomSystem(system.id);
+/** `seen` is what someone had before them when they chose to delete it. */
+function removeSystem(system: StarSystem, seen: StarSystem) {
+  void data().removeCustomSystem(system.id, seen);
   deleted('system', system.id, placeName(system));
 }
 
@@ -536,7 +501,7 @@ function askToDeleteSystem(system: StarSystem) {
       const now = data().systems.find((s) => s.id === system.id);
       if (!now) return;
       // Someone else can add or rename a planet while the question is open.
-      if (planetList(now) === planetList(system)) removeSystem(now);
+      if (planetList(now) === planetList(system)) removeSystem(now, system);
       else askToDeleteSystem(now);
     },
   });
@@ -592,9 +557,16 @@ export function unsaved() {
 /** Puts everything away that only an editor may use. The work itself is kept, out of sight. */
 export function stopEditing() {
   leaveMap();
+  data().showUnsaved(false);
   if (unsaved()) {
     ui().notify('You can no longer edit the map. What you did not save is kept in this tab.');
   }
+}
+
+/** Brings the work back for whoever may edit again. */
+export function resumeEditing() {
+  ui().dismissToast();
+  data().showUnsaved(true);
 }
 
 /** The map as someone finds it who was never here. Only the look stays, as it does on a reload. */

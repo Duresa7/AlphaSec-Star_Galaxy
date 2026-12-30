@@ -13,17 +13,18 @@ import type { MapLook } from '@/types';
 import { useRole } from '@/hooks/useRole';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
+import { workOwner } from '@/store/unsavedWork';
 import { GalaxyLoading } from '@/components/map/GalaxyLoading';
 import { MapScene } from '@/components/map/scene/MapScene';
 import { TITLE } from '@/components/map/core/account';
-import { leaveMap, stopEditing } from '@/components/map/core/actions';
+import { leaveMap, resumeEditing, stopEditing } from '@/components/map/core/actions';
 import { OutOfDate, QuestionHost, ToastHost } from '@/components/map/core/overlays';
 import { Tooltips } from '@/components/map/core/Tooltips';
 import { clearSelection, useCloseUp, useResolved } from '@/components/map/core/selection';
 import { startOver } from '@/components/map/scene/mapView';
 import type { LoadState } from '@/components/map/core/hooks';
 import type { LookProps } from '@/components/map/core/look';
-import { finishTyping } from '@/components/map/core/useDraft';
+import { finishTyping, onceFieldsAreGone } from '@/components/map/core/useDraft';
 import { useSharedMap } from '@/components/map/core/useSharedMap';
 import { warnAboutUnsavedChanges } from '@/components/map/core/unsaved';
 import '@/components/map/core/base.css';
@@ -139,11 +140,19 @@ export function MapPage() {
     wasAdmin.current = isAdmin;
     if (isAdmin) return;
     stopEditing();
-    return () => useGalaxyUIStore.getState().dismissToast();
+    return resumeEditing;
   }, [isAdmin]);
 
-  // Half-finished work does not follow someone to another page. It waits here.
-  useEffect(() => leaveMap, []);
+  // Half-finished work does not follow someone to another page. It waits here, together with what
+  // was being typed when the map was taken away. Nobody else gets that, nor who chose to sign out.
+  useLayoutEffect(() => {
+    const owner = workOwner();
+    return () =>
+      onceFieldsAreGone(() => {
+        if (workOwner() === owner) finishTyping();
+        leaveMap();
+      });
+  }, []);
 
   return (
     <div className={`map-root ${LOOK_CLASS[look]}`}>
