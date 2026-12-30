@@ -116,6 +116,8 @@ globalThis.measure = async (v, seconds) => {
     ship.object.scale.setScalar(scale);
     ship.object.position.set(...position);
     ship.setEffects(v.effects ?? true);
+    // `hide` leaves out parts by name, to find what a view spends its time on.
+    ship.object.traverse((node) => v.hide?.includes(node.name) && (node.visible = false));
     scene.add(ship.object);
     live.push(ship);
   }

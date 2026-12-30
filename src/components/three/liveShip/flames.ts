@@ -122,7 +122,7 @@ const FRAGMENT = /* glsl */ `
     float rho = across(p.xy);
     // Outside the ragged edge only a faint halo is left, so skip the noise lookups.
     if (rho > uShape.x * (1.0 + max(uShape.y, 0.0) * max(p.z, 0.0)) * (1.35 + 0.5 * uShape.z))
-      return uEdge * exp(-rho * rho * 1.3) * exp(-max(p.z, 0.0) * 0.8) * 0.10 * mouthOnly(p.z, mouth);
+      return uEdge * exp(-rho * rho * 1.3 - max(p.z, 0.0) * 0.8) * 0.10 * mouthOnly(p.z, mouth);
     float z = p.z;
     // Behind the lip the gas is confined by the bell.
     float bell = mix(0.92, 0.76, clamp(-z / vEngine.x, 0.0, 1.0));
@@ -139,25 +139,33 @@ const FRAGMENT = /* glsl */ `
     // Ragged body. Turbulence grows as the gas leaves the nozzle.
     float radius = uShape.x * (1.0 + uShape.y * out_) * (1.0 - 0.62 * u * u);
     float s = rho / radius + n * uShape.z * (0.25 + 1.5 * smoothstep(0.0, 2.2, out_));
-    float tail = pow(max(1.0 - u - n * uShape.z * 0.35 * u, 0.0), 1.5);
-    float body = exp(-pow(max(s, 0.0), 2.0 * uFill) * 2.4) * tail;
+    float tail = max(1.0 - u - n * uShape.z * 0.35 * u, 0.0);
+    float body = exp(-pow(max(s, 0.0), 2.0 * uFill) * 2.4) * tail * sqrt(tail);
     float tongues = 0.55 + uShape.z * 1.5 * max(small - 0.36, 0.0) + (1.0 - uShape.z) * 0.35;
 
     // Hot core, pinched into knots when the jet is supersonic.
-    float phase = 6.2831853 * out_ / uJet.w;
-    float knot = pow(0.5 + 0.5 * cos(phase - 3.0), 3.0) * exp(-out_ * 0.30);
-    float neck = uJet.x * (1.0 - 0.7 * u) * mix(1.0, 0.70 + 0.30 * cos(phase), uJet.z * 0.8);
-    float core = exp(-pow(rho / neck, 2.0 * uFill)) * exp(-out_ / (vEngine.y * uJet.y));
+    float neck = uJet.x * (1.0 - 0.7 * u);
+    float knot = 0.0;
+    if (uJet.z > 0.0) {
+      float phase = 6.2831853 * out_ / uJet.w;
+      float beat = 0.5 + 0.5 * cos(phase - 3.0);
+      knot = beat * beat * beat * exp(-out_ * 0.30);
+      neck *= mix(1.0, 0.70 + 0.30 * cos(phase), uJet.z * 0.8);
+    }
+    float core = exp(-pow(rho / neck, 2.0 * uFill) - out_ / (vEngine.y * uJet.y));
     core *= 1.0 + uJet.z * 2.6 * knot + 0.5 * n;
     core *= smoothstep(1.0, 0.45, u); // a wide outlet must not end in a square edge
     float throat = exp(-(z + vEngine.x) * 2.2) * smoothstep(0.8, 0.2 + 0.5 * (1.0 - 1.0 / uFill), rho);
     // A centre body leaves a dark middle that the gas closes over further out.
-    float shut = vCoreB.w * (1.0 - smoothstep(0.0, 5.5, z));
-    float ring = smoothstep(shut * 0.62, shut * 1.25 + 1e-3, rho);
-    core = mix(core, exp(-pow((rho - (0.5 + 0.5 * vCoreB.w)) / 0.22, 2.0)) * 0.8 * exp(-out_ * 0.9),
-               vCoreB.w > 0.0 ? 1.0 - smoothstep(0.0, 2.2, z) : 0.0);
+    float ring = 1.0;
+    if (vCoreB.w > 0.0) {
+      float shut = vCoreB.w * (1.0 - smoothstep(0.0, 5.5, z));
+      ring = smoothstep(shut * 0.62, shut * 1.25 + 1e-3, rho);
+      float rim = (rho - (0.5 + 0.5 * vCoreB.w)) / 0.22;
+      core = mix(core, exp(-rim * rim - out_ * 0.9) * 0.8, 1.0 - smoothstep(0.0, 2.2, z));
+    }
 
-    float halo = exp(-rho * rho * 1.3) * exp(-out_ * 0.8) * 0.10;
+    float halo = exp(-rho * rho * 1.3 - out_ * 0.8) * 0.10;
     return wall * ring * (uCore * (core * 1.5 + throat * 1.1)
                  + uBody * (body * tongues * 0.85 + core * 0.4)
                  + uEdge * (halo + body * (1.0 - body) * 0.9));
