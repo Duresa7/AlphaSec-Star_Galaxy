@@ -76,7 +76,7 @@ export function WarmUp() {
   return (
     <>
       <DrawnPlanet />
-      <ModelBoundary>
+      <ModelBoundary files={[getPlanetModelPath(MODEL_PLANET)]}>
         <Suspense fallback={null}>
           <Model path={getPlanetModelPath(MODEL_PLANET)} bloomed />
         </Suspense>

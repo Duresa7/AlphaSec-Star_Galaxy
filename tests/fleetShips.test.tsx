@@ -123,13 +123,54 @@ describe('a fleet up close', () => {
     );
   });
 
-  it('keeps the light version of its lead ship when the full one cannot be loaded, and asks again', () => {
+  const broken = path('full/valor_cruiser');
+  /** The browser has a web page stored under the ship's address. What does the server have now? */
+  const poisoned = async (server: () => Response) => {
+    const send = vi.fn(async () => server());
+    vi.stubGlobal('fetch', send);
+    three.clear.mockImplementation((url: string) => void files.delete(url));
     arrive('light/valor_cruiser');
-    files.set(path('full/valor_cruiser'), new Error('404'));
-    render(<Formation lead="valor" escorts={[]} />);
+    files.set(broken, new Error('Unexpected token <'));
+    const view = render(<Formation lead="valor" escorts={[]} />);
     frame(3);
     expect(drawn()).toEqual(['light/valor_cruiser.glb']);
-    expect(three.clear).toHaveBeenCalledWith(path('full/valor_cruiser'));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (server().ok) arrive('full/valor_cruiser');
+    });
+    return { send, view };
+  };
+
+  it('fetches a lead ship once more, past what the browser has stored', async () => {
+    const { send } = await poisoned(() => new Response('glTF'));
+    frame(3);
+    expect(send).toHaveBeenCalledWith(broken, { cache: 'reload' });
+    expect(drawn()).toEqual(['full/valor_cruiser.glb']);
+  });
+
+  it('keeps the light version when it is not there either, and asks again next time', async () => {
+    const { send, view } = await poisoned(() => new Response('', { status: 404 }));
+    frame(3);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(drawn()).toEqual(['light/valor_cruiser.glb']);
+    expect(three.clear).toHaveBeenCalledWith(broken);
+    view.unmount();
+    arrive('full/valor_cruiser');
+    render(<Formation lead="valor" escorts={[]} />);
+    frame(3);
+    expect(drawn()).toEqual(['full/valor_cruiser.glb']);
+  });
+
+  it('fetches the picture of a ship once more as well', async () => {
+    const send = vi.fn(async () => new Response('RIFF'));
+    vi.stubGlobal('fetch', send);
+    const { container } = render(<ShipPreview ship={shipCatalog[0]} />);
+    const first = container.querySelector('img')!;
+    await act(async () => void fireEvent.error(first));
+    const second = container.querySelector('img')!;
+    expect(second).not.toBe(first);
+    await act(async () => void fireEvent.error(second));
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('hands over the pictures of a ship one a frame, and only then lets go of the light one', () => {

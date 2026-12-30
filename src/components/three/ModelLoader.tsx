@@ -3,12 +3,6 @@ import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { getPlanetModelPath } from '@/utils/planetModels';
 
-const CIVILIAN_MODEL_PATHS = [
-  '/models/ships/civilian_freighter.glb',
-  '/models/ships/civilian_corvette.glb',
-  '/models/ships/civilian_transport.glb',
-];
-
 interface PlanetModelProps {
   planetId: string;
   position: THREE.Vector3;
@@ -34,5 +28,3 @@ export function PlanetModel({
     </group>
   );
 }
-
-for (const path of CIVILIAN_MODEL_PATHS) useGLTF.preload(path);

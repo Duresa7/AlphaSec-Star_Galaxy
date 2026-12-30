@@ -18,6 +18,7 @@ import { ProceduralPlanet } from '@/components/three/ProceduralPlanet';
 import { useSharpness } from '@/components/three/sharpness';
 import { SpeedWatch } from '@/components/three/SpeedWatch';
 import { CivilianTrafficLayer } from '@/components/galaxy/CivilianTrafficLayer';
+import { CIVILIAN_MODEL_PATHS } from '@/utils/civilianModels';
 import {
   DOUBLE_CLICK_MS,
   DRAG_THRESHOLD_PX,
@@ -595,7 +596,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
           ? resolved && <CloseUp resolved={resolved} />
           : markers.map((marker) => <MapMarker key={marker.id} marker={marker} />)}
         {!closeUp && (
-          <ModelBoundary>
+          <ModelBoundary files={CIVILIAN_MODEL_PATHS}>
             <Suspense fallback={null}>
               <CivilianTrafficLayer />
             </Suspense>

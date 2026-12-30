@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
+import {
+  CIVILIAN_CORVETTE_PATH,
+  CIVILIAN_FREIGHTER_PATH,
+  CIVILIAN_MODEL_PATHS,
+  CIVILIAN_TRANSPORT_PATH,
+} from '@/utils/civilianModels';
 import * as THREE from 'three';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
@@ -16,10 +22,6 @@ import {
   type CivilianRoute,
   type RouteAnchor,
 } from '@/utils/civilianTraffic';
-
-const CIVILIAN_FREIGHTER_PATH = '/models/ships/civilian_freighter.glb';
-const CIVILIAN_CORVETTE_PATH = '/models/ships/civilian_corvette.glb';
-const CIVILIAN_TRANSPORT_PATH = '/models/ships/civilian_transport.glb';
 
 const SHIP_VARIANTS = [
   { path: CIVILIAN_FREIGHTER_PATH, scale: 0.65 },
@@ -177,9 +179,7 @@ function CivilianTrafficShip({ ship, trailLength, onComplete }: CivilianTrafficS
   );
 }
 
-useGLTF.preload(CIVILIAN_FREIGHTER_PATH);
-useGLTF.preload(CIVILIAN_CORVETTE_PATH);
-useGLTF.preload(CIVILIAN_TRANSPORT_PATH);
+for (const path of CIVILIAN_MODEL_PATHS) useGLTF.preload(path);
 
 export function CivilianTrafficLayer() {
   const showCivilianTraffic = useGalaxyUIStore((s) => s.showCivilianTraffic);

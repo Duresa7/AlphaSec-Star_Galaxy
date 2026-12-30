@@ -5,7 +5,7 @@
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "public, max-age=31536000, immutable"
+          "value": "public, no-cache"
         }
       ]
     },
@@ -50,7 +50,7 @@
   ],
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!assets/|models/|icons/|.*\\.(?:js|css|map|json|wasm|glb|webp|jpg|jpeg|png|svg|gif|ico|woff|woff2|webmanifest|txt|xml)$).*)",
       "destination": "/"
     }
   ]

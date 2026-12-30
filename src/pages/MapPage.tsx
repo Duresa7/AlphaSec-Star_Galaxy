@@ -30,12 +30,16 @@ import '@/components/map/core/base.css';
 const TOUR_STORAGE_KEY = 'map_tour_completed';
 const TOUR_DELAY_MS = 800;
 
-// Only the look in use is downloaded.
-const LOOKS = {
-  modern: lazy(() => import('@/components/map/modern/Modern')),
-  console: lazy(() => import('@/components/map/console/Console')),
+// Only the look in use is needed to begin with. The rest follows once the map is there, because an
+// update of the site takes the old files away from tabs that are still open.
+const parts = {
+  modern: () => import('@/components/map/modern/Modern'),
+  console: () => import('@/components/map/console/Console'),
+  builder: () => import('@/components/map/builders/Builder'),
 };
-const Builder = lazy(() => import('@/components/map/builders/Builder'));
+const LOOKS = { modern: lazy(parts.modern), console: lazy(parts.console) };
+const Builder = lazy(parts.builder);
+const PARTS_DELAY_MS = 3000;
 
 const LOOK_CLASS: Record<MapLook, string> = { modern: 'mod', console: 'con' };
 
@@ -93,6 +97,14 @@ export function MapPage() {
   useEffect(() => {
     if (drawn && load !== 'loading') startOver();
   }, [drawn, load]);
+
+  useEffect(() => {
+    if (load !== 'ready') return;
+    const timer = window.setTimeout(() => {
+      for (const part of Object.values(parts)) part().catch(() => {});
+    }, PARTS_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [load]);
 
   const [tour, setTour] = useState(false);
   useEffect(() => {

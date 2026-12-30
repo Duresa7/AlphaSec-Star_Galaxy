@@ -8,22 +8,41 @@ import { picturesOf, useShipFile } from '@/components/three/shipFiles';
 import { ProceduralPlanet } from '@/components/three/ProceduralPlanet';
 import { planetSurface } from '@/config/planetPresets';
 import { shipOfModel } from '@/data/shipCatalog';
-import { hasPlanetModel } from '@/utils/planetModels';
+import { fetchAfresh } from '@/utils/fetchAfresh';
+import { getPlanetModelPath, hasPlanetModel } from '@/utils/planetModels';
 import type { Planet, ShipModelType } from '@/types';
 
 const ORIGIN = new THREE.Vector3();
 
-/** A model that fails to load must not take the whole scene down with it. */
+/**
+ * A model that fails to load must not take the whole scene down with it. Its files are asked for
+ * once more, past what the browser has stored, and again whenever it is next needed.
+ */
 export class ModelBoundary extends Component<
-  { children: ReactNode; fallback?: ReactNode; onError?: () => void },
+  { children: ReactNode; fallback?: ReactNode; files?: string[] },
   { failed: boolean }
 > {
   state = { failed: false };
+  private retried = false;
+  private gone = false;
   static getDerivedStateFromError() {
     return { failed: true };
   }
+  componentDidMount() {
+    this.gone = false;
+  }
+  componentWillUnmount() {
+    this.gone = true;
+  }
   componentDidCatch() {
-    this.props.onError?.();
+    const { files = [] } = this.props;
+    const forget = () => files.forEach((file) => useGLTF.clear(file));
+    if (this.retried || !files.length) return forget();
+    this.retried = true;
+    void Promise.all(files.map(fetchAfresh)).then((arrived) => {
+      forget();
+      if (arrived.every(Boolean) && !this.gone) this.setState({ failed: false });
+    });
   }
   render() {
     return this.state.failed ? (this.props.fallback ?? null) : this.props.children;
@@ -70,7 +89,7 @@ export function PlanetUpClose({ planet, radius }: { planet: Planet; radius: numb
   const drawn = <ProceduralPlanet appearance={appearance} radius={radius} />;
   if (!hasPlanetModel(planet.id)) return drawn;
   return (
-    <ModelBoundary fallback={drawn}>
+    <ModelBoundary fallback={drawn} files={[getPlanetModelPath(planet.id)]}>
       <Suspense fallback={drawn}>
         <Turning>
           <Fitted size={radius * 2}>
@@ -143,7 +162,7 @@ function FleetShip({
   const { model } = shipOfModel(type);
   const url = model[version];
   return (
-    <ModelBoundary key={url} fallback={waiting} onError={() => useGLTF.clear(url)}>
+    <ModelBoundary key={url} fallback={waiting} files={[url]}>
       <Suspense fallback={waiting}>
         <Uploaded url={url} waiting={waiting}>
           <LiveShip model={model} version={version} />

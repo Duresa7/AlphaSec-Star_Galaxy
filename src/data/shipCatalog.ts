@@ -13,8 +13,10 @@ export interface ShipCatalogEntry {
 }
 
 /**
- * These files are cached for a year, so changed ships need a new folder: v2, and so on. Leave the
- * old one until nobody has a tab open that still asks for it.
+ * Changed ships need a new folder: v2, and so on, because browsers hold on to files by their
+ * address. Leave the old one until nobody has a tab open that still asks for it. A release that was
+ * undone needs a new folder too: the older site answers with a page for a file it does not have,
+ * and tells browsers to keep it for a year.
  */
 const FILES = '/models/fleet/v1';
 const files = (name: string): Pick<ShipCatalogEntry, 'model' | 'still'> => ({

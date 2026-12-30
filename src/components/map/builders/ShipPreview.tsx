@@ -9,11 +9,11 @@ import {
   type SyntheticEvent,
 } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
 import { useReducedMotion } from 'framer-motion';
 import * as THREE from 'three';
 import { LiveShip } from '@/components/three/liveShip/LiveShip';
 import { ModelBoundary } from '@/components/three/models';
+import { fetchAfresh } from '@/utils/fetchAfresh';
 import { useShipFile } from '@/components/three/shipFiles';
 import { shipCatalog, type ShipCatalogEntry } from '@/data/shipCatalog';
 import { Lights } from '../scene/Backdrop';
@@ -27,9 +27,21 @@ const VIEW = { fov: 24, position: new THREE.Vector3(1.1, 0.55, 1.2) };
 
 /** A small picture of a ship. `scripts/ships/stills.mjs` takes it from the live preview below. */
 export function ShipPreview({ ship }: { ship: ShipCatalogEntry }) {
+  const [tries, setTries] = useState(0);
+  const again = async () => {
+    if (!tries && (await fetchAfresh(ship.still))) setTries(1);
+  };
   return (
     <span className="p-ship-preview" data-ship={ship.id} aria-hidden="true">
-      <img src={ship.still} alt="" width={432} height={264} decoding="async" />
+      <img
+        key={tries}
+        src={ship.still}
+        alt=""
+        width={432}
+        height={264}
+        decoding="async"
+        onError={() => void again()}
+      />
     </span>
   );
 }
@@ -85,7 +97,7 @@ export function PreviewCanvas({
       onCreated={({ camera }) => camera.lookAt(0, 0, 0)}
     >
       <Lights />
-      <ModelBoundary key={ship.id} onError={() => useGLTF.clear(ship.model.light)}>
+      <ModelBoundary key={ship.id} files={[ship.model.light]}>
         <Suspense fallback={null}>
           <Turntable ship={ship} turning={turning} onDrawn={onDrawn} />
         </Suspense>
