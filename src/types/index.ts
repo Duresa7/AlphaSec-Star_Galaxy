@@ -290,6 +290,7 @@ export interface MapConflict {
   name: string;
   deleted: boolean;
   collision?: boolean;
+  savedCopy?: StarSystem | Fleet;
 }
 
 export interface PendingChange {

@@ -613,7 +613,7 @@ export function MapPage() {
               onClick={() => {
                 const map = useGalaxyDataStore.getState();
                 const items = conflict.kind === 'system' ? map.systems : map.fleets;
-                const draft = items.find((item) => item.id === conflict.id);
+                const draft = conflict.savedCopy ?? items.find((item) => item.id === conflict.id);
                 if (!draft) return;
                 const link = document.createElement('a');
                 link.download = `${draft.name}-draft.json`;

@@ -159,6 +159,9 @@ const history = new MapHistory();
 const keyOf = ({ kind, id }: Target) => kind + ':' + id;
 const attempts = new Map<string, { draft: Draft; uid: string }>();
 const deletedVersions = new Map<string, string>();
+// A create may be echoed and then deleted before its response arrives.
+// Absence before and after the request alone cannot distinguish that case.
+let writing: { target: Target; deleted: boolean } | undefined;
 
 function shared({ kind, id }: Target): Value {
   if (kind === 'system') return _systemsSnapshot.find((item) => item.id === id);
@@ -180,6 +183,7 @@ function remember(target: Target, value: Value) {
   const previous = shared(target) as StarSystem | Fleet | undefined;
   const stamp = version(previous);
   if (!value && stamp) deletedVersions.set(keyOf(target), stamp);
+  if (!value && writing && matches(writing.target, target)) writing.deleted = true;
   if (kind === 'system') {
     loading?.systems.add(id);
     _systemsSnapshot = replace(
@@ -280,7 +284,14 @@ function sameCreate(sent: StarSystem | Fleet, row: StarSystem | Fleet) {
   if ('planets' in sent && 'planets' in row) {
     return (
       (sent.customColor ?? '#FFFFFF') === (row.customColor ?? '#FFFFFF') &&
-      equalJSON(sent.planets, row.planets)
+      equalJSON(
+        sent.planets.map((planet) => ({
+          ...planet,
+          description: planet.description || 'Custom planet: ' + planet.name,
+          hyperlanes: planet.hyperlanes?.length ? planet.hyperlanes : undefined,
+        })),
+        row.planets,
+      )
     );
   }
   return (
@@ -312,7 +323,7 @@ function reconcile(draft: Draft, conflicts: MapConflict[]) {
   if (recoverCreate(draft)) return rest;
   const change = summarize(draft);
   if (!change) {
-    if (remote) forget(draft);
+    if (remote && !(writing && matches(writing.target, draft))) forget(draft);
     return rest;
   }
   if (change.change === 'deleted' && !remote) {
@@ -393,8 +404,8 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       JSON.stringify(changes) === JSON.stringify(state.pendingChanges)
         ? state.pendingChanges
         : changes;
-    const conflicts = (extra.conflicts ?? state.conflicts).filter((c) =>
-      changes.some((d) => matches(c, d)),
+    const conflicts = (extra.conflicts ?? state.conflicts).filter(
+      (c) => c.savedCopy || changes.some((d) => matches(c, d)),
     );
     const dirtySystemIds = new Set(changes.filter((c) => c.kind === 'system').map((c) => c.id));
     const dirtyFleetIds = new Set(changes.filter((c) => c.kind === 'fleet').map((c) => c.id));
@@ -419,6 +430,11 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     }
     set({
       ...extra,
+      writeError: changes.length
+        ? 'writeError' in extra
+          ? extra.writeError
+          : state.writeError
+        : null,
       systems,
       fleets,
       currentYear,
@@ -452,11 +468,8 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
 
   function record(target: Target, current: Value, operation: Operation) {
     const draft = history.drafts().find((d) => matches(d, target));
-    const before = draft
-      ? draft.after
-      : operation.fields.includes('position')
-        ? (shared(target) ?? current)
-        : current;
+    // A drag preview exists only in the rendered array.
+    const before = draft ? draft.after : (shared(target) ?? current);
     if (history.record(target, before, operation)) publish(target);
   }
 
@@ -712,14 +725,24 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       if (get().isWriting) return;
       const step = history.undo();
       if (!step) return;
-      if (!history.drafts().some((d) => matches(d, step))) attempts.delete(keyOf(step));
+      const remaining = history.drafts().find((d) => matches(d, step));
+      if (!remaining) attempts.delete(keyOf(step));
+      else if (
+        remaining.before !== undefined &&
+        shared(step) !== undefined &&
+        get().conflicts.some((c) => matches(c, step) && !c.deleted)
+      )
+        history.rebase(step, shared(step));
       publish(step, { writeError: null });
     },
     revertChange: (kind, id) => {
       if (get().isWriting) return;
       const target = { kind, id };
       forget(target);
-      publish(target, { writeError: null });
+      publish(target, {
+        writeError: null,
+        conflicts: get().conflicts.filter((c) => !matches(c, target)),
+      });
     },
     resolveConflict: (conflict, choice) => {
       const state = get();
@@ -776,21 +799,35 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
             change = summarize(draft)!;
             const previous = shared(draft);
             inserting = change.change === 'created';
+            writing = { target: draft, deleted: false };
             const value = await write(draft, uid, previous);
             const latest = shared(draft);
-            if (!sameVersion(previous, latest) && !sameVersion(latest, value)) {
-              // A newer realtime edit or delete superseded this response. Do not
-              // replace it with the older receipt or unblock a conflicted draft.
-              audit(draft, change);
-              continue;
+            const superseded =
+              (writing.deleted && value !== undefined) ||
+              (!sameVersion(previous, latest) && !sameVersion(latest, value));
+            let conflicts = get().conflicts.filter((c) => !matches(c, draft));
+            if (!superseded) remember(draft, value);
+            // A successful receipt always retires the submitted steps, even
+            // if the shared map has since moved on. Keep just later work.
+            acknowledge(draft, value);
+            if (superseded) {
+              const remaining = history.drafts().find((d) => matches(d, draft));
+              if (remaining) conflicts = reconcile(remaining, conflicts);
+              else if (writing.deleted && value && typeof value === 'object' && !latest) {
+                conflicts.push({
+                  kind: draft.kind,
+                  id: draft.id,
+                  name: value.name,
+                  deleted: true,
+                  savedCopy: value,
+                });
+              }
             }
-            remember(draft, value);
-            acknowledge(draft, shared(draft));
-            publish(draft, { conflicts: get().conflicts.filter((c) => !matches(c, draft)) });
+            publish(draft, { conflicts });
           } catch (error) {
             logger.error('Map write failed', error);
             if (error instanceof MapConflictError) refresh = true;
-            else if (
+            if (
               inserting &&
               !(error && typeof error === 'object' && 'code' in error && error.code) &&
               !(error instanceof Error && /Faction no longer exists/.test(error.message))
@@ -804,6 +841,8 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
               }
             }
             failures.set(key, issue(change, error));
+          } finally {
+            writing = undefined;
           }
         }
         if (refresh) await get().initializeData();
