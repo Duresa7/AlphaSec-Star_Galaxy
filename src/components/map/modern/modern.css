@@ -401,6 +401,7 @@
 }
 
 .mod-count {
+  min-width: 190px;
   min-height: 42px;
   padding: 2px 14px;
   border-radius: 10px;
@@ -804,6 +805,13 @@ div.mod-text.mod-record {
   }
   .mod-dock {
     bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+  .mod-changes {
+    justify-self: stretch;
+  }
+  .mod-count {
+    flex: 1;
+    min-width: 0;
   }
   .mod:has(.mod-sheet) .mod-dock {
     display: none;

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Minus, Plus, X } from 'lucide-react';
 import { useFactionStore } from '@/store/factionStore';
 import { TOPDOWN_MARKER_MAX_SIZE, TOPDOWN_MARKER_MIN_SIZE } from '@/config/topDownMarkerConfig';
@@ -81,6 +81,12 @@ function useDraft(value: string, onChange: (v: string) => void, live: boolean) {
   return {
     value: live ? value : (draft ?? value),
     onChange: (next: string) => (live ? onChange(next) : setDraft(next)),
+    /** Escape puts the old words back, and only then means anything else. */
+    onEscape: (e: KeyboardEvent<HTMLElement>) => {
+      if (e.key !== 'Escape' || draft === null) return;
+      e.preventDefault();
+      setDraft(null);
+    },
     onBlur: () => {
       if (draft !== null && draft.trim() !== value) onChange(draft.trim());
       setDraft(null);
@@ -119,6 +125,7 @@ export function TextField({
           onChange={(e) => draft.onChange(e.target.value)}
           onBlur={draft.onBlur}
           onKeyDown={(e) => {
+            draft.onEscape(e);
             if (e.key === 'Enter' && !live) e.currentTarget.blur();
           }}
         />
@@ -146,6 +153,7 @@ export function TextArea({
           placeholder={placeholder}
           onChange={(e) => draft.onChange(e.target.value)}
           onBlur={draft.onBlur}
+          onKeyDown={draft.onEscape}
         />
       )}
     </Field>

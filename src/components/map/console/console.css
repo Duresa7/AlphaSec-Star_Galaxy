@@ -554,8 +554,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  width: max-content;
-  max-width: min(860px, calc(100vw - 36px));
+  /* One width whatever it says, so its buttons stay under the pointer. */
+  width: min(760px, calc(100vw - 36px));
   padding: 10px 12px 13px 16px;
   border-radius: 8px;
   background: var(--metal);

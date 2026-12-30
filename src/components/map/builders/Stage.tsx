@@ -75,10 +75,17 @@ function Ships({ lead, escorts }: { lead: ShipModelType; escorts: ShipModelType[
     // The key stands for both.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wanted]);
+  const { width, height } = useThree((s) => s.size);
+  const escorted = shown.escorts.length > 0;
   return (
     <>
-      <Dissolve on={shown.lead} />
-      <Formation lead={shown.lead} escorts={shown.escorts} />
+      <Dissolve on={`${shown.lead} ${escorted}`} />
+      {/* Escorts trail to the right, so the whole group moves left, and shrinks on a narrow stage. */}
+      <group position-x={escorted ? -1.9 : 0} scale={Math.min(1, width / height / 1.1)}>
+        <group rotation={[0, Math.PI + 0.75, 0]}>
+          <Formation lead={shown.lead} escorts={shown.escorts} />
+        </group>
+      </group>
     </>
   );
 }
@@ -95,13 +102,11 @@ export function FleetStage({
   return (
     <Stage label={`Preview of ${name || 'the new fleet'}`} distance={17} near={7} far={28}>
       <Lights />
-      <group rotation={[0, Math.PI + 0.75, 0]}>
-        <ModelBoundary>
-          <Suspense fallback={null}>
-            <Ships lead={lead} escorts={escorts} />
-          </Suspense>
-        </ModelBoundary>
-      </group>
+      <ModelBoundary>
+        <Suspense fallback={null}>
+          <Ships lead={lead} escorts={escorts} />
+        </Suspense>
+      </ModelBoundary>
     </Stage>
   );
 }

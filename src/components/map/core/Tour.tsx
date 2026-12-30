@@ -25,9 +25,15 @@ function placeCard(box: DOMRect | null) {
 
 /** Points at each control in turn. Steps whose control is not on screen are left out. */
 export function Tour({ steps, onClose }: { steps: TourStep[]; onClose: () => void }) {
-  const [available] = useState(() =>
-    steps.filter((s) => !s.target || document.querySelector(s.target)),
-  );
+  const [available, setAvailable] = useState<TourStep[]>([]);
+  // The tour can arrive together with the controls, so it looks for them once they are in place.
+  useLayoutEffect(() => {
+    setAvailable(steps.filter((s) => !s.target || document.querySelector(s.target)));
+  }, [steps]);
+  return available.length > 0 && <TourCard available={available} onClose={onClose} />;
+}
+
+function TourCard({ available, onClose }: { available: TourStep[]; onClose: () => void }) {
   const [index, setIndex] = useState(0);
   const [box, setBox] = useState<DOMRect | null>(null);
   const next = useRef<HTMLButtonElement>(null);

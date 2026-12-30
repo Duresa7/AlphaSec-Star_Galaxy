@@ -95,7 +95,7 @@ import {
 } from '../core/hooks';
 import { otherLook, type LookProps } from '../core/look';
 import { ArrivalTitle, LookPicker } from '../core/overlays';
-import { changeName, changeSummary, useSaving } from '../core/saving';
+import { changeName, changeSummary, finishTypingFirst, useSaving } from '../core/saving';
 import { findPlaces } from '../core/search';
 import {
   backToMap,
@@ -1226,6 +1226,7 @@ function Changes() {
       {saving && (
         <motion.div
           className="mod-changes"
+          {...finishTypingFirst}
           data-tone={tone}
           role={tone === 'warn' || tone === 'bad' ? 'alert' : 'status'}
           initial={{ opacity: 0, transform: reduce ? 'none' : 'translateY(10px)' }}

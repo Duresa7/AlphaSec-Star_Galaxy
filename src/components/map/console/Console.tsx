@@ -86,7 +86,7 @@ import {
 } from '../core/hooks';
 import type { LookProps } from '../core/look';
 import { ArrivalTitle, LookPicker } from '../core/overlays';
-import { useSaving } from '../core/saving';
+import { finishTypingFirst, useSaving } from '../core/saving';
 import { findPlaces, fleetHit, systemHit } from '../core/search';
 import {
   backToMap,
@@ -459,6 +459,7 @@ function Commit() {
       {saving && (
         <motion.div
           className="con-commit"
+          {...finishTypingFirst}
           data-tone={saving.tone}
           role={saving.tone === 'warn' || saving.tone === 'bad' ? 'alert' : 'status'}
           initial={{ opacity: 0, transform: `translate(-50%, ${reduce ? 0 : 12}px)` }}

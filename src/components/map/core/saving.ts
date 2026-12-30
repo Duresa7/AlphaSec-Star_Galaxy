@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type MouseEvent } from 'react';
 import type { MapConflict, PendingChange } from '@/types';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { askToDiscard } from './actions';
@@ -46,6 +46,19 @@ export interface SavingState {
   busy: boolean;
   actions: SavingAction[];
 }
+
+/**
+ * For the bar of unsaved work. Pressing it leaves the cursor in the field, so the bar cannot change
+ * shape between press and release and put another button under the pointer. The click then finishes
+ * the edit, so it counts what was just typed.
+ */
+export const finishTypingFirst = {
+  onMouseDown: (e: MouseEvent) => e.preventDefault(),
+  onClickCapture: () => {
+    const field = document.activeElement;
+    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.blur();
+  },
+};
 
 /** Hands someone their own version of a planet or fleet before it leaves the map. */
 function downloadDraft({ kind, id, name, savedCopy }: MapConflict) {
