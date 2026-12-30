@@ -1,11 +1,13 @@
 import type { Fleet, PendingChange, StarSystem } from '@/types';
+import { equalJSON, mergeWork } from './mapMerge';
 
 export type Target = Pick<PendingChange, 'kind' | 'id'>;
 export type Value = StarSystem | Fleet | number | undefined;
 export type Operation = {
   fields: string[];
   planetId?: string;
-  continuous?: boolean;
+  /** Quick repeats of the same one, such as a slider being dragged, are one step to undo. */
+  repeats?: string;
   apply: (current: Value) => Value;
 };
 type Step = Target &
@@ -41,8 +43,8 @@ export function summarize(draft: Draft): PendingChange | undefined {
   };
 }
 
-// Only local actions enter this journal. Each operation changes one item and
-// can be replayed on a newer shared version without rolling back other fields.
+// Only local actions enter this journal. Each operation changes one item, and `rebase` puts what
+// it came to on top of a newer shared version without rolling back anything else.
 export class MapHistory {
   private steps: Step[] = [];
   private sequence = 0;
@@ -72,18 +74,17 @@ export class MapHistory {
 
   record(target: Target, before: Value, operation: Operation) {
     const after = operation.apply(before);
-    if (JSON.stringify(before) === JSON.stringify(after)) return false;
+    if (equalJSON(before, after)) return false;
     const time = Date.now();
     const last = this.steps[this.steps.length - 1];
     // Repeated absolute values for the same control replace one another.
     // Drag previews are separate from commits and never enter the journal.
     if (
-      operation.continuous &&
-      last?.continuous &&
+      operation.repeats &&
+      last?.repeats === operation.repeats &&
       last.sequence > this.boundary &&
       matches(last, target) &&
       last.planetId === operation.planetId &&
-      last.fields.join() === operation.fields.join() &&
       time - last.time <= 600
     ) {
       before = last.before;
@@ -125,14 +126,29 @@ export class MapHistory {
     this.steps = this.steps.filter((step) => !matches(step, target) || step.sequence > through);
   }
 
-  rebase(target: Target, base: Value) {
+  /**
+   * Puts the work on one item on top of this version. Every step then shows what the work up to
+   * there comes to, and one that no longer makes a difference is gone.
+   */
+  rebase(target: Target, theirs: Value) {
     this.boundary = this.sequence;
-    this.steps = this.steps.map((step) => {
-      if (!matches(step, target)) return step;
-      const before = base;
-      base = step.apply(before);
-      return { ...step, before, after: base };
+    const own = this.steps.filter((step) => matches(step, target));
+    if (!own.length) return;
+    const base = own[0].before;
+    let before = theirs;
+    const moved = new Map<Step, Step[]>();
+    own.forEach((step, i) => {
+      const steps = own.slice(0, i + 1).map(({ fields, planetId, apply }) => ({
+        fields,
+        planetId,
+        apply: (system: StarSystem) => apply(system) as StarSystem,
+      }));
+      const after = mergeWork<Value>(base, step.after, theirs, steps);
+      const same = equalJSON(before, after);
+      moved.set(step, same ? [] : [{ ...step, before, after }]);
+      before = after;
     });
+    this.steps = this.steps.flatMap((step) => moved.get(step) ?? step);
   }
 
   clear() {

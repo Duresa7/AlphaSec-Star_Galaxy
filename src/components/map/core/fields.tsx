@@ -197,7 +197,9 @@ export function Stepper({
   step?: number;
 }) {
   const known = value !== undefined && Number.isFinite(value);
-  const bounded = (n: number) => Math.min(max, Math.max(min, n));
+  // A stored number can be beyond the limit. It can only go down, but not all the way at once.
+  const limit = known ? Math.max(max, value) : max;
+  const bounded = (n: number) => Math.min(limit, Math.max(min, n));
   const draft = useDraft(
     known ? String(value) : '',
     (text, contested) => {

@@ -380,6 +380,8 @@ export interface MapConflict {
   name: string;
   deleted: boolean;
   collision?: boolean;
+  /** Both changed the ship list, and only one list as a whole can be kept. */
+  shipsClash?: boolean;
   savedCopy?: StarSystem | Fleet;
 }
 
@@ -440,6 +442,8 @@ export interface GalaxyDataStore {
     stats: PlanetStatsUpdate,
     contested?: boolean,
   ) => void;
+  /** Gives a faction this share of a planet, or takes it off the planet with none. */
+  updatePlanetShare: (systemId: string, planetId: string, faction: Faction, share: number) => void;
   addCustomSystem: (system: StarSystem) => Promise<void>;
   /** `seen` is what it looked like when it was chosen, in case someone else has changed it since. */
   removeCustomSystem: (id: string, seen?: StarSystem) => Promise<void>;

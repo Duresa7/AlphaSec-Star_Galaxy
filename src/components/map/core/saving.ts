@@ -111,7 +111,9 @@ function describeConflict(conflict: MapConflict, deleting: boolean) {
   }
   return {
     title: `Someone else also changed ${name}`,
-    detail: 'Keeping yours puts your changes on top of their newer version.',
+    detail: conflict.shipsClash
+      ? 'Some ships in its list cannot be told apart. If you keep yours, your whole ship list replaces theirs.'
+      : 'Keeping yours puts your changes on top of their newer version.',
     actions: [theirs('Use theirs'), mine('Keep mine')],
   };
 }

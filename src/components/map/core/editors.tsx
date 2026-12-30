@@ -491,8 +491,8 @@ const nameOfShip = ({ name, catalogId }: FleetShipEntry) =>
  */
 function shipKeys(entries: FleetShipEntry[]) {
   const seen = new Map<string, number>();
-  return entries.map(({ catalogId, name }) => {
-    const ship = `${catalogId} ${name}`;
+  return entries.map(({ catalogId, name, shipClass }) => {
+    const ship = `${catalogId} ${name} ${shipClass}`;
     const turn = (seen.get(ship) ?? 0) + 1;
     seen.set(ship, turn);
     return `${ship} ${turn}`;
