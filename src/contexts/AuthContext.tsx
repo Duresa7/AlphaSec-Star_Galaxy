@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, useCallback, type ReactNode } from 'react';
-import type { Session } from '@supabase/supabase-js';
+import { isAuthRetryableFetchError, type Session } from '@supabase/supabase-js';
 import {
   AuthContext,
   describeAuthError,
@@ -35,6 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(supabaseConfigured);
   const [authResolved, setAuthResolved] = useState(!supabaseConfigured);
+  const [sessionUnconfirmed, setSessionUnconfirmed] = useState(false);
   const [profileLoadingInitial, setProfileLoadingInitial] = useState(false);
   const [profileRefreshing, setProfileRefreshing] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -74,7 +75,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (sessionUserIdRef.current !== userId) {
         return;
       }
-      setProfile((data as UserProfile | null) ?? null);
+      // An empty answer says nothing about someone who is known. The server guards their rights.
+      setProfile((known) => (data as UserProfile | null) ?? (known?.id === userId ? known : null));
       resolvedProfileUserIdRef.current = userId;
       setProfileError(null);
     } catch (error) {
@@ -152,6 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const previousSessionUserId = sessionUserIdRef.current;
       const nextSessionUserId = newSession?.user?.id ?? null;
       setSession(newSession);
+      setSessionUnconfirmed(false);
 
       if (nextSessionUserId) {
         recognize(nextSessionUserId);
@@ -184,18 +187,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, newSession) => {
-      resolveAuthState(newSession, event);
+      // It also starts without a session when renewing one failed. `readSession` can tell.
+      if (!newSession && event === 'INITIAL_SESSION') void readSession();
+      else resolveAuthState(newSession, event);
     });
 
-    void withTimeout(
-      supabase.auth.getSession(),
-      SESSION_BOOTSTRAP_TIMEOUT_MS,
-      'Session bootstrap timed out.',
-    )
-      .then(({ data }) => {
-        resolveAuthState(data.session ?? null, 'MANUAL');
-      })
-      .catch(() => {});
+    /** A session that could not be renewed is not the same as none. It comes back by itself. */
+    const readSession = () =>
+      withTimeout(
+        supabase.auth.getSession(),
+        SESSION_BOOTSTRAP_TIMEOUT_MS,
+        'Session bootstrap timed out.',
+      )
+        .then(({ data, error }) => {
+          if (data.session || !isAuthRetryableFetchError(error)) {
+            resolveAuthState(data.session ?? null, 'MANUAL');
+          } else if (!sessionUserIdRef.current) setSessionUnconfirmed(true);
+        })
+        .catch(() => {
+          if (!sessionUserIdRef.current) setSessionUnconfirmed(true);
+        });
+    void readSession();
 
     const timeout = window.setTimeout(() => {
       if (!initialAuthResolvedRef.current) {
@@ -472,6 +484,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profile,
         loading,
         authResolved,
+        sessionUnconfirmed,
         profileLoadingInitial,
         profileRefreshing,
         profileError,

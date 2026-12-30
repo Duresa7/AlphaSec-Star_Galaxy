@@ -1,6 +1,6 @@
 import { useMemo, type MouseEvent } from 'react';
 import type { MapConflict, PendingChange } from '@/types';
-import { useGalaxyDataStore } from '@/store/galaxyDataStore';
+import { SESSION_ERROR, useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { askToDiscard } from './actions';
 import { count } from './text';
 
@@ -116,6 +116,17 @@ function describeConflict(conflict: MapConflict, deleting: boolean) {
   };
 }
 
+const RENEWING =
+  'Your sign-in could not be renewed just now. The map comes back by itself, usually within a minute.';
+
+/** Why the map is not there, for the screen that takes its place. */
+export function useLoadProblem() {
+  const loadError = useGalaxyDataStore((s) => s.loadError);
+  const detail =
+    loadError === SESSION_ERROR ? RENEWING : 'The shared planets and fleets did not arrive.';
+  return `${detail} Nothing that was saved is lost.`;
+}
+
 /** Everything about unsaved work, in the words both looks use. Null when there is none. */
 export function useSaving(): SavingState | null {
   const changes = useGalaxyDataStore((s) => s.pendingChanges);
@@ -130,13 +141,14 @@ export function useSaving(): SavingState | null {
     const { saveAllChanges, initializeData, dismissWriteError } = useGalaxyDataStore.getState();
     const base = { changes: [], canUndo: false, busy: false };
     if (loadError) {
+      const detail = changes.length
+        ? 'Saving is paused. Your changes are still here.'
+        : 'What you see may be out of date.';
       return {
         ...base,
         tone: 'bad',
         title: 'Lost the shared map',
-        detail: changes.length
-          ? 'Saving is paused. Your changes are still here.'
-          : 'What you see may be out of date.',
+        detail: loadError === SESSION_ERROR ? `${detail} ${RENEWING}` : detail,
         actions: [{ label: 'Try again', primary: true, run: () => void initializeData() }],
       };
     }

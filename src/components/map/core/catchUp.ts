@@ -1,0 +1,44 @@
+import { loadMapRows, loadVersions } from '@/data/supabaseStorage';
+import { useGalaxyDataStore } from '@/store/galaxyDataStore';
+import type { MarkerKind } from './refetch';
+
+/**
+ * Brings the planets or fleets up to date after a time without live messages. It asks for the
+ * versions of all of them and then only for the rows that are new, which is a small part of a full
+ * load. What it finds goes the way of a live message, so unsaved work is treated the same.
+ */
+export async function catchUpWith(
+  kind: MarkerKind,
+  {
+    signal,
+    deleted,
+    onDelete,
+  }: {
+    signal: AbortSignal;
+    /** Whether a live message said meanwhile that this one is gone. */
+    deleted: (id: string) => boolean;
+    onDelete: (id: string) => void;
+  },
+) {
+  const store = useGalaxyDataStore.getState();
+  const before = store.versions(kind);
+  const now = await loadVersions(kind);
+  const changed = [...now].filter(([id, version]) => !store.holdsVersion(kind, id, version));
+  const rows = changed.length
+    ? await loadMapRows(
+        kind,
+        changed.map(([id]) => id),
+      )
+    : [];
+  if (signal.aborted) return;
+  for (const item of rows) {
+    if (deleted(item.id)) continue;
+    if ('planets' in item) store.applyRemoteSystemUpsert(item);
+    else store.applyRemoteFleetUpsert(item);
+  }
+  const known = store.versions(kind);
+  for (const [id, version] of before) {
+    // With another version by now, it was made again after the list was read.
+    if (!now.has(id) && known.get(id) === version) onDelete(id);
+  }
+}

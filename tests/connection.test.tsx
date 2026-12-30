@@ -1,0 +1,734 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
+import type { NavigateFunction } from 'react-router';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MapLook } from '../src/types';
+
+/*
+ * What someone sees when the session cannot be renewed or the connection breaks. Everything is
+ * real, down to the database client. Only the server and the 3D scene are stood in for.
+ */
+
+const { server, storageKey, stored } = await vi.hoisted(async () => {
+  const { fakeSupabase, PUBLIC_KEY, STORAGE_KEY, URL_BASE } =
+    await import('./support/fakeSupabase');
+  vi.stubEnv('VITE_SUPABASE_URL', URL_BASE);
+  vi.stubEnv('VITE_SUPABASE_ANON_KEY', PUBLIC_KEY);
+  const server = fakeSupabase({});
+  vi.stubGlobal('fetch', server.fetch);
+  vi.stubGlobal('WebSocket', server.WebSocket);
+  // The tour has been seen before.
+  const stored = new Map([['map_tour_completed', 'true']]);
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+    removeItem: (key: string) => void stored.delete(key),
+  });
+  return { server, storageKey: STORAGE_KEY, stored };
+});
+vi.mock('../src/components/map/scene/MapScene', () => ({
+  MapScene: () => <div className="map-surface" tabIndex={0} />,
+}));
+
+import { GalaxyRoute } from '../src/components/auth/GalaxyRoute';
+import { choose } from '../src/components/map/core/selection';
+import { AuthProvider } from '../src/contexts/AuthContext';
+import {
+  loadCustomFleets,
+  loadCustomSystems,
+  loadFactions,
+  loadMapRow,
+  loadSetting,
+  saveFleet,
+} from '../src/data/supabaseStorage';
+import { supabase } from '../src/lib/supabase';
+import { MapPage } from '../src/pages/MapPage';
+import { useFactionStore } from '../src/store/factionStore';
+import { useGalaxyDataStore } from '../src/store/galaxyDataStore';
+import { useGalaxySelectionStore } from '../src/store/galaxySelectionStore';
+import { useGalaxyUIStore } from '../src/store/galaxyUIStore';
+
+// Loaded once up front, so that no test waits for a download.
+import '../src/components/map/builders/Builder';
+import '../src/components/map/console/Console';
+import '../src/components/map/modern/Modern';
+
+const data = () => useGalaxyDataStore.getState();
+const fleet = (id = 'dawn') => data().fleets.find((f) => f.id === id);
+const system = (id = 'vhal') => data().systems.find((s) => s.id === id);
+
+const at = { position_x: 1, position_y: 0, position_z: 1 };
+const FLEET = (id: string, name: string) => ({
+  id,
+  name,
+  ...at,
+  faction: 'neutral',
+  ship_count: 12,
+  model_type: 'valor',
+  marker_size: 2,
+  commander: 'Old',
+  composition: [],
+  created_by: 'ben',
+  updated_at: server.stamp(),
+});
+const SYSTEM = (id: string, name: string) => ({
+  id,
+  name,
+  ...at,
+  custom_color: null,
+  marker_size: 2,
+  planets: [{ id: `${id}-1`, name, type: 'ice', faction: 'neutral', description: 'Record' }],
+  created_by: 'ben',
+  updated_at: server.stamp(),
+});
+
+const wait = (ms = 200) => act(() => vi.advanceTimersByTimeAsync(ms));
+const page = () => document.body.textContent ?? '';
+
+let go: NavigateFunction;
+let path: string;
+function Site() {
+  go = useNavigate();
+  path = useLocation().pathname;
+  return (
+    <Routes>
+      <Route path="/" element={<p>Home</p>} />
+      <Route
+        path="/map"
+        element={
+          <GalaxyRoute>
+            <MapPage />
+          </GalaxyRoute>
+        }
+      />
+    </Routes>
+  );
+}
+const visit = async (to: string) => {
+  act(() => void go(to));
+  await wait();
+};
+/** Opens the map with a session that has this many seconds left. */
+async function openMap(look: MapLook = 'modern', seconds = 3600) {
+  useGalaxyUIStore.getState().setLook(look);
+  stored.set(storageKey, JSON.stringify(server.session('ada', seconds)));
+  render(
+    <MemoryRouter initialEntries={['/map']}>
+      <AuthProvider>
+        <Site />
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+  await wait(400);
+}
+/** The session runs out and the server that renews it cannot be reached. */
+async function loseSession() {
+  server.renewal = 'unreachable';
+  await wait(240_000);
+}
+const mayEdit = () =>
+  screen.queryAllByRole('button', { name: /^(Add a planet or fleet|Build)$/ }).length > 0;
+const note = () => /may be out of date/i.test(page());
+const wholeReads = () =>
+  server.requests.filter(
+    (r) => r.method === 'GET' && /custom_(systems|fleets)/.test(r.table) && !r.params.has('id'),
+  );
+const fullReads = () => wholeReads().filter((r) => r.params.get('select') === '*');
+
+beforeAll(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  Element.prototype.scrollIntoView = vi.fn();
+  Element.prototype.scrollTo = vi.fn() as never;
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.open = false;
+  };
+});
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-30T12:00:00Z'));
+  void supabase.auth.startAutoRefresh();
+  Object.assign(server, {
+    renewal: 'works',
+    live: true,
+    listensAfter: 10,
+    maxRows: 1000,
+    intercept: null,
+    requests: [],
+  });
+  Object.assign(server.tables, {
+    profiles: [
+      { id: 'ada', email: 'ada@example.test', role: 'admin' },
+      { id: 'ben', email: 'ben@example.test', role: 'admin' },
+    ],
+    custom_systems: [SYSTEM('vhal', 'Vhal')],
+    custom_fleets: [FLEET('dawn', 'Dawn'), FLEET('dusk', 'Dusk')],
+    custom_factions: [
+      {
+        id: 'clan',
+        label: 'Clan',
+        marker_color: '#112233',
+        bar_color: '#112233',
+        sort_order: 9,
+        is_builtin: false,
+      },
+    ],
+    app_settings: [{ key: 'current_year', value: 190 }],
+  });
+});
+afterEach(async () => {
+  cleanup();
+  server.renewal = 'works';
+  server.live = true;
+  // The client outlives a test, so nothing of it may still wait on this test's clock.
+  void supabase.auth.signOut({ scope: 'local' });
+  void supabase.auth.stopAutoRefresh();
+  void supabase.realtime.removeAllChannels();
+  await vi.advanceTimersByTimeAsync(15_000);
+  void supabase.realtime.disconnect();
+  await vi.advanceTimersByTimeAsync(1000);
+  data().forgetChanges();
+  useGalaxyDataStore.setState(useGalaxyDataStore.getInitialState(), true);
+  useGalaxySelectionStore.getState().setSelectedSystem(null);
+  useGalaxySelectionStore.getState().setSelectedFleet(null);
+  useGalaxyUIStore.setState(useGalaxyUIStore.getInitialState(), true);
+});
+
+describe.each(['modern', 'console'] as const)('%s: a session that cannot be renewed', (look) => {
+  it('leaves the map, the rights and the work of whoever is there alone', async () => {
+    await openMap(look, 120);
+    expect(mayEdit()).toBe(true);
+    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+    await loseSession();
+    expect(page()).not.toContain('Access Restricted');
+    expect(mayEdit()).toBe(true);
+    expect(fleet()?.commander).toBe('Mine');
+    expect(fleet('dusk')).toBeDefined();
+    expect(data().currentYear).toBe(190);
+    expect(page()).not.toMatch(/Someone else/);
+  });
+
+  it('counts opening the map again as a failed load, not as an empty map', async () => {
+    await openMap(look, 120);
+    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+    await visit('/');
+    await loseSession();
+    await visit('/map');
+    await wait(5000);
+    expect(page()).not.toMatch(/Someone else deleted|Let it go|Access Restricted/);
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(page()).toMatch(/sign-in/i);
+    expect(data().pendingChanges).toHaveLength(1);
+    expect(fleet()?.commander).toBe('Mine');
+
+    server.edit('custom_fleets', 'dusk', { commander: 'Theirs' });
+    server.renewal = 'works';
+    await wait(120_000);
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(data().loadError).toBeNull();
+    expect(fleet()?.commander).toBe('Mine');
+    expect(fleet('dusk')?.commander).toBe('Theirs');
+    expect(data().currentYear).toBe(190);
+    expect(data().conflicts).toEqual([]);
+  });
+
+  it('catches up and hears changes again once it is renewed', async () => {
+    await openMap(look, 120);
+    await loseSession();
+    expect(note()).toBe(true);
+    server.edit('custom_fleets', 'dusk', { commander: 'Meanwhile' });
+    await wait(1000);
+    expect(fleet('dusk')?.commander).toBe('Old');
+    server.renewal = 'works';
+    await wait(120_000);
+    expect(fleet('dusk')?.commander).toBe('Meanwhile');
+    expect(note()).toBe(false);
+    server.edit('custom_fleets', 'dusk', { commander: 'Later' });
+    await wait(1000);
+    expect(fleet('dusk')?.commander).toBe('Later');
+  });
+
+  it('says why it cannot save, and saves later', async () => {
+    await openMap(look, 120);
+    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+    await loseSession();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await wait(1000);
+    expect(page()).toMatch(/confirm that you are signed in/i);
+    expect(data().pendingChanges).toHaveLength(1);
+    server.renewal = 'works';
+    await wait(120_000);
+    fireEvent.click(screen.getByRole('button', { name: /^(Save|Try again)$/ }));
+    await wait(1000);
+    expect(data().pendingChanges).toEqual([]);
+    expect(server.tables.custom_fleets[0].commander).toBe('Mine');
+  });
+
+  it('does not show a map or send anyone away when it is opened in that state', async () => {
+    server.renewal = 'unreachable';
+    await openMap(look, -10);
+    for (const seconds of [6, 10, 30]) {
+      await wait(seconds * 1000);
+      expect(path).toBe('/map');
+      expect(document.querySelector('.map-look')).toBeNull();
+      expect(page()).not.toContain('Access Restricted');
+    }
+    expect(page()).toMatch(/could not confirm your sign-in/i);
+    server.renewal = 'works';
+    await wait(120_000);
+    expect(document.querySelector('.map-look')).not.toBeNull();
+    expect(mayEdit()).toBe(true);
+    expect(fleet()).toBeDefined();
+  });
+});
+
+describe('someone who may no longer see the map', () => {
+  it('does not find everything deleted', async () => {
+    await openMap();
+    await wait(2000);
+    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+    server.tables.profiles[0].role = 'user';
+    const reads = [loadCustomSystems(), loadCustomFleets(), loadMapRow('fleet', 'dawn')];
+    const results = Promise.allSettled(reads);
+    server.drop();
+    await wait(20_000);
+    expect((await results).map((r) => r.status)).toEqual(['rejected', 'rejected', 'rejected']);
+    expect(data().conflicts).toEqual([]);
+    expect(fleet('dusk')).toBeDefined();
+    expect(fleet()?.commander).toBe('Mine');
+  });
+});
+
+describe('without a valid session', () => {
+  it('no read of the map is believed, and nothing is sent', async () => {
+    await openMap('modern', 120);
+    const base = fleet()!;
+    await loseSession();
+    server.requests = [];
+    const attempts = [
+      loadCustomSystems(),
+      loadCustomFleets(),
+      loadFactions(),
+      loadSetting('current_year'),
+      loadMapRow('fleet', 'dawn'),
+      saveFleet({ ...base, commander: 'X' }, 'ada', base),
+    ].map((attempt) =>
+      attempt.then(
+        () => 'believed',
+        (error: { code?: string }) => error.code,
+      ),
+    );
+    await wait(1000);
+    expect(new Set(await Promise.all(attempts))).toEqual(new Set(['no_session']));
+    expect(server.requests).toEqual([]);
+  });
+
+  it('someone whose session really ended is asked to sign in', async () => {
+    await openMap('modern', 120);
+    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+    server.renewal = 'refused';
+    await wait(240_000);
+    expect(path).toBe('/');
+    expect(data().pendingChanges).toHaveLength(1);
+  });
+
+  it('a visitor who never signed in is sent to the front page', async () => {
+    await openMap('modern', 120);
+    cleanup();
+    stored.delete(storageKey);
+    render(
+      <MemoryRouter initialEntries={['/map']}>
+        <AuthProvider>
+          <Site />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    await wait(400);
+    expect(path).toBe('/');
+  });
+});
+
+describe.each(['modern', 'console'] as const)('%s: a connection that breaks', (look) => {
+  /** Away for this long, and what others do in the meantime. */
+  async function away(ms: number, meanwhile: () => void) {
+    server.live = false;
+    server.drop();
+    await wait(ms / 2);
+    meanwhile();
+    await wait(ms / 2);
+    server.live = true;
+    await wait(40_000);
+  }
+
+  it('catches up with everything that happened, without loading the whole map', async () => {
+    await openMap(look);
+    await wait(15_000);
+    act(() => choose({ kind: 'fleet', id: 'dusk' }, true));
+    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+    server.requests = [];
+    await away(20_000, () => {
+      server.edit('custom_fleets', 'dusk', { commander: 'Theirs' });
+      server.edit('custom_systems', 'vhal', { name: 'Vhal Prime' });
+      server.add('custom_fleets', FLEET('new', 'New Fleet'));
+      server.edit('app_settings', 'current_year', { value: 200 });
+      server.edit('custom_factions', 'clan', { label: 'New Clan' });
+    });
+    expect(fleet('dusk')?.commander).toBe('Theirs');
+    expect(system()?.name).toBe('Vhal Prime');
+    expect(fleet('new')).toBeDefined();
+    expect(data().currentYear).toBe(200);
+    expect(useFactionStore.getState().getFactionLabel('clan')).toBe('New Clan');
+    expect(fleet()?.commander).toBe('Mine');
+    expect(data().conflicts).toEqual([]);
+    expect(useGalaxySelectionStore.getState().selectedFleetId).toBe('dusk');
+    expect(fullReads()).toEqual([]);
+  });
+
+  it('asks about a change and a deletion as it does when it hears of them at once', async () => {
+    await openMap(look);
+    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+    await away(20_000, () => server.edit('custom_fleets', 'dawn', { commander: 'Theirs' }));
+    expect(page()).toContain('Someone else also changed Dawn');
+    fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
+    act(() => choose({ kind: 'fleet', id: 'dusk' }, true));
+    await wait(1000);
+    await away(20_000, () => server.remove('custom_fleets', 'dusk'));
+    expect(fleet('dusk')).toBeUndefined();
+    expect(fleet()?.commander).toBe('Mine');
+    await away(20_000, () => server.remove('custom_fleets', 'dawn'));
+    expect(page()).toContain('Someone else deleted Dawn');
+  });
+
+  it('says that the map may be out of date, but only when it takes more than a moment', async () => {
+    await openMap(look);
+    await wait(15_000);
+    expect(note()).toBe(false);
+    server.drop();
+    await wait(1500);
+    expect(note()).toBe(false);
+    await wait(15_000);
+    expect(note()).toBe(false);
+
+    server.live = false;
+    server.drop();
+    await wait(8000);
+    expect(note()).toBe(true);
+    // Unsaved work stays in reach, and so does the note.
+    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+    await wait(500);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+    expect(note()).toBe(true);
+    server.live = true;
+    await wait(40_000);
+    expect(note()).toBe(false);
+  });
+
+  it('tells someone who only looks as well', async () => {
+    server.tables.profiles[0].role = 'galaxy_user';
+    await openMap(look);
+    await wait(2000);
+    server.live = false;
+    server.drop();
+    await wait(8000);
+    expect(mayEdit()).toBe(false);
+    expect(note()).toBe(true);
+  });
+});
+
+describe('the live channel', () => {
+  it('misses nothing between loading and listening', async () => {
+    server.listensAfter = 1500;
+    await openMap();
+    expect(fleet()).toBeDefined();
+    server.edit('custom_fleets', 'dawn', { commander: 'In between' });
+    await wait(15_000);
+    expect(fleet()?.commander).toBe('In between');
+  });
+
+  it('comes back when the server closed it', async () => {
+    await openMap();
+    await wait(15_000);
+    server.closeChannels();
+    server.edit('custom_fleets', 'dawn', { commander: 'Unheard' });
+    await wait(30_000);
+    expect(fleet()?.commander).toBe('Unheard');
+    server.edit('custom_fleets', 'dawn', { commander: 'Heard' });
+    await wait(500);
+    expect(fleet()?.commander).toBe('Heard');
+  });
+
+  it('does not ask for the map again and again when the connection flaps', async () => {
+    await openMap();
+    await wait(15_000);
+    server.requests = [];
+    for (let i = 0; i < 30; i++) {
+      server.drop();
+      await wait(2000);
+    }
+    server.edit('custom_fleets', 'dawn', { commander: 'Unheard' });
+    await wait(20_000);
+    expect(fullReads()).toEqual([]);
+    // One look at each of the two lists, at most every ten seconds.
+    expect(wholeReads().length).toBeLessThanOrEqual(2 * 9);
+    expect(fleet()?.commander).toBe('Unheard');
+  });
+
+  it('keeps trying when catching up fails, and stops when the map is left', async () => {
+    await openMap();
+    await wait(15_000);
+    server.intercept = (request, answer) =>
+      request.params.get('select')?.includes('updated_at')
+        ? { status: 500, body: { code: 'XX000', message: 'down' } }
+        : answer();
+    server.drop();
+    server.edit('custom_fleets', 'dawn', { commander: 'Unheard' });
+    await wait(30_000);
+    expect(note()).toBe(true);
+    expect(data().loadError).toBeNull();
+    server.intercept = null;
+    await wait(60_000);
+    expect(fleet()?.commander).toBe('Unheard');
+    expect(note()).toBe(false);
+    await visit('/');
+    await wait(1000);
+    server.requests = [];
+    server.drop();
+    await wait(120_000);
+    expect(wholeReads()).toEqual([]);
+    expect(server.channels()).toEqual([]);
+  });
+});
+
+describe('more than one page of planets and fleets', () => {
+  const id = (n: number) => `item-${String(n).padStart(5, '0')}`;
+  const many = <T,>(count: number, make: (id: string, name: string) => T) =>
+    Array.from({ length: count }, (_, n) => make(id(n), `Item ${n}`));
+  const load = async () => {
+    stored.set(storageKey, JSON.stringify(server.session('ada')));
+    void data().initializeData();
+    await wait(1000);
+  };
+
+  beforeEach(() => {
+    server.tables.custom_systems = many(2300, SYSTEM);
+    server.tables.custom_fleets = many(1000, FLEET);
+    server.tables.custom_factions = many(1100, (key, label) => ({
+      id: key,
+      label,
+      marker_color: '#112233',
+      bar_color: '#112233',
+      sort_order: 9,
+      is_builtin: false,
+    }));
+  });
+
+  it.each([1000, 300])('loads all of them when the server sends %i at a time', async (rows) => {
+    server.maxRows = rows;
+    await load();
+    expect(data().loadError).toBeNull();
+    expect(data().systems.filter((s) => s.id.startsWith('item-'))).toHaveLength(2300);
+    expect(data().fleets.filter((f) => f.id.startsWith('item-'))).toHaveLength(1000);
+    expect(useFactionStore.getState().getFactionById(id(1099))).toBeDefined();
+  });
+
+  it('skips and repeats nothing when rows come and go between two pages', async () => {
+    let answered = 0;
+    server.intercept = (request, answer) => {
+      const reply = answer();
+      if (request.table === 'custom_systems' && ++answered === 1) {
+        server.tables.custom_systems.splice(0, 5);
+        server.tables.custom_systems.push(SYSTEM('item-01500b', 'Late'));
+      }
+      return reply;
+    };
+    await load();
+    const loaded = data()
+      .systems.map((s) => s.id)
+      .filter((s) => s.startsWith('item-'));
+    expect(new Set(loaded).size).toBe(loaded.length);
+    for (let n = 5; n < 2300; n++) expect(loaded).toContain(id(n));
+    expect(loaded).toContain('item-01500b');
+  });
+
+  it('counts as failed when one page does not arrive', async () => {
+    server.intercept = (request, answer) =>
+      request.table === 'custom_systems' && request.params.get('id')?.startsWith('gt.')
+        ? { status: 500, body: { code: 'XX000', message: 'down' } }
+        : answer();
+    await load();
+    expect(data().loadError).not.toBeNull();
+    expect(system(id(1))).toBeUndefined();
+  });
+
+  it('catches up with all of them as well', async () => {
+    await openMap();
+    await wait(15_000);
+    server.requests = [];
+    server.live = false;
+    server.drop();
+    server.edit('custom_systems', id(2200), { name: 'Far Down' });
+    server.remove('custom_systems', id(1500));
+    server.live = true;
+    await wait(40_000);
+    expect(system(id(2200))?.name).toBe('Far Down');
+    expect(system(id(1500))).toBeUndefined();
+    expect(data().systems.filter((s) => s.id.startsWith('item-'))).toHaveLength(2299);
+    expect(fullReads()).toEqual([]);
+  });
+});
+
+describe.each(['modern', 'console'] as const)('%s: rights that are taken away', (look) => {
+  const role = async (name: string) => {
+    server.tables.profiles[0].role = name;
+    await wait(61_000);
+  };
+  const openName = async () => {
+    act(() => choose({ kind: 'fleet', id: 'dawn' }, true));
+    await wait(500);
+    if (look === 'console') fireEvent.click(screen.getByRole('switch', { name: 'Edit' }));
+    else fireEvent.click(screen.getByRole('button', { name: /^Name: / }));
+    return screen.getByRole('textbox', { name: 'Name' });
+  };
+
+  it('keeps what was being typed with the other unsaved work, and says so', async () => {
+    await openMap(look);
+    const field = await openName();
+    fireEvent.change(field, { target: { value: 'Half a na' } });
+    server.tables.profiles[0].role = 'galaxy_user';
+    await wait(59_800);
+    // Read the message before it goes away by itself.
+    for (let i = 0; i < 8 && !useGalaxyUIStore.getState().toast; i++) await wait(500);
+    expect(useGalaxyUIStore.getState().toast?.message).toMatch(/no longer edit/);
+    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
+    expect(data().pendingChanges.map((c) => c.fields)).toEqual([['name']]);
+    await role('admin');
+    expect(fleet()?.name).toBe('Half a na');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+  });
+
+  it('does not hand it to whoever signs in next', async () => {
+    await openMap(look);
+    const field = await openName();
+    fireEvent.change(field, { target: { value: 'Half a na' } });
+    server.tables.profiles[1].role = 'galaxy_user';
+    void supabase.auth.signInWithPassword({ email: 'ben@example.test', password: 'x' });
+    await wait(2000);
+    expect(mayEdit()).toBe(false);
+    expect(data().pendingChanges).toEqual([]);
+    expect(fleet()?.name).toBe('Dawn');
+  });
+
+  it.each([
+    ['a change', () => data().updateFleetStats('dawn', { commander: 'Mine' })],
+    ['a deletion', () => void data().removeCustomFleet('dawn')],
+    [
+      'something new',
+      () => void data().addCustomFleet({ ...fleet()!, id: 'fresh', name: 'Fresh' }),
+    ],
+  ])('says so when %s is refused', async (_, change) => {
+    for (const name of ['galaxy_user', 'user']) {
+      server.tables.profiles[0].role = 'admin';
+      await openMap(look);
+      act(change);
+      server.tables.profiles[0].role = name;
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await wait(1000);
+      expect(page()).toMatch(/no longer change the map/i);
+      expect(page()).not.toMatch(/Someone else|Check your connection/);
+      expect(data().pendingChanges).toHaveLength(1);
+      expect(fleet('dusk')).toBeDefined();
+      cleanup();
+      data().forgetChanges();
+    }
+  });
+});
+
+describe('when the answer to a save gets lost', () => {
+  /** The server stores the next change, but nobody hears back. */
+  const loseAnswer = () => {
+    server.intercept = (request, answer) => {
+      if (request.method === 'GET') return answer();
+      server.intercept = null;
+      answer();
+      throw new TypeError('Failed to fetch');
+    };
+  };
+  const save = async () => {
+    void data().saveAllChanges();
+    await wait(500);
+  };
+
+  it.each([
+    ['fleet', () => data().updateFleetStats('dawn', { commander: 'Mine' })],
+    [
+      'planet',
+      () => data().updatePlanetStats('vhal', 'vhal-1', { description: 'Mine', climate: 'Cold' }),
+    ],
+    ['year', () => data().setCurrentYear(195)],
+    ['deletion', () => void data().removeCustomFleet('dawn')],
+  ])('recognises its own change to a %s when it comes back', async (_, change) => {
+    await openMap();
+    act(change);
+    loseAnswer();
+    await save();
+    await wait(1000);
+    expect(data().conflicts).toEqual([]);
+    expect(data().pendingChanges).toEqual([]);
+    expect(data().writeError).toBeNull();
+  });
+
+  it.each([
+    ['fleet', () => data().updateFleetStats('dawn', { commander: 'Mine' })],
+    ['year', () => data().setCurrentYear(195)],
+  ])('recognises it when it only looks for it on the next try (%s)', async (_, change) => {
+    await openMap();
+    await wait(15_000);
+    server.live = false;
+    server.drop();
+    act(change);
+    loseAnswer();
+    await save();
+    expect(data().pendingChanges).toHaveLength(1);
+    expect(page()).toMatch(/Check your connection/);
+    await save();
+    expect(data().conflicts).toEqual([]);
+    expect(data().pendingChanges).toEqual([]);
+  });
+
+  it('keeps what was typed after it', async () => {
+    await openMap();
+    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+    loseAnswer();
+    void data().saveAllChanges();
+    act(() => data().updateFleetStats('dawn', { name: 'Later' }));
+    await wait(1000);
+    expect(data().conflicts).toEqual([]);
+    expect(data().pendingChanges.map((c) => c.fields)).toEqual([['name']]);
+    expect(fleet()).toMatchObject({ commander: 'Mine', name: 'Later' });
+  });
+
+  it('still asks when someone else changed it after that', async () => {
+    await openMap();
+    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+    server.intercept = (request) => {
+      if (request.method === 'GET') throw new TypeError('Failed to fetch');
+      server.intercept = null;
+      server.edit('custom_fleets', 'dawn', { commander: 'Theirs' });
+      throw new TypeError('Failed to fetch');
+    };
+    await save();
+    await wait(1000);
+    expect(data().conflicts).toHaveLength(1);
+    expect(data().pendingChanges).toHaveLength(1);
+  });
+});

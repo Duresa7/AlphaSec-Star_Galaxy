@@ -412,6 +412,8 @@ export interface GalaxyDataStore {
   fleets: Fleet[];
   isLoading: boolean;
   loadError: string | null;
+  /** The live connection has been gone for more than a moment. */
+  outOfDate: boolean;
   isWriting: boolean;
   writeError: string | null;
   dismissWriteError: () => void;
@@ -427,6 +429,8 @@ export interface GalaxyDataStore {
   applyRemoteFleetUpsert: (fleet: Fleet) => void;
   applyRemoteFleetDelete: (id: string) => void;
   applyRemoteYear: (year: number) => void;
+  /** The stored version of everything on the shared map that is not built in. */
+  versions: (kind: 'system' | 'fleet') => Map<string, string | undefined>;
   /** Whether this version of a shared item, or a newer one, has already arrived. */
   holdsVersion: (kind: 'system' | 'fleet', id: string, updatedAt: string | undefined) => boolean;
   updatePlanetStats: (

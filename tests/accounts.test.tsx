@@ -13,7 +13,7 @@ const db = vi.hoisted(() => {
   const channel = { on: () => channel, subscribe: () => channel };
   return {
     channel,
-    auth: null as null | ((event: string, session: unknown) => void),
+    auth: new Set<(event: string, session: unknown) => void>(),
     roles: {} as Record<string, string>,
     /** Holds back the answer to who someone is. */
     profile: null as null | Promise<void>,
@@ -27,9 +27,9 @@ vi.mock('@/lib/supabase', () => ({
   supabaseConfigured: true,
   supabase: {
     auth: {
-      onAuthStateChange: (callback: typeof db.auth) => {
-        db.auth = callback;
-        return { data: { subscription: { unsubscribe: () => {} } } };
+      onAuthStateChange: (callback: (event: string, session: unknown) => void) => {
+        db.auth.add(callback);
+        return { data: { subscription: { unsubscribe: () => db.auth.delete(callback) } } };
       },
       getSession: () => new Promise(() => {}),
       signOut: db.signOut,
@@ -124,7 +124,9 @@ const settle = (ms = 30) =>
   act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))));
 const tell = async (event: string, id: string | null) => {
   act(() =>
-    db.auth!(event, id && { user: { id, email: `${id}@example.test` }, access_token: 'x' }),
+    db.auth.forEach((hear) =>
+      hear(event, id && { user: { id, email: `${id}@example.test` }, access_token: 'x' }),
+    ),
   );
   await settle();
 };

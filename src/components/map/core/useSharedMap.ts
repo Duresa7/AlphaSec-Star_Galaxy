@@ -9,12 +9,14 @@ import {
   type DbFleet,
   type DbSystem,
 } from '@/data/supabaseStorage';
-import { supabase, supabaseConfigured } from '@/lib/supabase';
+import { supabaseConfigured } from '@/lib/supabase';
 import { useFactionStore } from '@/store/factionStore';
-import { LOAD_ERROR, useGalaxyDataStore } from '@/store/galaxyDataStore';
+import { loadProblem, useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { logger } from '@/utils/logger';
+import { catchUpWith } from './catchUp';
+import { stayInTouch } from './connection';
 import { refetch, stopFetching, type MarkerKind } from './refetch';
 
 const FACTION_REFRESH_MS = 300;
@@ -40,8 +42,12 @@ function onFleetChange(payload: RealtimePostgresChangesPayload<DbFleet>) {
 
 const isComplete = ({ errors }: { errors?: string[] | null }) => !errors?.length;
 
+/** What live messages said was deleted since catching up began. */
+const deletions = new Set<string>();
+
 function onDelete(kind: MarkerKind, id: string | undefined) {
   if (!id) return;
+  deletions.add(`${kind}:${id}`);
   // A read that is still under way may have seen the row just before it went.
   stopFetching(kind, id);
   applyDelete(kind, id);
@@ -73,7 +79,7 @@ function fetchRow(kind: MarkerKind, { id, updated_at }: { id?: string; updated_a
 /** What is on screen may be out of date, so saving stops until the map has been loaded again. */
 function lostTouch(error: unknown) {
   logger.error('Failed to keep the shared map up to date:', error);
-  useGalaxyDataStore.setState({ loadError: LOAD_ERROR });
+  useGalaxyDataStore.setState({ loadError: loadProblem(error) });
 }
 
 let yearMessages = 0;
@@ -82,14 +88,36 @@ function onSettingChange(
   payload: RealtimePostgresChangesPayload<{ key: string; value?: unknown }>,
 ) {
   if (payload.eventType === 'DELETE' || payload.new.key !== 'current_year') return;
+  const apply = newerYear();
+  if (isComplete(payload) && payload.new.value !== undefined) apply(payload.new.value);
+  else loadSetting('current_year').then(apply, lostTouch);
+}
+
+/** Takes the year it is given, unless there has been a later one by then. */
+function newerYear() {
   const message = ++yearMessages;
-  const apply = (year: unknown) => {
+  return (year: unknown) => {
     if (typeof year === 'number' && message === yearMessages) {
       useGalaxyDataStore.getState().applyRemoteYear(year);
     }
   };
-  if (isComplete(payload) && payload.new.value !== undefined) apply(payload.new.value);
-  else loadSetting('current_year').then(apply, lostTouch);
+}
+
+/** Finds out what happened while no live messages came. */
+function catchUp(signal: AbortSignal) {
+  deletions.clear();
+  const both = (['system', 'fleet'] as const).map((kind) =>
+    catchUpWith(kind, {
+      signal,
+      deleted: (id) => deletions.has(`${kind}:${id}`),
+      onDelete: (id) => onDelete(kind, id),
+    }),
+  );
+  return Promise.all([
+    ...both,
+    loadSetting('current_year').then(newerYear()),
+    useFactionStore.getState().initializeFactions(),
+  ]);
 }
 
 // Without the current factions the map cannot be trusted, so this fails like the rest of it.
@@ -123,21 +151,23 @@ export function useSharedMap() {
 
     let refresh: number | undefined;
     const table = (name: string) => ({ event: '*', schema: 'public', table: name }) as const;
-    const channel = supabase
-      .channel('shared-map-sync')
-      .on('postgres_changes', table('custom_systems'), onSystemChange)
-      .on('postgres_changes', table('custom_fleets'), onFleetChange)
-      .on('postgres_changes', table('app_settings'), onSettingChange)
-      .on('postgres_changes', table('custom_factions'), () => {
-        window.clearTimeout(refresh);
-        refresh = window.setTimeout(() => void refreshFactions(), FACTION_REFRESH_MS);
-      })
-      .subscribe();
+    const stop = stayInTouch(
+      (channel) =>
+        channel
+          .on('postgres_changes', table('custom_systems'), onSystemChange)
+          .on('postgres_changes', table('custom_fleets'), onFleetChange)
+          .on('postgres_changes', table('app_settings'), onSettingChange)
+          .on('postgres_changes', table('custom_factions'), () => {
+            window.clearTimeout(refresh);
+            refresh = window.setTimeout(() => void refreshFactions(), FACTION_REFRESH_MS);
+          }),
+      catchUp,
+    );
     return () => {
       window.clearTimeout(refresh);
       stopFetching();
       yearMessages++;
-      void supabase.removeChannel(channel);
+      stop();
     };
   }, []);
 }

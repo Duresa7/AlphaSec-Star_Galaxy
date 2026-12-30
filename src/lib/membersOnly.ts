@@ -1,0 +1,28 @@
+/** The code of the error that stands in for an answer nobody should believe. */
+export const NO_SESSION = 'no_session';
+
+export const isNoSession = (error: unknown) =>
+  typeof error === 'object' && error !== null && 'code' in error && error.code === NO_SESSION;
+
+/** Row security shows these to members only. To anyone else they look empty, without an error. */
+const MEMBERS_ONLY =
+  /\/rest\/v1\/(custom_systems|custom_fleets|custom_factions|app_settings|profiles)$/;
+
+/**
+ * When a session cannot be renewed, the client goes on for a while as a visitor who is not signed
+ * in. The map would then seem empty, everything on it deleted and every account without rights. So
+ * such a request is refused here, by what it really carries, and counts as failed.
+ */
+export function membersOnly(publicKey: string): typeof fetch {
+  return async (input, init) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input);
+    const token = new Headers(init?.headers).get('Authorization');
+    const signedOut = !token || token === `Bearer ${publicKey}`;
+    // Counting is left alone: the front page shows a number of members to everyone.
+    if (signedOut && init?.method !== 'HEAD' && MEMBERS_ONLY.test(pathname)) {
+      const message = 'There is no valid session, so this was not asked.';
+      return Response.json({ code: NO_SESSION, message }, { status: 401 });
+    }
+    return fetch(input, init);
+  };
+}

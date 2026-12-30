@@ -325,20 +325,104 @@ export const isWholeFleet = (row: Partial<DbFleet>): row is DbFleet => holds(row
 // must tell them apart. Never upsert a draft, even when the last insert may have committed
 // without a response.
 export async function loadMapRow(kind: 'system' | 'fleet', id: string) {
-  const table = kind === 'system' ? 'custom_systems' : 'custom_fleets';
-  const { data, error } = await supabase.from(table).select('*').eq('id', id).maybeSingle();
+  const { data, error } = await supabase.from(tableOf(kind)).select('*').eq('id', id).maybeSingle();
   if (error) throw error;
-  if (!data) return null;
+  if (!data) {
+    await believeNothing();
+    return null;
+  }
   return kind === 'system' ? dbToSystem(data as DbSystem) : dbToFleet(data as DbFleet);
+}
+
+const MAP_ROLES = ['galaxy_user', 'admin', 'bossman'];
+
+async function ownRole() {
+  const { data: auth } = await supabase.auth.getSession();
+  if (!auth.session) return null;
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('role')
+    .eq('id', auth.session.user.id)
+    .maybeSingle();
+  if (error) throw error;
+  return String(data?.role);
+}
+
+/**
+ * Row security also shows nothing to someone who may no longer see the map. Before something
+ * counts as gone, make sure that this is not the reason.
+ */
+async function believeNothing() {
+  if (!MAP_ROLES.includes((await ownRole()) ?? '')) {
+    throw new Error('This account may not see the map, so an empty answer says nothing.');
+  }
+}
+
+/** Whether this account may still change the map. Row security refuses without giving a reason. */
+export async function mayEditMap() {
+  const role = await ownRole();
+  return role === 'admin' || role === 'bossman';
+}
+
+type MapTable = 'custom_systems' | 'custom_fleets' | 'custom_factions';
+
+/** The server cuts a longer answer off at this many rows, without saying so. */
+const PAGE = 1000;
+
+/**
+ * Every row of a table, page by page. A page starts after the last ID of the one before, so rows
+ * that come or go in the meantime shift nothing. It is all of them or an error, never a part.
+ */
+async function loadAll<T extends { id: string }>(table: MapTable, columns = '*'): Promise<T[]> {
+  const rows = new Map<string, T>();
+  let last: string | undefined;
+  let left = 0;
+  for (;;) {
+    let query = supabase.from(table).select(columns, { count: 'exact' });
+    if (last !== undefined) query = query.gt('id', last);
+    const { data, error, count } = await query.order('id').limit(PAGE).returns<T[]>();
+    if (error) throw error;
+    for (const row of data) {
+      if (rows.has(row.id)) throw new Error(`${table} came back out of order.`);
+      rows.set(row.id, row);
+      last = row.id;
+    }
+    if (!data.length && (!rows.size || left)) await believeNothing();
+    // The count is of what was left to send, so it also shows a server with shorter pages.
+    left = Math.max(0, (count ?? 0) - data.length);
+    if (!data.length || (count !== null && !left)) return [...rows.values()];
+  }
+}
+
+const tableOf = (kind: 'system' | 'fleet') =>
+  kind === 'system' ? 'custom_systems' : 'custom_fleets';
+
+/** The version of every planet or fleet, which is a small part of what they weigh themselves. */
+export async function loadVersions(kind: 'system' | 'fleet') {
+  const rows = await loadAll<{ id: string; updated_at: string }>(tableOf(kind), 'id, updated_at');
+  return new Map(rows.map((row) => [row.id, row.updated_at]));
+}
+
+/** An address can hold only so many IDs. */
+const IDS_AT_ONCE = 50;
+
+/** These rows as they are stored now. The ones that are no longer there are left out. */
+export async function loadMapRows(kind: 'system' | 'fleet', ids: string[]) {
+  const items: Array<StarSystem | Fleet> = [];
+  for (let at = 0; at < ids.length; at += IDS_AT_ONCE) {
+    const part = ids.slice(at, at + IDS_AT_ONCE);
+    const { data, error } = await supabase.from(tableOf(kind)).select('*').in('id', part);
+    if (error) throw error;
+    for (const row of data) {
+      items.push(kind === 'system' ? dbToSystem(row as DbSystem) : dbToFleet(row as DbFleet));
+    }
+  }
+  return items;
 }
 
 export async function loadCustomSystems(): Promise<StarSystem[]> {
   if (!supabaseConfigured) return [];
-  const { data, error } = await supabase.from('custom_systems').select('*');
-  if (error) {
-    throw error;
-  }
-  return (data as DbSystem[]).map(dbToSystem);
+  return (await loadAll<DbSystem>('custom_systems')).map(dbToSystem);
 }
 
 // Preserve unrecognised legacy JSON and avoid rewriting defaults introduced by
@@ -453,11 +537,7 @@ export async function deleteCustomSystem(id: string, updatedAt: string | undefin
 
 export async function loadCustomFleets(): Promise<Fleet[]> {
   if (!supabaseConfigured) return [];
-  const { data, error } = await supabase.from('custom_fleets').select('*');
-  if (error) {
-    throw error;
-  }
-  return (data as DbFleet[]).map(dbToFleet);
+  return (await loadAll<DbFleet>('custom_fleets')).map(dbToFleet);
 }
 
 export async function insertCustomFleet(fleet: Fleet, userId: string) {
@@ -734,14 +814,8 @@ function dbToFactionConfig(row: DbFaction): FactionConfig {
 
 export async function loadFactions(): Promise<FactionConfig[]> {
   if (!supabaseConfigured) return [];
-  const { data, error } = await supabase
-    .from('custom_factions')
-    .select('*')
-    .order('sort_order', { ascending: true });
-  if (error) {
-    throw error;
-  }
-  return (data as DbFaction[]).map(dbToFactionConfig);
+  const factions = (await loadAll<DbFaction>('custom_factions')).map(dbToFactionConfig);
+  return factions.sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
 export async function upsertFaction(faction: FactionConfig, userId: string): Promise<void> {

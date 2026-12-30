@@ -50,6 +50,8 @@ export interface AuthContextValue {
   profile: UserProfile | null;
   loading: boolean;
   authResolved: boolean;
+  /** This browser holds a session, but the server could not be reached to renew it. */
+  sessionUnconfirmed: boolean;
   profileLoadingInitial: boolean;
   profileRefreshing: boolean;
   profileError: string | null;

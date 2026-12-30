@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StarSystem } from '../src/types';
 
-const mocks = vi.hoisted(() => {
+const mocks = await vi.hoisted(async () => {
+  const { answers } = await import('./support/answers');
   const state = { selectData: [] as unknown[] };
   return {
     state,
     from: vi.fn(() => ({
-      select: vi.fn(async () => ({ data: state.selectData, error: null })),
+      select: vi.fn(() => answers(state.selectData)),
       insert: vi.fn((row: object) => ({
         select: () => ({ maybeSingle: async () => ({ data: row, error: null }) }),
       })),

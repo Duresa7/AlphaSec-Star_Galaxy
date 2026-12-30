@@ -51,6 +51,16 @@ export function ToastHost() {
   );
 }
 
+/** While nothing new arrives. The bar of unsaved work says so itself when it is more serious. */
+export function OutOfDate() {
+  const shown = useGalaxyDataStore((s) => s.outOfDate && !s.loadError);
+  return (
+    <div className="p-stale" role="status" data-open={shown ? '' : undefined}>
+      {shown && 'Reconnecting. What you see may be out of date.'}
+    </div>
+  );
+}
+
 /** Asks before something that cannot be taken back. */
 export function QuestionHost() {
   const question = useGalaxyUIStore((s) => s.question);

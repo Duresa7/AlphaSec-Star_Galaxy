@@ -100,7 +100,13 @@ import {
 } from '../core/hooks';
 import { otherLook, type LookProps } from '../core/look';
 import { ArrivalTitle, LookPicker } from '../core/overlays';
-import { changeName, changeSummary, finishTypingFirst, useSaving } from '../core/saving';
+import {
+  changeName,
+  changeSummary,
+  finishTypingFirst,
+  useLoadProblem,
+  useSaving,
+} from '../core/saving';
 import { findPlaces } from '../core/search';
 import {
   backToMap,
@@ -397,11 +403,12 @@ function EmptyHint({ admin }: { admin: boolean }) {
 }
 
 function LoadCard({ load, onRetry }: { load: LoadState; onRetry: () => void }) {
+  const problem = useLoadProblem();
   if (load === 'loading') return null;
   return (
     <div className="mod-card mod-load" role="alert">
       <h2 className="p-heading">The map could not load</h2>
-      <p>The shared planets and fleets did not arrive. Nothing that was saved is lost.</p>
+      <p>{problem}</p>
       <button type="button" className="p-button p-primary" autoFocus onClick={onRetry}>
         Try again
       </button>
@@ -752,6 +759,7 @@ function Bar({
   const allLayers = useGalaxyUIStore((s) => s.showFleets && s.showLabels && s.showCivilianTraffic);
   const setUiHidden = useGalaxyUIStore((s) => s.setUiHidden);
   const placing = useGalaxyUIStore((s) => s.placement !== null);
+  const lost = useGalaxyDataStore((s) => s.loadError !== null);
   const filtered = useHiddenFactions() || !allLayers;
   const ref = useRef<HTMLDivElement>(null);
 
@@ -821,7 +829,7 @@ function Bar({
 
   return (
     <div className="mod-dock" ref={ref}>
-      {admin && !palette && !placing && <Changes />}
+      {(admin || lost) && !palette && !placing && <Changes />}
       {palette && (
         <Palette
           admin={admin}
@@ -1431,25 +1439,35 @@ function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, value: string, 
  * Text that turns into its own editor where it stands. Enter or clicking away keeps the change,
  * Escape puts the old words back.
  */
-function Inline({
-  label,
-  value,
-  onChange,
-  placeholder,
-  editable,
-  className = '',
-  long,
-  maxLength,
-}: {
+function Inline({ editable, ...rest }: InlineProps & { editable: boolean }) {
+  const { value, placeholder, className = '' } = rest;
+  if (editable) return <InlineEdit {...rest} />;
+  return (
+    <div className={`mod-text ${className}`} data-empty={value ? undefined : ''}>
+      {value || placeholder}
+    </div>
+  );
+}
+
+interface InlineProps {
   label: string;
   value: string;
   onChange: (v: string, contested?: boolean) => void;
   placeholder: string;
-  editable: boolean;
   className?: string;
   long?: boolean;
   maxLength?: number;
-}) {
+}
+
+function InlineEdit({
+  label,
+  value,
+  onChange,
+  placeholder,
+  className = '',
+  long,
+  maxLength,
+}: InlineProps) {
   const [editing, setEditing] = useState(false);
   const draft = useDraft(value, onChange);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -1466,13 +1484,6 @@ function Inline({
     area.current?.select();
   }, [editing]);
 
-  if (!editable) {
-    return (
-      <div className={`mod-text ${className}`} data-empty={value ? undefined : ''}>
-        {value || placeholder}
-      </div>
-    );
-  }
   const finish = (keep: boolean) => {
     if (keep) draft.onBlur();
     else draft.drop();

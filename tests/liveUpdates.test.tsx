@@ -26,6 +26,9 @@ const db = vi.hoisted(() => {
     const q = {
       select: () => q,
       order: () => q,
+      limit: () => q,
+      gt: () => q,
+      returns: () => q,
       eq: (key: string, value: unknown) => (filters.push([key, value]), q),
       update: (next: Row) => ((patch = next), q),
       maybeSingle: async () => {
@@ -37,7 +40,7 @@ const db = vi.hoisted(() => {
           return { data: structuredClone(row), error: null };
         }
         const read = structuredClone(row);
-        if (table === 'app_settings') return { data: read, error: null };
+        if (table === 'app_settings' || table === 'profiles') return { data: read, error: null };
         state.single.push(`${table}/${String(filters[0]?.[1])}`);
         try {
           return { data: state.answer ? await state.answer(read) : read, error: null };
@@ -47,7 +50,11 @@ const db = vi.hoisted(() => {
       },
       then: (done: (result: unknown) => unknown) => {
         state.whole.push(table);
-        return Promise.resolve({ data: structuredClone(found()), error: null }).then(done);
+        return Promise.resolve({
+          data: structuredClone(found()),
+          count: found().length,
+          error: null,
+        }).then(done);
       },
     };
     return q;
@@ -64,7 +71,11 @@ const db = vi.hoisted(() => {
     from: query,
     channel: () => channel,
     removeChannel: async () => {},
-    auth: { getUser: async () => ({ data: { user: { id: 'me' } }, error: null }) },
+    auth: {
+      getUser: async () => ({ data: { user: { id: 'me' } }, error: null }),
+      getSession: async () => ({ data: { session: { user: { id: 'me' } } }, error: null }),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+    },
   };
   return { state, supabase, stampOf };
 });
@@ -141,6 +152,7 @@ beforeEach(async () => {
     custom_systems: [SYSTEM()],
     custom_fleets: [FLEET()],
     custom_factions: [],
+    profiles: [{ id: 'me', role: 'admin' }],
     app_settings: [{ key: 'current_year', value: 180 }],
   };
   await data().discardAllChanges();

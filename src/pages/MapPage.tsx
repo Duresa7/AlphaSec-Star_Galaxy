@@ -5,6 +5,7 @@ import {
   useDeferredValue,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
 } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
@@ -16,11 +17,12 @@ import { GalaxyLoading } from '@/components/map/GalaxyLoading';
 import { MapScene } from '@/components/map/scene/MapScene';
 import { TITLE } from '@/components/map/core/account';
 import { leaveMap, stopEditing } from '@/components/map/core/actions';
-import { QuestionHost, ToastHost } from '@/components/map/core/overlays';
+import { OutOfDate, QuestionHost, ToastHost } from '@/components/map/core/overlays';
 import { clearSelection, useCloseUp, useResolved } from '@/components/map/core/selection';
 import { startOver } from '@/components/map/scene/mapView';
 import type { LoadState } from '@/components/map/core/hooks';
 import type { LookProps } from '@/components/map/core/look';
+import { finishTyping } from '@/components/map/core/useDraft';
 import { useSharedMap } from '@/components/map/core/useSharedMap';
 import { warnAboutUnsavedChanges } from '@/components/map/core/unsaved';
 import '@/components/map/core/base.css';
@@ -112,7 +114,11 @@ export function MapPage() {
   }, [lost]);
 
   // Before anything is drawn, so that no form is ever seen by someone who may not use it.
+  const wasAdmin = useRef(false);
   useLayoutEffect(() => {
+    // What was being typed joins the work that waits, but only that of the same person.
+    if (!isAdmin && wasAdmin.current) finishTyping();
+    wasAdmin.current = isAdmin;
     if (isAdmin) return;
     stopEditing();
     return () => useGalaxyUIStore.getState().dismissToast();
@@ -139,6 +145,7 @@ export function MapPage() {
         </AnimatePresence>
       </Suspense>
       <ToastHost />
+      {load === 'ready' && <OutOfDate />}
       <Suspense fallback={null}>
         <AnimatePresence>
           {builder && isAdmin && load === 'ready' && <Builder key="builder" builder={builder} />}

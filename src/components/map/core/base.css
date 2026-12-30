@@ -708,6 +708,28 @@ select.p-input {
   transition-duration: 320ms;
 }
 
+.p-stale {
+  position: absolute;
+  z-index: 55;
+  top: 24px;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100vw - 120px);
+  padding: 7px 14px;
+  border-radius: var(--p-radius);
+  background: var(--p-panel-solid);
+  font-size: 13px;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: opacity 180ms var(--p-ease);
+}
+
+.p-stale[data-open] {
+  opacity: 1;
+}
+
 .p-tour {
   position: absolute;
   inset: 0;

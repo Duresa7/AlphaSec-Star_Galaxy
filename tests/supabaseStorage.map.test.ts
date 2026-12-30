@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { MapConflictError } from '@/data/mapConflict';
+import { answers } from './support/answers';
 import type { DbFleet, DbSystem } from '@/data/supabaseStorage';
 import type { Planet } from '@/types';
 import { loadCustomSystems, loadCustomFleets, loadSetting } from '@/data/supabaseStorage';
@@ -10,7 +11,7 @@ vi.mock('@/lib/supabase', () => ({ supabaseConfigured: true, supabase: { from } 
 it.each([loadCustomSystems, loadCustomFleets])(
   'rejects failed map reads instead of returning an empty list (%s)',
   async (load) => {
-    from.mockReturnValue({ select: async () => ({ data: null, error: new Error('offline') }) });
+    from.mockReturnValue({ select: () => answers([], new Error('offline')) });
     await expect(load()).rejects.toThrow('offline');
   },
 );
@@ -33,10 +34,7 @@ it('treats an unreadable setting as unset, so the map still opens', async () => 
 it('does not upsert a stored override if the version no longer matches', async () => {
   const { saveSystem } = await import('@/data/supabaseStorage');
   const table = {
-    select: vi.fn().mockResolvedValue({
-      data: [{ id: 'coruscant', updated_at: 'v1', planets: [] }],
-      error: null,
-    }),
+    select: vi.fn().mockReturnValue(answers([{ id: 'coruscant', updated_at: 'v1', planets: [] }])),
     upsert: vi.fn().mockResolvedValue({ error: null }),
     update: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),
@@ -74,7 +72,7 @@ it('checks unchanged edits without an empty update and preserves legacy planet J
   const table = {
     select: vi
       .fn()
-      .mockResolvedValueOnce({ data: [raw], error: null })
+      .mockReturnValueOnce(answers([raw]))
       .mockReturnThis(),
     update: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),
@@ -99,10 +97,7 @@ it('rejects zero-row writes for fleets, deletes and timeline changes', async () 
   const table = {
     select: vi
       .fn()
-      .mockResolvedValueOnce({
-        data: [{ id: 'fleet', updated_at: 'v1', ship_count: 20 }],
-        error: null,
-      })
+      .mockReturnValueOnce(answers([{ id: 'fleet', updated_at: 'v1', ship_count: 20 }]))
       .mockReturnThis(),
     update: vi.fn().mockReturnThis(),
     delete: vi.fn().mockReturnThis(),
@@ -153,7 +148,7 @@ it('derives ship totals on read without writing back legacy rows on unrelated ed
   const table = {
     select: vi
       .fn()
-      .mockResolvedValueOnce({ data: [row, { ...row, id: 'old', composition: [] }], error: null })
+      .mockReturnValueOnce(answers([row, { ...row, id: 'old', composition: [] }]))
       .mockReturnThis(),
     update: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),

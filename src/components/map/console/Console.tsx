@@ -91,7 +91,7 @@ import {
 } from '../core/hooks';
 import type { LookProps } from '../core/look';
 import { ArrivalTitle, LookPicker } from '../core/overlays';
-import { finishTypingFirst, useSaving } from '../core/saving';
+import { finishTypingFirst, useLoadProblem, useSaving } from '../core/saving';
 import { findPlaces, fleetHit, systemHit } from '../core/search';
 import {
   backToMap,
@@ -152,6 +152,7 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
   const resolved = useResolved();
   const { isAdmin: admin } = useRole();
   const closeUp = useCloseUp();
+  const lost = useGalaxyDataStore((s) => s.loadError !== null);
   const placement = useGalaxyUIStore((s) => s.placement);
   const uiHidden = useGalaxyUIStore((s) => s.uiHidden);
   const setUiHidden = useGalaxyUIStore((s) => s.setUiHidden);
@@ -303,7 +304,7 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
             Whole galaxy
           </button>
         </div>
-        {admin && load === 'ready' && <Commit />}
+        {(admin || lost) && load === 'ready' && <Commit />}
       </section>
       {tour && load === 'ready' && <Tour steps={TOUR} onClose={() => onTour(false)} />}
     </>
@@ -509,11 +510,12 @@ function Commit() {
 }
 
 function NoSignal({ load, onRetry }: { load: LoadState; onRetry: () => void }) {
+  const problem = useLoadProblem();
   if (load === 'loading') return null;
   return (
     <div className="con-notice" role="alert">
       <h2 className="p-heading">The map could not load</h2>
-      <p>The shared planets and fleets did not arrive. Nothing that was saved is lost.</p>
+      <p>{problem}</p>
       <button type="button" className="con-key" data-lit="" autoFocus onClick={onRetry}>
         Try again
       </button>

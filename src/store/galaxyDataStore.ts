@@ -1,4 +1,5 @@
 import { MapConflictError, UnreadableListError } from '@/data/mapConflict';
+import { isNoSession } from '@/lib/membersOnly';
 import { create } from 'zustand';
 import type {
   GalaxyDataStore,
@@ -24,6 +25,7 @@ import {
   logAction,
   loadSetting,
   updateSetting,
+  mayEditMap,
   getAuthenticatedUserId,
 } from '@/data/supabaseStorage';
 import { TOPDOWN_MARKER_MAX_SIZE, TOPDOWN_MARKER_MIN_SIZE } from '@/config/topDownMarkerConfig';
@@ -45,7 +47,11 @@ import { useGalaxyUIStore } from './galaxyUIStore';
 import { useFactionStore } from './factionStore';
 
 const DEFAULT_TIMELINE_YEAR = 180;
-export const LOAD_ERROR = 'Could not load the shared map. Saving is paused.';
+const LOAD_ERROR = 'Could not load the shared map. Saving is paused.';
+export const SESSION_ERROR = 'Your sign-in could not be renewed. Saving is paused.';
+
+/** What to say when the shared map could not be read. */
+export const loadProblem = (error: unknown) => (isNoSession(error) ? SESSION_ERROR : LOAD_ERROR);
 
 const cloneSystem = (system: StarSystem): StarSystem => ({
   ...system,
@@ -254,20 +260,27 @@ function acknowledge(draft: Draft, value: Value) {
   audit(draft, summarize(draft)!);
 }
 
-// A failed request may have committed. Only a row created by this user with
-// the submitted ID and content may be acknowledged without an HTTP receipt.
-function recoverCreate(target: Target) {
+// A failed request may have committed. Only a row with exactly the submitted content may be
+// acknowledged without an HTTP receipt, because then nobody's work is lost whoever wrote it. One
+// that was new must also have been created by this user, as others may have picked the same ID.
+function recover(target: Target) {
   const attempt = attempts.get(keyOf(target));
   const remote = shared(target);
-  if (!attempt || !remote || typeof remote === 'number' || remote.stored?.createdBy !== attempt.uid)
+  if (!attempt || remote === undefined) return false;
+  const { before, after } = attempt.draft;
+  if (typeof remote === 'number' || typeof after === 'number') {
+    if (remote !== after) return false;
+  } else if (
+    !after ||
+    (!before && remote.stored?.createdBy !== attempt.uid) ||
+    !sameContent(after, remote)
+  )
     return false;
-  const submitted = attempt.draft.after as StarSystem | Fleet;
-  if (!sameCreate(submitted, remote)) return false;
   acknowledge(attempt.draft, remote);
   return true;
 }
 
-function sameCreate(sent: StarSystem | Fleet, row: StarSystem | Fleet) {
+function sameContent(sent: StarSystem | Fleet, row: StarSystem | Fleet) {
   if (
     sent.id !== row.id ||
     sent.name !== row.name ||
@@ -314,7 +327,7 @@ function reconcile(draft: Draft, conflicts: MapConflict[]) {
   const { kind, id } = draft;
   const rest = conflicts.filter((c) => !matches(c, draft));
   const remote = shared(draft);
-  if (recoverCreate(draft)) return rest;
+  if (recover(draft)) return rest;
   const change = summarize(draft);
   if (!change) {
     if (remote && !(writing && matches(writing.target, draft))) forget(draft);
@@ -347,8 +360,15 @@ function reconcile(draft: Draft, conflicts: MapConflict[]) {
   ];
 }
 
+const NOT_SIGNED_IN =
+  'Could not confirm that you are signed in. Your changes are still here. Try again in a minute.';
+const NO_RIGHTS = 'You can no longer change the map. Your changes are still here, unsaved.';
+
 function issue(change: PendingChange, error: unknown) {
   if (error instanceof UnreadableListError) return error.message;
+  if (error instanceof MapConflictError)
+    return change.name + ' was not saved, because the shared map had changed. Try again.';
+  if (isNoSession(error)) return NOT_SIGNED_IN;
   const message =
     error && typeof error === 'object' && 'message' in error ? String(error.message) : '';
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
@@ -374,6 +394,11 @@ function validateFaction(item: StarSystem | Fleet) {
       : [item.faction];
   if (ids.some((id) => !useFactionStore.getState().getFactionById(id)))
     throw new Error('Faction no longer exists');
+}
+
+async function loadYear() {
+  const year = await loadSetting('current_year');
+  return typeof year === 'number' ? year : null;
 }
 
 async function write(draft: Draft, uid: string, previous: Value): Promise<Value> {
@@ -576,6 +601,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     fleets: [...fleets],
     isLoading: true,
     loadError: null,
+    outOfDate: false,
     isWriting: false,
     writeError: null,
     dismissWriteError: () => set({ writeError: null }),
@@ -673,7 +699,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
         if (loading !== request) return;
         loading = undefined;
         logger.error('Failed to initialize custom data from Supabase:', error);
-        set({ isLoading: false, loadError: LOAD_ERROR });
+        set({ isLoading: false, loadError: loadProblem(error) });
       }
     },
 
@@ -682,6 +708,11 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     applyRemoteFleetUpsert: (fleet) => remote({ kind: 'fleet', id: fleet.id }, fleet),
     applyRemoteFleetDelete: (id) => remote({ kind: 'fleet', id }, undefined),
     applyRemoteYear: (year) => remote(timeline, year),
+    versions: (kind) => {
+      const items: Array<StarSystem | Fleet> =
+        kind === 'system' ? _systemsSnapshot : _fleetsSnapshot;
+      return new Map(items.flatMap((item) => (item.stored ? [[item.id, version(item)]] : [])));
+    },
     holdsVersion: (kind, id, updatedAt) => {
       const target = { kind, id };
       const next = comparable(updatedAt);
@@ -824,7 +855,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       try {
         const uid = await getAuthenticatedUserId();
         if (!uid) {
-          set({ writeError: 'Could not save changes. Sign in and try again.' });
+          set({ writeError: NOT_SIGNED_IN });
           return;
         }
         const failures = new Map<string, string>();
@@ -843,10 +874,12 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
             continue;
           }
           let inserting = false;
+          let sent = submitted;
           try {
             if (attempts.has(key)) {
-              const row = await loadMapRow(submitted.kind as 'system' | 'fleet', submitted.id);
-              if (row && attempts.has(key)) remote(submitted, row);
+              const { kind, id } = submitted;
+              const now = await (kind === 'timeline' ? loadYear() : loadMapRow(kind, id));
+              if (now && attempts.has(key)) remote(submitted, now);
               if (blocked()) continue;
               attempts.delete(key);
             }
@@ -856,6 +889,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
             if (!draft) continue;
             change = summarize(draft)!;
             const previous = shared(draft);
+            sent = draft;
             inserting = change.change === 'created';
             writing = { target: draft, deleted: false };
             const value = await write(draft, uid, previous);
@@ -891,14 +925,25 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
           } catch (error) {
             logger.error('Map write failed', error);
             if (forgotten()) return;
+            const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
+            if (error instanceof MapConflictError || code === '42501') {
+              // Row security leaves out what may not be written, as if someone had changed it.
+              const allowed = await mayEditMap().catch(() => true);
+              if (forgotten()) return;
+              if (!allowed) {
+                set({ writeError: NO_RIGHTS });
+                return;
+              }
+            }
             if (error instanceof MapConflictError) refresh = true;
             if (
-              inserting &&
-              !(error && typeof error === 'object' && 'code' in error && error.code) &&
+              !code &&
+              (inserting || !(error instanceof MapConflictError)) &&
+              !(error instanceof UnreadableListError) &&
               !(error instanceof Error && /Faction no longer exists/.test(error.message))
             ) {
-              attempts.set(key, { draft: submitted, uid });
-              if (recoverCreate(submitted)) {
+              attempts.set(key, { draft: sent, uid });
+              if (recover(submitted)) {
                 publish(submitted, {
                   conflicts: get().conflicts.filter((c) => !matches(c, submitted)),
                 });

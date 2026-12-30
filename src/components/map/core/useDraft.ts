@@ -1,10 +1,19 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 /**
  * Hands over what was typed. `contested` says that someone else changed the value while it was
  * being typed over, so that the change is not made behind their back.
  */
 export type Commit<T> = (next: T, contested?: boolean) => void;
+
+/** What was being typed in fields that have just disappeared, for `finishTyping`. */
+const abandoned = new Set<() => void>();
+
+/** Hands over what was being typed in fields that went away in this very moment. */
+export function finishTyping() {
+  abandoned.forEach((commit) => commit());
+  abandoned.clear();
+}
 
 /**
  * Text that is handed over when its field is left, so one edit is one step to undo. Until the first
@@ -17,6 +26,21 @@ export function useDraft(
 ) {
   const [draft, setDraft] = useState<{ text: string; from: string } | null>(null);
   const drop = () => setDraft(null);
+  const commit = () => {
+    if (draft && !same(draft.text, draft.from)) onCommit(draft.text.trim(), draft.from !== value);
+  };
+  const latest = useRef(commit);
+  useLayoutEffect(() => {
+    latest.current = commit;
+  });
+  useLayoutEffect(
+    () => () => {
+      const last = latest.current;
+      abandoned.add(last);
+      queueMicrotask(() => abandoned.delete(last));
+    },
+    [],
+  );
   return {
     value: draft?.text ?? value,
     onChange: (text: string) => setDraft({ text, from: draft?.from ?? value }),
@@ -29,7 +53,7 @@ export function useDraft(
     },
     onBlur: () => {
       drop();
-      if (draft && !same(draft.text, draft.from)) onCommit(draft.text.trim(), draft.from !== value);
+      commit();
     },
   };
 }

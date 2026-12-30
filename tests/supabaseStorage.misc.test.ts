@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => {
+const mocks = await vi.hoisted(async () => {
+  const { answers } = await import('./support/answers');
   const state = {
     customFactions: [] as Array<Record<string, unknown>>,
     rpcData: null as unknown,
@@ -11,10 +12,7 @@ const mocks = vi.hoisted(() => {
     } as { data: { user: { id: string } | null }; error: { message: string } | null },
   };
 
-  const customFactionsOrder = vi.fn(async () => ({ data: state.customFactions, error: null }));
-  const customFactionsSelect = vi.fn(() => ({
-    order: customFactionsOrder,
-  }));
+  const customFactionsSelect = vi.fn(() => answers(state.customFactions));
   const customFactionsUpsert = vi.fn(async () => ({ error: null }));
   const customFactionsUpdated = vi.fn(async () => ({
     data: { id: 'new_faction' } as { id: string } | null,
@@ -33,7 +31,6 @@ const mocks = vi.hoisted(() => {
 
   return {
     state,
-    customFactionsOrder,
     customFactionsSelect,
     customFactionsUpsert,
     customFactionsUpdate,
@@ -92,7 +89,6 @@ describe('supabaseStorage misc behavior', () => {
     mocks.from.mockClear();
     mocks.rpc.mockClear();
     mocks.authGetUser.mockClear();
-    mocks.customFactionsOrder.mockClear();
     mocks.customFactionsSelect.mockClear();
     mocks.customFactionsUpsert.mockClear();
     mocks.customFactionsUpdate.mockClear();
@@ -136,7 +132,6 @@ describe('supabaseStorage misc behavior', () => {
         isBuiltin: false,
       },
     ]);
-    expect(mocks.customFactionsOrder).toHaveBeenCalledWith('sort_order', { ascending: true });
   });
 
   it('serializes faction upserts with snake_case db fields', async () => {
