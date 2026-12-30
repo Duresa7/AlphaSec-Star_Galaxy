@@ -19,6 +19,10 @@
     "triangles": 124432,
     "bytes": 4421864
   },
+  "full/valor_cruiser": {
+    "triangles": 153531,
+    "bytes": 4914572
+  },
   "light/hutt_cartel_cruiser": {
     "triangles": 24804,
     "bytes": 977900
@@ -39,12 +43,12 @@
     "triangles": 24990,
     "bytes": 964292
   },
+  "light/valor_cruiser": {
+    "triangles": 24941,
+    "bytes": 952220
+  },
   "shape/terminus_destroyer": {
     "triangles": 10112,
     "bytes": 124976
-  },
-  "shape/valor_cruiser": {
-    "triangles": 22610,
-    "bytes": 281768
   }
 }

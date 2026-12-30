@@ -235,6 +235,7 @@ class Ship:
         self.coat = PLATE  # what large plates are painted with: PLATE, COAT, or an atlas tile
         self.cool = 0.16  # share of window groups lit in the second colour
         self.bend_scale = 2.2  # how much coarser curved plates are in the light version
+        self.glow_step = 2.0  # how coarsely engine light is followed in the light version
         self.trim = 1.0  # share of large plates that get a raised frame
         self.plate_scale = 1.0  # makes every plate larger, to save triangles in a light version
 
@@ -1469,7 +1470,7 @@ class Ship:
 
     def _refined(self, c, k, engines, bays):
         """Faces in final space, split finer where an engine or bay lights them."""
-        near = [(p + a["dir"] * a["radius"] * 0.8, a["radius"] * 4.2, a["radius"] * (1.0 if not self.light else 2.0)) for a in engines for p, _ in emitters(a)]
+        near = [(p + a["dir"] * a["radius"] * 0.8, a["radius"] * 4.2, a["radius"] * (1.0 if not self.light else self.glow_step)) for a in engines for p, _ in emitters(a)]
         near += [(a["pos"] + a["dir"] * 0.01, 0.075, 0.014 if not self.light else 0.03) for a in bays]
         # find the few faces near an emitter in one pass
         sizes = np.array([len(f[0]) for f in self.faces])

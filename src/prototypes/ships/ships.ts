@@ -15,7 +15,8 @@ import terminusStill from './models/stills/terminus_destroyer.webp';
 import thrantaFull from './models/full/thranta_corvette.glb?url';
 import thrantaLight from './models/light/thranta_corvette.glb?url';
 import thrantaStill from './models/stills/thranta_corvette.webp';
-import valor from './models/shape/valor_cruiser.glb?url';
+import valorFull from './models/full/valor_cruiser.glb?url';
+import valorLight from './models/light/valor_cruiser.glb?url';
 import valorStill from './models/stills/valor_cruiser.webp';
 import stats from './models/stats.json';
 
@@ -108,8 +109,11 @@ export const REVIEW_SHIPS: ReviewShip[] = [
     shipClass: 'Cruiser',
     side: 'Galactic Republic',
     note: 'Two armour shells over open decks, with the engines slung below.',
-    stage: 'shape',
-    files: single(valor, 'shape/valor_cruiser'),
+    stage: 'finished',
+    files: {
+      full: file(valorFull, 'full/valor_cruiser'),
+      light: file(valorLight, 'light/valor_cruiser'),
+    },
     still: valorStill,
     currentModel: '/models/ships/valor_class_cruiser.glb',
   },

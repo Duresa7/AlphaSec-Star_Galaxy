@@ -168,6 +168,24 @@ SCHEMES["interdictor"] = {
     "coat": dict(blocks=(14, 120, 600, 0.90, 1.05), dashes=(120, 60, 300, 2, 5, 0.80, 1.08), across=(40, 40, 160, 3, 6, 0.80, 1.05), seams=3, covers=5, rivets=3, scratches=8, soot=0.6, wear=0.9, worn=0.0, fade=0.03),
 }
 
+SCHEMES["valor"] = {
+    **SCHEMES["republic"],
+    # clean ivory in small square panels, dull red hems and dark working decks
+    "base": (0.90, 0.88, 0.835),
+    "second": (0.46, 0.475, 0.50),
+    "accent": (0.70, 0.425, 0.38),
+    "accent2": (0.63, 0.63, 0.62),
+    "metal": (0.66, 0.68, 0.71),
+    "mech": (0.31, 0.32, 0.345),
+    "grime": (0.34, 0.31, 0.28),
+    "window": (0.26, 0.74, 1.0),
+    "window2": (1.0, 0.84, 0.56),
+    "hangar": (0.60, 0.88, 1.0),
+    "seed": 73,
+    "style": dict(blocks=(90, 50, 300, 0.955, 1.03), dashes=(70, 200, 900, 2, 3, 0.86, 1.05), across=(70, 200, 900, 2, 3, 0.86, 1.05), seams=8, covers=7, rivets=0, scratches=3, soot=0.40, wear=0.35),
+    "coat": dict(blocks=(60, 50, 300, 0.93, 1.04), dashes=(50, 160, 700, 2, 3, 0.84, 1.04), across=(50, 160, 700, 2, 3, 0.84, 1.04), seams=6, covers=4, rivets=0, scratches=5, soot=0.45, wear=0.6, worn=-0.10, fade=0.02),
+}
+
 
 # --------------------------------------------------------------------------
 # helpers
