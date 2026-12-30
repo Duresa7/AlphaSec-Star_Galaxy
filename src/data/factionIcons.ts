@@ -1,12 +1,13 @@
 /*
- * The icons factions are known by. All of them were drawn for this map, as one family: solid shapes
- * on a 24 by 24 grid, with gaps wide enough to survive at 14 pixels. They evoke their subject and
- * copy no official emblem.
+ * The icons factions are known by: the emblems of factionEmblems.ts, and general signs drawn for
+ * this map. All are single shapes on a 24 by 24 grid, in the faction's own colour.
  *
  * An icon is stored by its ID, so an ID that has been released is never renamed or removed.
  */
 
 import { fold } from '@/utils/fold';
+import { EMBLEMS } from './factionEmblems';
+import type { IconSource } from './iconSources';
 
 export interface FactionIconShape {
   id: string;
@@ -15,9 +16,13 @@ export interface FactionIconShape {
   words: string;
   /** Filled. Where shapes overlap, the inner one is a hole. */
   fill?: string;
+  /** A bolder drawing for beside a line of text, where the full one would blur. */
+  small?: string;
   /** Drawn as a line, two units wide unless `width` says otherwise. */
   line?: string;
   width?: number;
+  /** Who drew it. Without one it was drawn for this map. */
+  source?: IconSource;
 }
 
 /* ── Drawing tools ───────────────────────────────────────── */
@@ -61,36 +66,13 @@ const arc = (r: number, from: number, to: number, x = 12, y = 12) => {
   return `M${spot(from)}A${r} ${r} 0 ${to - from > 180 ? 1 : 0} 1 ${spot(to)}`;
 };
 
-/* ── The icons ───────────────────────────────────────────── */
+/* ── General signs, drawn for this map ───────────────────────────────────────────── */
 
-export const FACTION_ICONS: readonly FactionIconShape[] = [
+const SIGNS: readonly FactionIconShape[] = [
   {
-    id: 'republic',
-    name: 'Republic',
-    words: 'galactic senate order star wheel',
-    fill:
-      disc(12, 12, 2.6) +
-      around(8, [
-        [11.4, 8],
-        [12.6, 8],
-        [13.4, 2.6],
-        [10.6, 2.6],
-      ]),
-    line: disc(12, 12, 10),
-  },
-  {
-    id: 'sith',
-    name: 'Sith Empire',
-    words: 'imperial dark side red blades',
-    fill:
-      both([10.9, 1.2], [3, 5.7], [3, 9.6], [6.4, 11.6], [6.4, 7.7], [10.9, 5.1]) +
-      both([3, 12.2], [3, 18.3], [8.2, 21.3], [6.4, 17.4], [6.4, 14.2]) +
-      shape([12, 6.6], [14.4, 11], [12, 22.8], [9.6, 11]),
-  },
-  {
-    id: 'hutt',
-    name: 'Hutt Cartel',
-    words: 'slug crime boss nal hutta palace',
+    id: 'hutt_lord',
+    name: 'Crime lord',
+    words: 'hutt slug boss palace face',
     fill:
       'M10 1.6C5.4 1.6 2.6 4.1 2.6 7.8c0 1.5.3 2.7.8 3.6C1.7 12.9.8 14.8.8 17c0 3.3 2.2 5.4 5.6 5.4h11.2c3.5 0 5.7-2.1 5.7-5.1 0-2.7-1.7-4.5-3.9-4.5-1.3 0-2.2.5-2.7 1.5 2 .1 3.3 1.3 3.3 2.8 0 1.4-1 2.3-2.2 2.3-1.3 0-1.9-1-1.9-2.6 0-2 .6-4 .7-5.4.5-.9.8-2.1.8-3.6 0-3.7-2.8-6.2-7.4-6.2z' +
       // Heavy lids over slit eyes.
@@ -128,15 +110,6 @@ export const FACTION_ICONS: readonly FactionIconShape[] = [
     line: 'M3 5.2h18',
   },
   {
-    id: 'jedi',
-    name: 'Jedi',
-    words: 'light side order lightsaber knights force',
-    fill:
-      shape([10.4, 14.6], [13.6, 14.6], [13.6, 22.8], [10.4, 22.8]) +
-      'M8.7 20.8C4.2 19.6 1.5 15.8 1.5 10.8c0-2 .4-3.9 1.1-5.6.9 4.3 2.9 7 6.1 8.3zM15.3 20.8c4.5-1.2 7.2-5 7.2-10 0-2-.4-3.9-1.1-5.6-.9 4.3-2.9 7-6.1 8.3z' +
-      'M12 .9c.8 0 1.4.6 1.4 1.4v10.6h-2.8V2.3c0-.8.6-1.4 1.4-1.4z',
-  },
-  {
     id: 'dark_lord',
     name: 'Dark lord',
     words: 'sith mask hood dark side',
@@ -145,9 +118,9 @@ export const FACTION_ICONS: readonly FactionIconShape[] = [
       both([7.9, 10.2], [11.3, 12.7], [11, 14.3], [8.5, 12.8]),
   },
   {
-    id: 'mandalorian',
-    name: 'Mandalorian',
-    words: 'helmet visor clans warriors mandalore',
+    id: 'warriors',
+    name: 'Warriors',
+    words: 'helmet visor fighters mercenaries armour',
     fill:
       'M12 1.2c-5.6 0-9 3.9-9 9.3v8.7l5 3.6h8l5-3.6v-8.7c0-5.4-3.4-9.3-9-9.3z' +
       shape(
@@ -160,16 +133,6 @@ export const FACTION_ICONS: readonly FactionIconShape[] = [
         [10.4, 14.2],
         [5.6, 13],
       ),
-  },
-  {
-    id: 'beast_skull',
-    name: 'Beast skull',
-    words: 'horns clan trophy hunters bones',
-    fill:
-      'M7.6 7.2h8.8l1.2 3.6-2 3.2-.9 6.3-1.5 2.5h-2.4l-1.5-2.5-.9-6.3-2-3.2z' +
-      both([8.3, 10.2], [11, 11.7], [10.4, 13.4], [8.9, 12.7]) +
-      both([10.7, 18.3], [11.5, 18.3], [11.5, 20.3], [10.9, 20.3]) +
-      'M6.1 11.2C2.4 10.6.4 7.2 1.2 1.2c1.4 3 3 4.5 5.3 4.9zM17.9 11.2c3.7-.6 5.7-4 4.9-10-1.4 3-3 4.5-5.3 4.9z',
   },
   {
     id: 'pirates',
@@ -194,7 +157,7 @@ export const FACTION_ICONS: readonly FactionIconShape[] = [
   {
     id: 'traders',
     name: 'Traders',
-    words: 'merchants guild cargo crate goods commerce',
+    words: 'merchants guild cargo crate goods commerce trade',
     fill:
       shape([12, 1.2], [21, 6.2], [12, 11.2], [3, 6.2]) +
       both([2.2, 8], [11, 12.9], [11, 22.8], [2.2, 17.9]) +
@@ -239,7 +202,7 @@ export const FACTION_ICONS: readonly FactionIconShape[] = [
   {
     id: 'syndicate',
     name: 'Syndicate',
-    words: 'crime black sun exchange underworld gang',
+    words: 'crime exchange underworld gang',
     fill: curls(3, [
       [9.7, 9.7],
       [6.9, 5.2],
@@ -254,9 +217,9 @@ export const FACTION_ICONS: readonly FactionIconShape[] = [
     ]),
   },
   {
-    id: 'chiss',
-    name: 'Chiss',
-    words: 'ice snow ascendancy csilla cold',
+    id: 'ice',
+    name: 'Ice world',
+    words: 'snow snowflake cold hoth ilum',
     fill: around(6, [
       [12, 0.6],
       [13.05, 2.4],
@@ -289,9 +252,9 @@ export const FACTION_ICONS: readonly FactionIconShape[] = [
     line: disc(12, 12, 9.8),
   },
   {
-    id: 'rebels',
-    name: 'Rebels',
-    words: 'torch resistance uprising freedom fire',
+    id: 'uprising',
+    name: 'Uprising',
+    words: 'torch resistance rebels freedom fire',
     fill:
       'M12.6.8c.4 3.2 4.4 4.7 4.4 8.5 0 2.8-2.2 4.6-5 4.6s-5-1.8-5-4.6c0-1.9.9-3.2 2-4.5.3 1 .7 1.7 1.4 2.1C10.3 4.5 11 2.3 12.6.8z' +
       shape([6, 15.4], [18, 15.4], [16.6, 18], [7.4, 18]) +
@@ -467,6 +430,13 @@ export const UNKNOWN_ICON: FactionIconShape = {
     'M8.9 9.5a3.1 3.1 0 1 1 4.7 2.7c-1.1.7-1.6 1.3-1.6 2.5',
 };
 
+/** The groups people choose from. */
+export const ICON_GROUPS = [
+  { name: 'Star Wars emblems', icons: EMBLEMS },
+  { name: 'General signs', icons: SIGNS },
+] as const;
+export const FACTION_ICONS = ICON_GROUPS.flatMap((group) => group.icons);
+
 const BY_ID = new Map(FACTION_ICONS.map((icon) => [icon.id, icon]));
 const PLAIN = 'banner';
 
@@ -501,7 +471,14 @@ const wordsOf = (text: string) =>
     .filter((word) => word.length > 2);
 const alike = (a: string, b: string) => a === b || a === `${b}s` || `${a}s` === b;
 
-const SEARCHABLE = FACTION_ICONS.map((icon) => ({
+/** Words in the names of emblems that many other factions have in theirs too. */
+const COMMON = new Set(
+  'alliance black blade cartel corporation drive empire eternal federation forces galactic house hunter imperial masters order special squad sun trade yards'.split(
+    ' ',
+  ),
+);
+// General signs come first, so that they win when an emblem suits a name no better.
+const SEARCHABLE = [...SIGNS, ...EMBLEMS].map((icon) => ({
   icon,
   name: wordsOf(icon.name),
   words: wordsOf(icon.words),
@@ -512,11 +489,13 @@ export function suggestIcon(name: string): string {
   const typed = wordsOf(name);
   let best = { id: PLAIN, score: 0 };
   for (const { icon, name, words } of SEARCHABLE) {
-    const score = typed.reduce(
-      (sum, word) =>
-        sum + (name.some((n) => alike(word, n)) ? 3 : words.some((w) => alike(word, w)) ? 1 : 0),
-      0,
-    );
+    const whole = name.every((n) => typed.some((word) => alike(word, n)));
+    // "House Thul" is not House Organa: a word many share only counts in the full name.
+    const telling = (n: string) => whole || !icon.source || !COMMON.has(n);
+    const score = typed.reduce((sum, word) => {
+      if (name.some((n) => alike(word, n) && telling(n))) return sum + 3;
+      return sum + (words.some((w) => alike(word, w)) ? 1 : 0);
+    }, 0);
     if (score > best.score) best = { id: icon.id, score };
   }
   return best.id;

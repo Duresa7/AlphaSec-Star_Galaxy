@@ -34,7 +34,9 @@ import {
   suggestIcon,
   UNKNOWN_ICON,
 } from '../src/data/factionIcons';
+import { ICON_SOURCES } from '../src/data/iconSources';
 import { supabase } from '../src/lib/supabase';
+import { CreditsPage } from '../src/pages/CreditsPage';
 import { useFactionStore } from '../src/store/factionStore';
 import { useGalaxyDataStore } from '../src/store/galaxyDataStore';
 import { useGalaxySelectionStore } from '../src/store/galaxySelectionStore';
@@ -89,8 +91,10 @@ const drawn = (el: Element | null | undefined) => {
   const lines = [...(el?.querySelectorAll('.p-faction-icon path') ?? [])].map((p) =>
     p.getAttribute('d'),
   );
-  return [...FACTION_ICONS, UNKNOWN_ICON].find(({ fill, line }) =>
-    [line, fill].filter(Boolean).every((d, i) => lines[i] === d),
+  return [...FACTION_ICONS, UNKNOWN_ICON].find(({ fill, small, line }) =>
+    [fill, small ?? fill].some((solid) =>
+      [line, solid].filter(Boolean).every((d, i) => lines[i] === d),
+    ),
   )?.id;
 };
 
@@ -211,6 +215,27 @@ describe('which icon a faction has', () => {
     }
   });
 
+  it('credits every icon that someone else drew, and nothing else', () => {
+    for (const [source, { icons }] of Object.entries(ICON_SOURCES)) {
+      const drawn = FACTION_ICONS.filter((i) => i.source === source).map((i) => i.name);
+      expect([...icons].sort()).toEqual(drawn.sort());
+    }
+    render(
+      <MemoryRouter>
+        <CreditsPage />
+      </MemoryRouter>,
+    );
+    for (const { url } of Object.values(ICON_SOURCES))
+      expect(screen.getByRole('link', { name: url, hidden: true })).toBeTruthy();
+    expect(screen.getByText(/unofficial fan project/)).toBeTruthy();
+  });
+
+  it('holds plain shapes only, small enough to load with the map', () => {
+    for (const { fill, small, line } of FACTION_ICONS)
+      for (const d of [fill, small, line])
+        expect(d ?? 'M').toMatch(/^M[MmLlHhVvCcSsAaZz\d\s.,-]*$/);
+  });
+
   it.each([
     ['Mandalorian Clans', 'mandalorian'],
     ['The Void Pirates', 'pirates'],
@@ -219,13 +244,23 @@ describe('which icon a faction has', () => {
     ['Chiss Ascendancy', 'chiss'],
     ['Free Traders', 'traders'],
     ['Smuggler Alliance', 'smugglers'],
+    ['House Organa', 'house_organa'],
+    ['Order of the Moon', 'witches'],
+    ['Black Sun', 'black_sun'],
+    ['Sun Traders', 'traders'],
+    ['Hutt Remnant', 'hutt'],
+    ['Imperial Remnant', 'sith'],
     ['Xyzzy', 'banner'],
     ['', 'banner'],
   ])('suggests one for %s', (name, icon) => expect(suggestIcon(name)).toBe(icon));
 
   it('finds icons by name and by what they stand for', () => {
     expect(findIcons('')).toHaveLength(FACTION_ICONS.length);
-    expect(findIcons(' SKULL ').map((i) => i.id)).toEqual(['beast_skull', 'pirates']);
+    expect(findIcons(' SKULL ').map((i) => i.id)).toEqual([
+      'mandalorian',
+      'special_forces',
+      'pirates',
+    ]);
     expect(findIcons('nothing like it')).toEqual([]);
   });
 });
@@ -250,7 +285,7 @@ describe.each(['modern', 'console'] as const)('choosing an icon in %s', (look) =
     manage(look);
     press('Edit Hutt Cartel');
     press('Change icon');
-    pick('Jedi');
+    pick('Jedi Order');
     pick('Hutt Cartel');
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Update faction' }).disabled).toBe(
       true,
@@ -282,8 +317,8 @@ describe.each(['modern', 'console'] as const)('choosing an icon in %s', (look) =
     press('Change icon');
     fireEvent.change(search(), { target: { value: 'skull' } });
     fireEvent.keyDown(search(), { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Beast skull' }));
-    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Mandalorians' }));
+    fireEvent.keyDown(document.activeElement!, { key: 'End' });
     expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Pirates' }));
     expect(screen.getByRole('radio', { name: 'Pirates' }).ariaChecked).toBe('true');
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
@@ -298,10 +333,12 @@ describe.each(['modern', 'console'] as const)('choosing an icon in %s', (look) =
     manage(look);
     press('Edit Clans');
     press('Change icon');
-    pick('Jedi');
+    pick('Jedi Order');
     server.edit('custom_factions', 'clans', { icon: 'chiss' });
     await act(() => store().initializeFactions());
-    expect(screen.getByRole('alert').textContent).toBe('Someone else changed the icon to Chiss.');
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Someone else changed the icon to Chiss Ascendancy.',
+    );
     press('Update faction');
     press('Replace theirs');
     await waitFor(() => expect(row('clans')?.icon).toBe('jedi'));
@@ -315,7 +352,7 @@ describe.each(['modern', 'console'] as const)('choosing an icon in %s', (look) =
     press('Edit Clans');
     fireEvent.change(nameField(), { target: { value: 'War Clans' } });
     press('Change icon');
-    pick('Mandalorian');
+    pick('Mandalorians');
     await share('Update faction');
     expect(screen.getByRole('alert').textContent).toMatch(/icon cannot be saved yet/);
     expect(nameField().value).toBe('War Clans');

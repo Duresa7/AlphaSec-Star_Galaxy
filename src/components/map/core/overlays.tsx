@@ -140,7 +140,7 @@ export function ArrivalTitle({ resolved }: { resolved: Resolved | null }) {
     <div className="map-arrival" data-open={arrived ? '' : undefined} aria-hidden="true">
       <strong>{shown?.name}</strong>
       <span>
-        <FactionIcon faction={sign} />
+        <FactionIcon faction={sign} large />
         {sign.label}
       </span>
     </div>

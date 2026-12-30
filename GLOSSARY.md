@@ -20,8 +20,8 @@ _Avoid_: FLT
 The close-up opened from the galaxy map, named after what is open. System View is for a system that differs from its planets, with no planet picked yet.
 
 **Faction Icon**:
-The sign shown beside a faction's name, in the faction's colour. One of the map's own icons, picked when the faction is made or edited. A faction without one has the icon it comes with. Markers keep their shapes.
-_Avoid_: logo, emblem, badge
+The sign shown beside a faction's name, in the faction's colour. A Star Wars emblem or a general sign, picked when the faction is made or edited. A faction without one has the icon it comes with. Markers keep their shapes.
+_Avoid_: logo, badge
 
 **Marker Size**:
 How large a system or fleet is drawn on the galaxy map, from 0.5 to 6. Set per system or fleet; a system without one takes a default from its importance.

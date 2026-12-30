@@ -134,6 +134,17 @@
   background: var(--p-field);
 }
 
+.p-icons-grid > p {
+  grid-column: 1 / -1;
+  padding: 10px 6px 4px;
+  font-size: 13px;
+  color: var(--p-muted);
+}
+
+.p-icons-grid > p:first-child {
+  padding-top: 4px;
+}
+
 .p-icons-grid button {
   display: grid;
   justify-items: center;
@@ -151,8 +162,8 @@
 }
 
 .map-root .p-icons-grid .p-faction-icon {
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
 }
 
 .p-icons-grid button:active {

@@ -1,12 +1,13 @@
 import { LegalShell } from '@/components/legal/LegalShell';
+import { ICON_CHANGES, ICON_LICENSE, ICON_SOURCES } from '@/data/iconSources';
 
 export function CreditsPage() {
   return (
     <LegalShell>
-      <h1 className="legal-page__title">3D Model Credits</h1>
+      <h1 className="legal-page__title">Credits</h1>
       <p className="legal-page__updated">
-        The following third-party 3D models are used in this application under Creative Commons
-        licenses. We gratefully credit their creators below. Click any entry to expand it.
+        The following third-party 3D models and icons are used in this application under Creative
+        Commons licenses. We gratefully credit their creators below. Click any entry to expand it.
       </p>
 
       <section className="legal-page__section">
@@ -358,6 +359,52 @@ export function CreditsPage() {
               </ul>
             </div>
           </details>
+        </div>
+      </section>
+
+      <section className="legal-page__section">
+        <h2>Faction Icons</h2>
+        <p>
+          This is an unofficial fan project. Star Wars and its emblems belong to Lucasfilm Ltd. and
+          their other owners. The licenses below cover the drawings, not the emblems themselves.
+          Icons that are not listed were drawn for this map.
+        </p>
+        <div className="legal-accordion">
+          {Object.values(ICON_SOURCES).map(({ title, author, url, icons }) => (
+            <details key={title} className="legal-accordion__item">
+              <summary className="legal-accordion__summary">
+                {title}
+                <span className="legal-accordion__tag legal-accordion__tag--modified">
+                  CC BY 4.0 / Modified
+                </span>
+              </summary>
+              <div className="legal-accordion__body">
+                <ul>
+                  <li>
+                    <strong>Author:</strong> {author}
+                  </li>
+                  <li>
+                    <strong>Source:</strong>{' '}
+                    <a href={url} target="_blank" rel="noopener noreferrer">
+                      {url}
+                    </a>
+                  </li>
+                  <li>
+                    <strong>License:</strong>{' '}
+                    <a href={ICON_LICENSE.url} target="_blank" rel="noopener noreferrer">
+                      {ICON_LICENSE.name}
+                    </a>
+                  </li>
+                  <li>
+                    <strong>Icons:</strong> {icons.join(', ')}
+                  </li>
+                  <li>
+                    <strong>Changes:</strong> {ICON_CHANGES}
+                  </li>
+                </ul>
+              </div>
+            </details>
+          ))}
         </div>
       </section>
     </LegalShell>
