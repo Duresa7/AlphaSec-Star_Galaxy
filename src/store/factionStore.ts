@@ -1,3 +1,4 @@
+import { useGalaxyDataStore } from './galaxyDataStore';
 import { create } from 'zustand';
 import type { FactionConfig } from '@/types';
 import {
@@ -69,6 +70,8 @@ interface FactionStore {
     id: string,
     updates: Partial<Pick<FactionConfig, 'label' | 'markerColor' | 'barColor'>>,
   ) => Promise<void>;
+  removalError: string | null;
+  removingFaction: boolean;
   removeFaction: (id: string) => Promise<boolean>;
 }
 
@@ -76,14 +79,16 @@ function buildMap(factions: FactionConfig[]): Map<string, FactionConfig> {
   return new Map(factions.map((f) => [f.id, f]));
 }
 
+let factionLoad = 0;
 export const useFactionStore = create<FactionStore>((set, get) => ({
   factions: DEFAULT_FACTIONS,
   _map: buildMap(DEFAULT_FACTIONS),
 
   initializeFactions: async () => {
+    const request = ++factionLoad;
     try {
       const loaded = await loadFactions();
-      if (loaded.length > 0) {
+      if (request === factionLoad) {
         // Merge: DB rows override defaults for matching IDs, append custom factions
         const dbMap = new Map(loaded.map((f) => [f.id, f]));
         const merged = DEFAULT_FACTIONS.map((d) => dbMap.get(d.id) ?? d);
@@ -143,21 +148,52 @@ export const useFactionStore = create<FactionStore>((set, get) => ({
     );
   },
 
+  removalError: null,
+  removingFaction: false,
   removeFaction: async (id) => {
     const faction = get()._map.get(id);
-    if (!faction || faction.isBuiltin) return false;
-
-    const prev = get().factions;
-    const next = prev.filter((f) => f.id !== id);
-    set({ factions: next, _map: buildMap(next) });
-    try {
-      await deleteFactionFromDb(id);
-      logAction('faction_deleted', 'faction', id, id).catch(() => {});
-      return true;
-    } catch (err) {
-      logger.error('[factionStore] Failed to delete faction, rolling back:', err);
-      set({ factions: prev, _map: buildMap(prev) });
+    if (!faction || faction.isBuiltin || get().removingFaction) return false;
+    const map = useGalaxyDataStore.getState();
+    if (map.isLoading || map.isWriting || map.loadError) {
+      set({ removalError: 'Wait for the shared map to finish loading or saving.' });
       return false;
+    }
+    if (
+      map.systems.some(
+        (s) =>
+          map.dirtySystemIds.has(s.id) &&
+          s.planets.some((p) => p.faction === id || p.factionControl?.[id] !== undefined),
+      ) ||
+      map.fleets.some((f) => map.dirtyFleetIds.has(f.id) && f.faction === id)
+    ) {
+      set({ removalError: 'Save or discard pending assignments to this faction first.' });
+      return false;
+    }
+    set({ removingFaction: true, removalError: null });
+    try {
+      const { systems, fleets } = await deleteFactionFromDb(id);
+      ++factionLoad;
+      // Realtime may already have delivered this transaction or a later edit.
+      for (const system of systems) {
+        const before = map.systems.find((s) => s.id === system.id);
+        const current = useGalaxyDataStore.getState().systems.find((s) => s.id === system.id);
+        if (current?.stored === before?.stored) map.applyRemoteSystemUpsert(system);
+      }
+      for (const fleet of fleets) {
+        const before = map.fleets.find((f) => f.id === fleet.id);
+        const current = useGalaxyDataStore.getState().fleets.find((f) => f.id === fleet.id);
+        if (current?.stored === before?.stored) map.applyRemoteFleetUpsert(fleet);
+      }
+      const next = get().factions.filter((f) => f.id !== id);
+      set({ factions: next, _map: buildMap(next) });
+      logAction('faction_deleted', 'faction', id, faction.label).catch(() => {});
+      return true;
+    } catch (error) {
+      logger.error('Failed to remove faction', error);
+      set({ removalError: 'Could not confirm faction removal. Refresh the map and try again.' });
+      return false;
+    } finally {
+      set({ removingFaction: false });
     }
   },
 }));

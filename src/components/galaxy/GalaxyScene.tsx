@@ -1,4 +1,4 @@
-﻿import { Suspense, useEffect } from 'react';
+﻿import { Suspense } from 'react';
 import { Canvas, ThreeEvent } from '@react-three/fiber';
 import { Environment } from '@react-three/drei';
 import * as THREE from 'three';
@@ -25,16 +25,11 @@ import {
 
 function GalaxyContent() {
   const systems = useGalaxyDataStore((s) => s.systems);
-  const setIsLoading = useGalaxyDataStore((s) => s.setIsLoading);
   const viewMode = useGalaxySelectionStore((s) => s.viewMode);
   const selectedSystemId = useGalaxySelectionStore((s) => s.selectedSystemId);
   const selectedFleetId = useGalaxySelectionStore((s) => s.selectedFleetId);
   const fleets = useGalaxyDataStore((s) => s.fleets);
 
-  useEffect(() => {
-    const timer = setTimeout(() => setIsLoading(false), 1500);
-    return () => clearTimeout(timer);
-  }, [setIsLoading]);
   const selectedSystem = selectedSystemId ? systems.find((s) => s.id === selectedSystemId) : null;
   const selectedFleet = selectedFleetId ? fleets.find((f) => f.id === selectedFleetId) : null;
   const isSystemView = viewMode === 'system';

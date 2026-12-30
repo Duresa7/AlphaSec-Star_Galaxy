@@ -227,8 +227,8 @@ export function MapPage() {
       const factionStore = useFactionStore.getState();
       await factionStore.initializeFactions();
       useGalaxyUIStore.getState().syncFactionFilters(factionStore.getFactionIds());
-      await initializeData();
     };
+    void initializeData();
     void init();
 
     if (!supabaseConfigured) return;
@@ -313,6 +313,11 @@ export function MapPage() {
   }, [initializeData]);
 
   const systems = useGalaxyDataStore((s) => s.systems);
+  const conflict = useGalaxyDataStore((s) => s.conflicts[0]);
+  const resolveConflict = useGalaxyDataStore((s) => s.resolveConflict);
+  const writeError = useGalaxyDataStore((s) => s.writeError);
+  const isWriting = useGalaxyDataStore((s) => s.isWriting);
+  const loadError = useGalaxyDataStore((s) => s.loadError);
   const isLoading = useGalaxyDataStore((s) => s.isLoading);
   const hasCompletedTour = useCallback(
     () => window.localStorage.getItem(TOUR_STORAGE_KEY) === 'true',
@@ -320,14 +325,14 @@ export function MapPage() {
   );
 
   useEffect(() => {
-    if (systems.length > 0 && !isLoading && !tourReady && !hasCompletedTour()) {
+    if (systems.length > 0 && !isLoading && !loadError && !tourReady && !hasCompletedTour()) {
       const timer = window.setTimeout(() => {
         setTourReady(true);
         setTourRunning(true);
       }, 800);
       return () => window.clearTimeout(timer);
     }
-  }, [systems.length, isLoading, tourReady, hasCompletedTour]);
+  }, [systems.length, isLoading, loadError, tourReady, hasCompletedTour]);
 
   return (
     <div className="w-full h-full relative overflow-hidden" data-tour="galaxy-canvas">
@@ -407,14 +412,14 @@ export function MapPage() {
                     await saveAllChanges();
                     setSaving(false);
                   }}
-                  disabled={saving}
+                  disabled={saving || isWriting || isLoading || !!loadError || !!conflict}
                   className="holo-button holo-button-sm"
                 >
                   {saving ? 'Saving...' : 'Save Changes'}
                 </button>
                 <button
                   onClick={() => discardAllChanges()}
-                  disabled={saving}
+                  disabled={saving || isWriting || isLoading || !!loadError}
                   className="holo-button holo-button-sm holo-button-danger"
                 >
                   Discard
@@ -583,6 +588,76 @@ export function MapPage() {
       )}
 
       <LoadingScreen />
+      {isAdmin && conflict && !isWriting && (
+        <div
+          role="alert"
+          className="absolute bottom-32 right-6 z-[90] max-w-sm space-y-2 bg-black/90 p-3 text-sm text-white"
+        >
+          <p>
+            {conflict.name}{' '}
+            {conflict.deleted
+              ? 'was deleted remotely. Saving cannot restore it.'
+              : 'changed remotely. Keeping your draft will overwrite the shared version on the next save.'}
+          </p>
+          <button
+            className="holo-button holo-button-sm"
+            onClick={() => resolveConflict(conflict, 'remote')}
+          >
+            {conflict.deleted ? 'Accept deletion' : 'Use shared version'}
+          </button>
+          {conflict.deleted ? (
+            <button
+              className="holo-button holo-button-sm"
+              onClick={() => {
+                const map = useGalaxyDataStore.getState();
+                const items = conflict.kind === 'system' ? map.systems : map.fleets;
+                const draft = items.find((item) => item.id === conflict.id);
+                if (!draft) return;
+                const link = document.createElement('a');
+                link.download = `${draft.name}-draft.json`;
+                const json = JSON.stringify({ ...draft, stored: undefined }, null, 2);
+                link.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+                link.click();
+                URL.revokeObjectURL(link.href);
+              }}
+            >
+              Download draft
+            </button>
+          ) : (
+            <button
+              className="holo-button holo-button-sm"
+              onClick={() => resolveConflict(conflict, 'local')}
+            >
+              Keep my draft
+            </button>
+          )}
+        </div>
+      )}
+      {writeError && !conflict && (
+        <div
+          role="alert"
+          className="absolute bottom-32 right-6 z-[90] flex items-center gap-3 bg-black/90 p-3 text-sm text-white"
+        >
+          {writeError}
+          <button
+            className="holo-button holo-button-sm"
+            onClick={() => useGalaxyDataStore.getState().dismissWriteError()}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      {loadError && (
+        <div
+          role="alert"
+          className="absolute inset-0 z-[100] flex items-center justify-center gap-3 bg-black/80 text-white"
+        >
+          {loadError}
+          <button className="holo-button holo-button-sm" onClick={initializeData}>
+            Retry
+          </button>
+        </div>
+      )}
 
       <OnboardingTour
         run={tourRunning && tourReady}

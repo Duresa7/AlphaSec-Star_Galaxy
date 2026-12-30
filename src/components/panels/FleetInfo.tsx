@@ -83,8 +83,6 @@ function CompositionEntry({
 
 export function FleetInfo({ fleet, editable }: { fleet: Fleet; editable: boolean }) {
   const removeCustomFleet = useGalaxyDataStore((s) => s.removeCustomFleet);
-  const setInfoPanelData = useGalaxySelectionStore((s) => s.setInfoPanelData);
-  const setSelectedFleet = useGalaxySelectionStore((s) => s.setSelectedFleet);
   const updateFleetMarkerSize = useGalaxyDataStore((s) => s.updateFleetMarkerSize);
   const updateFleetStats = useGalaxyDataStore((s) => s.updateFleetStats);
   const viewMode = useGalaxySelectionStore((s) => s.viewMode);
@@ -472,8 +470,6 @@ export function FleetInfo({ fleet, editable }: { fleet: Fleet; editable: boolean
         <button
           onClick={() => {
             removeCustomFleet(fleet.id);
-            setInfoPanelData(null);
-            setSelectedFleet(null);
           }}
           className="holo-button holo-button-danger holo-button-sm w-full mt-2"
         >

@@ -84,7 +84,7 @@ function SettingsPageContent() {
     if (error) {
       setEmailMsg({ type: 'error', text: error });
     } else {
-      await logOwnAction('email_changed', { newEmail: trimmedEmail });
+      await logOwnAction('email_changed');
       setEmailMsg({
         type: 'success',
         text: 'Check your new email for a confirmation link.',

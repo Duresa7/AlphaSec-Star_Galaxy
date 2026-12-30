@@ -169,8 +169,8 @@ export function FactionManagementPanel({ isFloatingMode = false }: { isFloatingM
   const getFactionIds = useFactionStore((s) => s.getFactionIds);
   const systems = useGalaxyDataStore((s) => s.systems);
   const fleets = useGalaxyDataStore((s) => s.fleets);
-  const updatePlanetStats = useGalaxyDataStore((s) => s.updatePlanetStats);
-  const updateFleetStats = useGalaxyDataStore((s) => s.updateFleetStats);
+  const removalError = useFactionStore((s) => s.removalError);
+  const removingFaction = useFactionStore((s) => s.removingFaction);
 
   const [collapsed, setCollapsed] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -187,7 +187,8 @@ export function FactionManagementPanel({ isFloatingMode = false }: { isFloatingM
     let fleetCount = 0;
     for (const system of systems) {
       for (const planet of system.planets) {
-        if (planet.faction === factionId) planets++;
+        if (planet.faction === factionId || planet.factionControl?.[factionId] !== undefined)
+          planets++;
       }
     }
     for (const fleet of fleets) {
@@ -199,18 +200,6 @@ export function FactionManagementPanel({ isFloatingMode = false }: { isFloatingM
   const handleDelete = async (id: string) => {
     const success = await removeFaction(id);
     if (!success) return;
-    for (const system of systems) {
-      for (const planet of system.planets) {
-        if (planet.faction === id) {
-          updatePlanetStats(system.id, planet.id, { faction: 'neutral' });
-        }
-      }
-    }
-    for (const fleet of fleets) {
-      if (fleet.faction === id) {
-        updateFleetStats(fleet.id, { faction: 'neutral' });
-      }
-    }
     syncFactionFilters(getFactionIds());
     setDeleteConfirmId(null);
   };
@@ -302,8 +291,14 @@ export function FactionManagementPanel({ isFloatingMode = false }: { isFloatingM
                       </div>
                     ) : null;
                   })()}
+                  {removalError && (
+                    <p role="alert" className="text-xs text-red-400">
+                      {removalError}
+                    </p>
+                  )}
                   <div className="flex gap-2">
                     <button
+                      disabled={removingFaction}
                       onClick={() => handleDelete(f.id)}
                       className="text-[11px] uppercase tracking-wide holo-label-orbitron px-1.5 py-0.5"
                       style={{ color: '#DC143C' }}

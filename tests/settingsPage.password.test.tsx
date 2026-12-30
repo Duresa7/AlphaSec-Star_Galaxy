@@ -109,11 +109,7 @@ describe('Settings password change', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Update Email' }));
 
-    await waitFor(() =>
-      expect(mocks.logOwnAction).toHaveBeenCalledWith('email_changed', {
-        newEmail: 'new-address@example.com',
-      }),
-    );
+    await waitFor(() => expect(mocks.logOwnAction).toHaveBeenCalledWith('email_changed'));
     expect(mocks.logAction).not.toHaveBeenCalled();
   });
 

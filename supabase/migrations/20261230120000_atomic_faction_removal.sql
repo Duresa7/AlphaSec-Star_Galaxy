@@ -1,0 +1,102 @@
+-- The checks below need every built-in faction to have a row. Existing rows,
+-- including renamed or recoloured ones, are left as they are.
+insert into public.custom_factions (id, label, marker_color, bar_color, sort_order, is_builtin)
+values
+  ('galactic_republic', 'Galactic Republic', '#FFD700', '#C8AA6E', 0, true),
+  ('sith_empire',       'Sith Empire',       '#DC143C', '#DC143C', 1, true),
+  ('hutt_cartel',       'Hutt Cartel',       '#8B9A46', '#8B9A46', 2, true),
+  ('neutral',           'Neutral',           '#808080', '#808080', 3, true),
+  ('contested',         'Contested',         '#FF8C00', '#FF8C00', 4, true)
+on conflict (id) do nothing;
+
+-- A stale client must not be able to bypass the reassignment transaction.
+revoke delete on public.custom_factions from public, anon, authenticated;
+
+create function app_private.planet_faction_ids(planets jsonb)
+returns setof text language sql immutable set search_path = '' as $$
+  with items as (
+    select value as planet from jsonb_array_elements(
+      case when jsonb_typeof(planets) = 'array' then planets else '[]'::jsonb end)
+  )
+  select planet->>'faction' from items
+  union
+  select jsonb_object_keys(case when jsonb_typeof(planet->'factionControl') = 'object'
+    then planet->'factionControl' else '{}'::jsonb end) from items
+$$;
+
+-- Lock newly referenced factions like a foreign key. Concurrent assignments
+-- either precede the transfer or fail. Leave unrelated legacy IDs alone.
+create function app_private.check_map_factions()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  refs text[];
+  ref text;
+begin
+  if tg_table_name = 'custom_fleets' then
+    if tg_op = 'UPDATE' and new.faction = old.faction then return new; end if;
+    refs := array[new.faction];
+  else
+    refs := array(
+      select app_private.planet_faction_ids(new.planets)
+      except select app_private.planet_faction_ids(old.planets)
+    );
+  end if;
+  foreach ref in array refs loop
+    if ref is null then continue; end if;
+    perform 1 from public.custom_factions where id = ref for key share;
+    if not found then raise exception 'Faction no longer exists: %', ref; end if;
+  end loop;
+  return new;
+end
+$$;
+revoke all on function app_private.check_map_factions() from public, anon, authenticated;
+create trigger check_system_factions before insert or update of planets on public.custom_systems
+  for each row execute function app_private.check_map_factions();
+create trigger check_fleet_faction before insert or update of faction on public.custom_fleets
+  for each row execute function app_private.check_map_factions();
+
+create function app_private.delete_faction_and_reassign(p_id text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  systems jsonb;
+  fleets jsonb;
+begin
+  if coalesce(app_private.current_user_role(), '') not in ('admin', 'bossman') then
+    raise exception 'Admin required';
+  end if;
+  delete from public.custom_factions where id = p_id and not is_builtin;
+  if not found then raise exception 'Faction unavailable or built in'; end if;
+
+  with changed as (
+    update public.custom_systems s set planets = (
+      select jsonb_agg(
+        case when jsonb_typeof(planet) <> 'object' then planet else planet
+        || case when planet->>'faction' = p_id then '{"faction":"neutral"}'::jsonb else '{}'::jsonb end
+        || case when jsonb_typeof(planet->'factionControl') = 'object' and (planet->'factionControl') ? p_id
+          then jsonb_build_object('factionControl',
+            ((planet->'factionControl') - p_id) || jsonb_build_object('neutral',
+              coalesce((planet->'factionControl'->>'neutral')::numeric, 0)
+              + (planet->'factionControl'->>p_id)::numeric))
+          else '{}'::jsonb end end
+        order by ord)
+      from jsonb_array_elements(s.planets) with ordinality as p(planet, ord)
+    )
+    where p_id in (select app_private.planet_faction_ids(s.planets))
+    returning s.*
+  ) select coalesce(jsonb_agg(changed), '[]'::jsonb) into systems from changed;
+
+  with changed as (
+    update public.custom_fleets set faction = 'neutral' where faction = p_id returning *
+  ) select coalesce(jsonb_agg(changed), '[]'::jsonb) into fleets from changed;
+  return jsonb_build_object('systems', systems, 'fleets', fleets);
+end
+$$;
+revoke all on function app_private.delete_faction_and_reassign(text) from public, anon;
+grant execute on function app_private.delete_faction_and_reassign(text) to authenticated;
+
+create function public.delete_faction_and_reassign(p_id text)
+returns jsonb language sql security invoker set search_path = '' as $$
+  select app_private.delete_faction_and_reassign(p_id)
+$$;
+revoke all on function public.delete_faction_and_reassign(text) from public, anon;
+grant execute on function public.delete_faction_and_reassign(text) to authenticated;

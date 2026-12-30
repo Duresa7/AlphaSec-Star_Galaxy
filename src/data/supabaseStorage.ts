@@ -1,3 +1,5 @@
+import { MapConflictError } from './mapConflict';
+import { starSystems } from './galaxyData';
 import * as THREE from 'three';
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
@@ -42,6 +44,7 @@ export const getAuthenticatedUserId = async (): Promise<string | null> => {
 };
 
 export interface DbSystem {
+  updated_at: string;
   id: string;
   name: string;
   position_x: number;
@@ -126,6 +129,7 @@ const sanitizeAppearance = (value: unknown): PlanetAppearance | undefined => {
 };
 
 export interface DbFleet {
+  updated_at: string;
   id: string;
   name: string;
   position_x: number;
@@ -141,6 +145,7 @@ export interface DbFleet {
 }
 
 export function dbToSystem(row: DbSystem): StarSystem {
+  const base = starSystems.find((system) => system.id === row.id);
   const planets: Planet[] =
     Array.isArray(row.planets) && row.planets.length > 0
       ? row.planets.map((p, i) => ({
@@ -179,12 +184,13 @@ export function dbToSystem(row: DbSystem): StarSystem {
     id: row.id,
     name: row.name,
     position: new THREE.Vector3(row.position_x, row.position_y, row.position_z),
+    stored: { updatedAt: row.updated_at, planets: row.planets },
     faction: planets[0]?.faction || 'neutral',
-    starType: 'white',
-    importance: 'minor',
+    starType: base?.starType ?? 'white',
+    importance: base?.importance ?? 'minor',
     description: planets[0]?.description || `Custom planet: ${row.name}`,
-    region: 'unknown_regions',
-    isCustom: true,
+    region: base?.region ?? 'unknown_regions',
+    isCustom: !base,
     customColor: row.custom_color || '#FFFFFF',
     markerSize: row.marker_size ?? undefined,
     planets,
@@ -199,6 +205,7 @@ export function dbToFleet(row: DbFleet): Fleet {
     name: row.name,
     position: new THREE.Vector3(row.position_x, row.position_y, row.position_z),
     faction: row.faction,
+    stored: { updatedAt: row.updated_at },
     shipCount: row.ship_count,
     modelType: row.model_type,
     markerSize: row.marker_size ?? undefined,
@@ -261,78 +268,128 @@ export async function loadCustomSystems(): Promise<StarSystem[]> {
   if (!supabaseConfigured) return [];
   const { data, error } = await supabase.from('custom_systems').select('*');
   if (error) {
-    logger.error('Failed to load custom systems:', error);
-    return [];
+    throw error;
   }
   return (data as DbSystem[]).map(dbToSystem);
 }
 
-export async function insertCustomSystem(system: StarSystem, userId: string): Promise<void> {
-  if (!supabaseConfigured) return;
-  const { error } = await supabase
+// Preserve unrecognised legacy JSON and avoid rewriting defaults introduced by
+// the display decoder. Only fields actually changed in the editor go back.
+function changes(next: object, previous: object) {
+  const before = new Map(Object.entries(previous));
+  return Object.fromEntries(
+    Object.entries(next).filter(
+      ([key, value]) => JSON.stringify(value) !== JSON.stringify(before.get(key)),
+    ),
+  );
+}
+
+function confirmed<T>(result: { data: T | null; error: { code: string } | null }): T {
+  if (result.error?.code === '23505') throw new MapConflictError();
+  if (result.error) throw result.error;
+  if (!result.data) throw new MapConflictError();
+  return result.data;
+}
+
+// An edit may have been reverted before Save. Check the version in that
+// case too, without issuing an empty PATCH or bumping updated_at.
+async function writeVersion(
+  table: 'custom_systems' | 'custom_fleets',
+  id: string,
+  updatedAt: string,
+  patch: Record<string, unknown>,
+) {
+  const rows = supabase.from(table);
+  const query = Object.keys(patch).length ? rows.update(patch).select() : rows.select();
+  return query.eq('id', id).eq('updated_at', updatedAt).maybeSingle();
+}
+
+export async function insertCustomSystem(system: StarSystem, userId: string) {
+  const result = await supabase
     .from('custom_systems')
-    .insert(serializeSystemForDb(system, userId));
-  if (error) {
-    logger.error('Failed to insert custom system:', error);
-    throw error;
-  }
+    .insert(serializeSystemForDb(system, userId))
+    .select()
+    .maybeSingle();
+  return dbToSystem(confirmed<DbSystem>(result));
 }
 
-export async function batchUpsertSystems(systems: StarSystem[], userId: string): Promise<void> {
-  if (!supabaseConfigured || systems.length === 0) return;
-  const rows = systems.map((s) => serializeSystemForDb(s, userId));
-  const { error } = await supabase.from('custom_systems').upsert(rows, { onConflict: 'id' });
-  if (error) {
-    logger.error('Failed to batch upsert systems:', error);
-    throw error;
+export async function saveSystem(
+  system: StarSystem,
+  userId: string,
+  previous: StarSystem | undefined,
+) {
+  if (!previous?.stored) {
+    if (!previous || !starSystems.some((s) => s.id === system.id)) throw new MapConflictError();
+    return insertCustomSystem(system, userId);
   }
+  const { updatedAt, planets: raw } = previous.stored;
+  if (!updatedAt) throw new MapConflictError();
+  const next = serializeSystemForDb(system, userId);
+  const before = serializeSystemForDb(previous, userId);
+  const patch = changes(next, before);
+  if (patch.planets) {
+    if (before.planets.length !== next.planets.length) throw new MapConflictError();
+    patch.planets = next.planets.map((planet, i) => {
+      const old = before.planets[i];
+      if (!old || old.id !== planet.id) throw new MapConflictError();
+      const merged: Record<string, unknown> = { ...(raw?.[i] ?? old), ...changes(planet, old) };
+      for (const key of Object.keys(old)) if (!(key in planet)) delete merged[key];
+      return merged;
+    });
+  }
+  const result = await writeVersion('custom_systems', system.id, updatedAt, patch);
+  return dbToSystem(confirmed<DbSystem>(result));
 }
 
-export async function deleteCustomSystem(id: string): Promise<void> {
-  if (!supabaseConfigured) return;
-  const { error } = await supabase.from('custom_systems').delete().eq('id', id);
-  if (error) {
-    logger.error('Failed to delete custom system:', error);
-    throw error;
-  }
+export async function deleteCustomSystem(id: string, updatedAt: string | undefined) {
+  if (!updatedAt) throw new MapConflictError();
+  confirmed(
+    await supabase
+      .from('custom_systems')
+      .delete()
+      .eq('id', id)
+      .eq('updated_at', updatedAt)
+      .select('id')
+      .maybeSingle(),
+  );
 }
 
 export async function loadCustomFleets(): Promise<Fleet[]> {
   if (!supabaseConfigured) return [];
   const { data, error } = await supabase.from('custom_fleets').select('*');
   if (error) {
-    logger.error('Failed to load custom fleets:', error);
-    return [];
+    throw error;
   }
   return (data as DbFleet[]).map(dbToFleet);
 }
 
-export async function insertCustomFleet(fleet: Fleet, userId: string): Promise<void> {
-  if (!supabaseConfigured) return;
-  const { error } = await supabase.from('custom_fleets').insert(serializeFleetForDb(fleet, userId));
-  if (error) {
-    logger.error('Failed to insert custom fleet:', error);
-    throw error;
-  }
+export async function insertCustomFleet(fleet: Fleet, userId: string) {
+  const result = await supabase
+    .from('custom_fleets')
+    .insert(serializeFleetForDb(fleet, userId))
+    .select()
+    .maybeSingle();
+  return dbToFleet(confirmed<DbFleet>(result));
 }
 
-export async function batchUpsertFleets(fleets: Fleet[], userId: string): Promise<void> {
-  if (!supabaseConfigured || fleets.length === 0) return;
-  const rows = fleets.map((f) => serializeFleetForDb(f, userId));
-  const { error } = await supabase.from('custom_fleets').upsert(rows, { onConflict: 'id' });
-  if (error) {
-    logger.error('Failed to batch upsert fleets:', error);
-    throw error;
-  }
+export async function saveFleet(fleet: Fleet, userId: string, previous: Fleet | undefined) {
+  if (!previous?.stored?.updatedAt) throw new MapConflictError();
+  const patch = changes(serializeFleetForDb(fleet, userId), serializeFleetForDb(previous, userId));
+  const result = await writeVersion('custom_fleets', fleet.id, previous.stored.updatedAt, patch);
+  return dbToFleet(confirmed<DbFleet>(result));
 }
 
-export async function deleteCustomFleet(id: string): Promise<void> {
-  if (!supabaseConfigured) return;
-  const { error } = await supabase.from('custom_fleets').delete().eq('id', id);
-  if (error) {
-    logger.error('Failed to delete custom fleet:', error);
-    throw error;
-  }
+export async function deleteCustomFleet(id: string, updatedAt: string | undefined) {
+  if (!updatedAt) throw new MapConflictError();
+  confirmed(
+    await supabase
+      .from('custom_fleets')
+      .delete()
+      .eq('id', id)
+      .eq('updated_at', updatedAt)
+      .select('id')
+      .maybeSingle(),
+  );
 }
 
 export async function loadSetting(key: string): Promise<unknown> {
@@ -341,25 +398,23 @@ export async function loadSetting(key: string): Promise<unknown> {
     .from('app_settings')
     .select('value')
     .eq('key', key)
-    .single();
+    .maybeSingle();
   if (error) {
-    logger.error(`Failed to load setting "${key}":`, error);
-    return null;
+    throw error;
   }
   return data?.value ?? null;
 }
 
-export async function updateSetting(key: string, value: unknown): Promise<void> {
-  if (!supabaseConfigured) return;
-  const userId = await getAuthenticatedUserId();
-  const { error } = await supabase
-    .from('app_settings')
-    .update({ value: value as never, updated_by: userId })
-    .eq('key', key);
-  if (error) {
-    logger.error(`Failed to update setting "${key}":`, error);
-    throw error;
-  }
+export async function updateSetting(key: string, value: number, expected: number, userId: string) {
+  confirmed(
+    await supabase
+      .from('app_settings')
+      .update({ value, updated_by: userId })
+      .eq('key', key)
+      .eq('value', expected)
+      .select('key')
+      .maybeSingle(),
+  );
 }
 
 export async function logAction(
@@ -378,7 +433,7 @@ export async function logAction(
     entity_type: entityType,
     entity_id: entityId,
     entity_name: entityName,
-    details: details ?? null,
+    details: action === 'email_changed' ? null : (details ?? null),
   });
   if (error) logger.error('Failed to log audit action:', error);
 }
@@ -390,7 +445,7 @@ export async function logOwnAction(
   if (!supabaseConfigured) return;
   const { error } = await supabase.rpc('log_own_action', {
     p_action: action,
-    p_details: details ?? null,
+    p_details: action === 'email_changed' ? null : (details ?? null),
   });
   if (error) logger.error('Failed to log audit action:', error);
 }
@@ -415,24 +470,38 @@ export async function fetchAuditLogPage(
   query = '',
   since: string | null = null,
   action: string | null = null,
+  isBossman = false,
 ): Promise<AuditLogEntry[]> {
   if (!supabaseConfigured) return [];
   const normalizedQuery = query.trim();
-  const { data, error } = await supabase.rpc('fetch_audit_logs_page', {
+  const args = {
     p_limit: limit,
     p_offset: offset,
     p_query: normalizedQuery.length > 0 ? normalizedQuery : null,
     p_since: since ?? null,
     p_action: action ?? null,
-  });
-
+  };
+  // Older servers return private details even to admins. Exclude the column
+  // on the server until the redacting RPC is available.
+  const result = await supabase.rpc('fetch_safe_audit_logs_page', args);
+  const { data, error } =
+    result.error?.code === 'PGRST202'
+      ? await supabase
+          .rpc('fetch_audit_logs_page', args)
+          .select('id,user_id,action,entity_type,entity_id,entity_name,created_at,display_name')
+      : result;
   if (error) {
     logger.error('Failed to fetch audit log page:', error);
     return [];
   }
 
   const rows = (data || []) as Record<string, unknown>[];
-  return rows.map(mapAuditLogRow);
+  return rows.map((row) =>
+    mapAuditLogRow({
+      ...row,
+      details: row.action === 'email_changed' && !isBossman ? null : (row.details ?? null),
+    }),
+  );
 }
 
 export async function fetchAuditLogTotal(
@@ -571,8 +640,7 @@ export async function loadFactions(): Promise<FactionConfig[]> {
     .select('*')
     .order('sort_order', { ascending: true });
   if (error) {
-    logger.error('Failed to load factions:', error);
-    return [];
+    throw error;
   }
   return (data as DbFaction[]).map(dbToFactionConfig);
 }
@@ -614,11 +682,9 @@ export async function updateFactionInDb(
   }
 }
 
-export async function deleteFactionFromDb(id: string): Promise<void> {
-  if (!supabaseConfigured) return;
-  const { error } = await supabase.from('custom_factions').delete().eq('id', id);
-  if (error) {
-    logger.error('Failed to delete faction:', error);
-    throw error;
-  }
+export async function deleteFactionFromDb(id: string) {
+  const { data, error } = await supabase.rpc('delete_faction_and_reassign', { p_id: id });
+  if (error) throw error;
+  const rows = data as { systems: DbSystem[]; fleets: DbFleet[] };
+  return { systems: rows.systems.map(dbToSystem), fleets: rows.fleets.map(dbToFleet) };
 }

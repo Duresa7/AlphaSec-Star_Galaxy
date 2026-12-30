@@ -72,6 +72,7 @@ export interface Planet {
   appearance?: PlanetAppearance;
 }
 export interface StarSystem {
+  stored?: { updatedAt: string; planets: readonly object[] };
   id: string;
   name: string;
   position: THREE.Vector3;
@@ -95,6 +96,7 @@ export type GalaxyRegion =
   | 'outer_rim'
   | 'unknown_regions';
 export interface Fleet {
+  stored?: { updatedAt: string };
   id: string;
   name: string;
   faction: Faction;
@@ -282,11 +284,36 @@ export interface GalaxyUIStore {
   setDraggingCustomFleet: (dragging: boolean) => void;
 }
 
+export interface MapConflict {
+  kind: 'system' | 'fleet' | 'timeline';
+  id: string;
+  name: string;
+  deleted: boolean;
+}
+
+export interface PendingChange {
+  kind: MapConflict['kind'];
+  id: string;
+  name: string;
+  change: 'created' | 'edited' | 'deleted';
+  fields: string[];
+}
+
 export interface GalaxyDataStore {
+  pendingChanges: PendingChange[];
+  canUndo: boolean;
+  undo: () => void;
+  revertChange: (kind: PendingChange['kind'], id: string) => void;
+  renameCustomSystem: (id: string, name: string) => void;
+  conflicts: MapConflict[];
+  resolveConflict: (conflict: MapConflict, choice: 'local' | 'remote') => void;
   systems: StarSystem[];
   fleets: Fleet[];
   isLoading: boolean;
-  setIsLoading: (loading: boolean) => void;
+  loadError: string | null;
+  isWriting: boolean;
+  writeError: string | null;
+  dismissWriteError: () => void;
   currentYear: number;
   setCurrentYear: (year: number) => void;
   initializeData: () => Promise<void>;
@@ -296,13 +323,13 @@ export interface GalaxyDataStore {
   applyRemoteFleetDelete: (id: string) => void;
   applyRemoteYear: (year: number) => void;
   updatePlanetStats: (systemId: string, planetId: string, stats: PlanetStatsUpdate) => void;
-  addCustomSystem: (system: StarSystem) => void;
-  removeCustomSystem: (id: string) => void;
+  addCustomSystem: (system: StarSystem) => Promise<void>;
+  removeCustomSystem: (id: string) => Promise<void>;
   previewCustomSystemPosition: (id: string, position: THREE.Vector3) => void;
   updateCustomSystemPosition: (id: string, position: THREE.Vector3) => void;
   updateCustomSystemMarkerSize: (id: string, markerSize: number) => void;
-  addCustomFleet: (fleet: Fleet) => void;
-  removeCustomFleet: (id: string) => void;
+  addCustomFleet: (fleet: Fleet) => Promise<void>;
+  removeCustomFleet: (id: string) => Promise<void>;
   previewCustomFleetPosition: (id: string, position: THREE.Vector3) => void;
   updateCustomFleetPosition: (id: string, position: THREE.Vector3) => void;
   updateFleetMarkerSize: (id: string, markerSize: number) => void;
