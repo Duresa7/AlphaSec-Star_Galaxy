@@ -23,7 +23,8 @@ function dbToNotification(row: DbNotification, isRead: boolean): NotificationIte
   };
 }
 
-export async function fetchNotifications(userId: string): Promise<NotificationItem[]> {
+/** Null when they cannot be read. */
+export async function fetchNotifications(userId: string): Promise<NotificationItem[] | null> {
   if (!supabaseConfigured) return [];
 
   const { data: notifs, error: notifErr } = await supabase
@@ -34,24 +35,30 @@ export async function fetchNotifications(userId: string): Promise<NotificationIt
 
   if (notifErr) {
     logger.error('[notificationStorage] fetchNotifications failed:', notifErr.message);
-    return [];
+    return null;
   }
 
   if (!notifs || notifs.length === 0) return [];
 
   const notifIds = notifs.map((n) => n.id);
-  const { data: reads } = await supabase
+  const { data: reads, error: readErr } = await supabase
     .from('notification_reads')
     .select('notification_id')
     .eq('user_id', userId)
     .in('notification_id', notifIds);
+
+  if (readErr) {
+    logger.error('[notificationStorage] fetchNotifications reads failed:', readErr.message);
+    return null;
+  }
 
   const readSet = new Set((reads ?? []).map((r) => r.notification_id as string));
 
   return notifs.map((n) => dbToNotification(n, readSet.has(n.id)));
 }
 
-export async function fetchUnreadCount(userId: string): Promise<number> {
+/** Null when it cannot be read. */
+export async function fetchUnreadCount(userId: string): Promise<number | null> {
   if (!supabaseConfigured) return 0;
 
   const { data: notifs, error: notifErr } = await supabase
@@ -62,7 +69,7 @@ export async function fetchUnreadCount(userId: string): Promise<number> {
 
   if (notifErr) {
     logger.error('[notificationStorage] fetchUnreadCount failed:', notifErr.message);
-    return 0;
+    return null;
   }
 
   if (!notifs || notifs.length === 0) return 0;
@@ -76,7 +83,7 @@ export async function fetchUnreadCount(userId: string): Promise<number> {
 
   if (readErr) {
     logger.error('[notificationStorage] fetchUnreadCount reads failed:', readErr.message);
-    return notifs.length;
+    return null;
   }
 
   return notifs.length - (count ?? 0);
