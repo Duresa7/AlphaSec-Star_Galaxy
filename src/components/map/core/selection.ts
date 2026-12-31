@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { Fleet, Planet, StarSystem } from '@/types';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
+import { hasPlanetModel, preloadPlanetModel } from '@/utils/planetModels';
 import { getOpenPlanet } from '@/utils/places';
 
 /** What someone has chosen on the map. */
@@ -16,8 +17,41 @@ export type Resolved =
 
 const NOTHING = { selectedSystemId: null, selectedPlanetId: null, selectedFleetId: null };
 
+/** The planets with a model of their own that opening this would show. */
+function modelledPlanets(selection: Selection): Planet[] {
+  const target = resolveSelection(selection);
+  if (!target || target.kind === 'fleet') return [];
+  const planets = target.kind === 'planet' ? [target.planet] : target.system.planets;
+  return planets.filter((p) => hasPlanetModel(p.id));
+}
+
+/** Passing over a place says nothing. Staying on it this long does. */
+const REST_MS = 100;
+
+/**
+ * Loads the model of a place someone rests on, as they are likely to open it next. Only ever one:
+ * the others of a system wait until it is chosen. Returns how to call it off.
+ */
+export function loadSoon(selection: Selection) {
+  const timer = window.setTimeout(() => {
+    const [planet] = modelledPlanets(selection);
+    if (planet) preloadPlanetModel(planet.id);
+  }, REST_MS);
+  return () => window.clearTimeout(timer);
+}
+
+/** Does so for the search result that Enter would open. */
+export function useLoadSoon(selection: Selection | undefined) {
+  const system = selection?.kind === 'system' ? selection : undefined;
+  const id = system?.id;
+  const planetId = system?.planetId;
+  useEffect(() => (id ? loadSoon({ kind: 'system', id, planetId }) : undefined), [id, planetId]);
+}
+
 /** Chooses something without moving, or flies to it when `closeUp` is set. */
 export function choose(selection: Selection, closeUp = isCloseUp()) {
+  // The models get a head start while the map still shows the marker.
+  for (const planet of modelledPlanets(selection)) preloadPlanetModel(planet.id);
   useGalaxySelectionStore.setState(
     selection.kind === 'fleet'
       ? { ...NOTHING, selectedFleetId: selection.id, viewMode: closeUp ? 'fleet' : 'topdown' }

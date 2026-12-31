@@ -31,11 +31,12 @@ import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { cancelMarkerMove, commitMarkerMove, previewMarkerMove } from '../core/actions';
 import { usePlainMarkers } from '../core/hooks';
-import { choose, isCloseUp, useCloseUp, useResolved } from '../core/selection';
+import { choose, isCloseUp, loadSoon, useCloseUp, useResolved } from '../core/selection';
 import { markerMatches } from '../core/search';
 import { closeUpTargets } from '../upclose/targets';
 import { Backdrop, Lights } from './Backdrop';
 import { CloseUp } from './CloseUp';
+import { ModelsAhead } from './ModelsAhead';
 import { WarmUp } from './WarmUp';
 import { LaneCard } from '../lanes/LaneCard';
 import { Lanes } from '../lanes/Lanes';
@@ -417,6 +418,20 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
   const reticle = useRef<HTMLDivElement>(null);
   const labels = useRef(new Map<string, HTMLElement>());
 
+  // Listens by itself: the whole map would be drawn anew if it followed the pointer.
+  useEffect(() => {
+    let callOff: (() => void) | undefined;
+    const stop = useGalaxyUIStore.subscribe(({ hoveredId }, before) => {
+      if (hoveredId === before.hoveredId) return;
+      callOff?.();
+      callOff = hoveredId ? loadSoon({ kind: 'system', id: hoveredId }) : undefined;
+    });
+    return () => {
+      stop();
+      callOff?.();
+    };
+  }, []);
+
   const placing = placement !== null;
   useEffect(() => {
     if (!placing) landing.point = null;
@@ -636,6 +651,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
         <Lights />
         {lanes && <Lanes shown={!closeUp} />}
         <WarmUp />
+        {charted && <ModelsAhead />}
         {/* On once behind the loading screen, so that its first use does not hold up a flight. */}
         <PlanetEffects enabled={!charted || (closeUp && resolved?.kind !== 'fleet')} />
         {closeUp

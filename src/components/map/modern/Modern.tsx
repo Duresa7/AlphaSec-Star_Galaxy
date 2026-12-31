@@ -108,6 +108,7 @@ import {
   useLoadProblem,
   useSaving,
 } from '../core/saving';
+import { LoadHighlighted } from '../core/LoadHighlighted';
 import { findPlaces } from '../core/search';
 import {
   backToMap,
@@ -1284,6 +1285,7 @@ function Palette({
 
   return (
     <Command className="mod-palette" shouldFilter={false} vimBindings={false} loop label="Search">
+      <LoadHighlighted hits={hits} />
       <Command.List>
         {hits.length > 0 && (
           <Command.Group heading="Places and fleets">

@@ -1,6 +1,5 @@
-import { Suspense, useCallback, useEffect, useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useThree } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import {
   createAtmosphereMaterial,
@@ -8,18 +7,13 @@ import {
   createRingMaterial,
   createSurfaceMaterial,
 } from '@/components/three/proceduralPlanetMaterial';
-import { ModelBoundary } from '@/components/three/models';
 import { KindsAhead } from '@/components/three/worlds/KindsAhead';
 import { sampleMaterials } from '@/components/three/worlds/materials';
 import { PLANET_PRESETS } from '@/config/planetPresets';
 import { WORLD_KINDS } from '@/config/worlds';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
-import { getPlanetModelPath } from '@/utils/planetModels';
 import { createTableMaterial } from '../upclose/tableMaterial';
 import { developer, pictureMaterial, sheet as flat } from './markerShapes';
-
-/** Any planet with a model of its own. They are all drawn the same way. */
-const MODEL_PLANET = 'tatooine-prime';
 
 /**
  * The first use of a prepared material asks the graphics chip how it went. While it is busy
@@ -86,6 +80,12 @@ function buildDrawnPlanet() {
       drawnPlanet.add(new THREE.Mesh(shape, create(appearance)));
     }
   }
+  // Match the common GLB shader without downloading a model just for its texture.
+  const model = new THREE.MeshStandardMaterial({
+    side: THREE.DoubleSide,
+    map: new THREE.Texture(),
+  });
+  drawnPlanet.add(new THREE.Mesh(shape, model));
   return drawnPlanet;
 }
 
@@ -127,13 +127,6 @@ function MarkerPictures() {
   return null;
 }
 
-function Model({ path, bloomed }: { path: string; bloomed: boolean }) {
-  const { scene } = useGLTF(path);
-  const build = useCallback(() => scene.clone(), [scene]);
-  usePrepared(build, bloomed);
-  return null;
-}
-
 export function WarmUp() {
   return (
     <>
@@ -142,11 +135,6 @@ export function WarmUp() {
       <Table bloomed />
       <Table bloomed={false} />
       <MarkerPictures />
-      <ModelBoundary files={[getPlanetModelPath(MODEL_PLANET)]}>
-        <Suspense fallback={null}>
-          <Model path={getPlanetModelPath(MODEL_PLANET)} bloomed />
-        </Suspense>
-      </ModelBoundary>
     </>
   );
 }
