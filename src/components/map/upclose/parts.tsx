@@ -3,6 +3,7 @@ import { strength } from '../core/describe';
 import { FactionIcon } from '../core/FactionIcon';
 import { useFaction, useHolders } from '../core/hooks';
 import type { Resolved } from '../core/selection';
+import { saysClass } from '../core/text';
 import { ClassSign } from './ClassSign';
 import { numberOf, shipLabel, type RosterEntry } from './roster';
 import { closeUpTargets, holderKey, pointsAt, useMark, usePicked, type Targets } from './targets';
@@ -35,8 +36,7 @@ export const Picture = ({ still, shipClass }: Pick<RosterEntry, 'still' | 'shipC
 );
 
 /**
- * One kind of ship. Pointing at it, or picking it, points out its ships in the picture. One that is
- * not in the picture says why instead.
+ * One kind of ship. Pointing at it, or picking it, points out its ships in the picture.
  */
 export function ShipEntry({
   entry,
@@ -50,15 +50,16 @@ export function ShipEntry({
 }) {
   const { key: marked } = useMark(targets);
   const picked = usePicked(targets);
-  const { type, name, shipClass, quantity, leads, absent } = entry;
+  const { type, name, shipClass, quantity, leads } = entry;
   const body = (
     <>
       <Picture still={entry.still} shipClass={shipClass} />
       <b data-unknown={Number.isFinite(quantity) ? undefined : ''}>{numberOf(quantity)}</b>
       <span className="up-name">
         {name}
-        {!compact && <small>{leads ? `${shipClass}, leads the fleet` : shipClass}</small>}
-        {!compact && absent && <small>{absent}</small>}
+        {!compact && (leads || !saysClass(name, shipClass)) && (
+          <small>{leads ? 'Lead ship' : shipClass}</small>
+        )}
       </span>
     </>
   );

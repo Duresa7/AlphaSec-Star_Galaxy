@@ -44,7 +44,7 @@ import {
 } from '../core/fields';
 import { passFocus } from '../core/focus';
 import { useLockNote } from '../core/hooks';
-import { count } from '../core/text';
+import { count, saysClass } from '../core/text';
 import { shipLabel } from '../upclose/roster';
 import { TargetLines } from '../upclose/TargetLines';
 import { pointsAt, stageTargets, useMark } from '../upclose/targets';
@@ -193,7 +193,6 @@ function PlanetBuilder({
       }
       caption={
         <>
-          <span>Drag to turn it, scroll to come closer</span>
           <button
             type="button"
             className="p-button"
@@ -373,12 +372,10 @@ function PlanetBuilder({
               value={(draft.color ?? factionColor(draft.faction)).toLowerCase()}
               onChange={(color) => onChange({ color })}
             />
-            {draft.color ? (
+            {draft.color && (
               <button type="button" className="p-link" onClick={() => onChange({ color: null })}>
-                Follow the faction
+                Use the faction colour
               </button>
-            ) : (
-              <span className="p-hint">Follows the faction</span>
             )}
           </div>
         </Section>
@@ -446,7 +443,6 @@ function FleetBuilder({
       }
       caption={
         <>
-          <span>Drag to turn it, scroll to come closer</span>
           <b>{count(total, 'ship')}</b>
           <span>Led by {shipName(modelType)}</span>
         </>
@@ -495,7 +491,7 @@ function FleetBuilder({
                   <ShipPreview ship={ship} />
                   <div>
                     <h4>{ship.name}</h4>
-                    <small>{ship.shipClass}</small>
+                    {!saysClass(ship.name, ship.shipClass) && <small>{ship.shipClass}</small>}
                   </div>
                   {entry ? (
                     <Stepper
@@ -521,13 +517,12 @@ function FleetBuilder({
                       Add
                     </button>
                   )}
-                  <p>{ship.description}</p>
                 </li>
               );
             })}
           </ul>
         </LivePreviews>
-        <Field label="Lead ship, shown up close">
+        <Field label="Lead ship">
           {(id) => (
             <select
               id={id}
@@ -539,7 +534,7 @@ function FleetBuilder({
                 onChange({ modelType: ship?.modelType ?? leadModel(composition, faction) });
               }}
             >
-              <option value="">Whichever there are most of</option>
+              <option value="">The most common ship</option>
               {picked && !shipCatalog.some((ship) => ship.modelType === modelType) && (
                 <option value={modelType}>{shipName(modelType)}</option>
               )}

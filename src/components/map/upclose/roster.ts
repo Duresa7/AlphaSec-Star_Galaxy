@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type { Fleet, ShipModelType } from '@/types';
 import { shipCatalog, shipName } from '@/data/shipCatalog';
-import { escortModels, MOST_ESCORTS } from '@/utils/fleetComposition';
+import { escortModels } from '@/utils/fleetComposition';
 
 export interface RosterEntry {
   key: string;
@@ -11,7 +11,6 @@ export interface RosterEntry {
   /** The kind of ship that stands for it in the picture, or null when none does. */
   type: ShipModelType | null;
   /** Why there is nothing to point at. */
-  absent: string | null;
   still: string | null;
   leads: boolean;
 }
@@ -34,11 +33,6 @@ export function rosterOf({
       shipClass: entry.shipClass,
       quantity: entry.quantity,
       type: model && flying.has(model) ? model : null,
-      absent: !model
-        ? 'Has no 3D model to show'
-        : flying.has(model)
-          ? null
-          : `Not among the ${MOST_ESCORTS + 1} ships shown`,
       still: ship?.still ?? null,
       leads,
     };

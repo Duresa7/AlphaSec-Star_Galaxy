@@ -399,7 +399,7 @@ describe('numbers and lists', () => {
   it('says that a ship list replaces a total nobody listed', () => {
     theirFleet({ composition: undefined, shipCount: 42 });
     render(<Ships />);
-    expect(screen.getByText(/42 ships .*no list/)).toBeTruthy();
+    expect(screen.getByText(/replaces the total of 42 ships/)).toBeTruthy();
   });
 });
 
@@ -944,12 +944,10 @@ describe.each(Object.entries(looks))('%s: who controls a shared planet', (_, Loo
     expect(system().faction).toBe('contested');
   });
 
-  it('says who controls the planet and why', () => {
+  it('says so while something else than the shares decides who controls the planet', () => {
     open('contested', halves);
     expect(screen.getByText(/Contested holds no share.*keeps the planet/)).toBeTruthy();
-    expect(screen.queryByText(/Whoever holds the most/)).toBeNull();
     pick('sith_empire');
-    expect(screen.getByText(/Whoever holds the most controls the planet/)).toBeTruthy();
     expect(screen.queryByText(/holds no share/)).toBeNull();
   });
 

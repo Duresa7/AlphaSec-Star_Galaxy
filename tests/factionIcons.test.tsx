@@ -425,7 +425,7 @@ describe('where icons are shown', () => {
       expect(drawn(screen.getByRole('switch', { name: new RegExp(name) }))).toBe(icon);
     expect(screen.queryByRole('button', { name: 'Manage factions' })).toBeNull();
     fireEvent.keyDown(document.body, { key: 'Escape' });
-    press(/Search or do anything/);
+    press('Search');
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Dawn' } });
     expect(drawn(within(screen.getByRole('listbox')).getByText('Dawn').parentElement)).toBe('sith');
   });

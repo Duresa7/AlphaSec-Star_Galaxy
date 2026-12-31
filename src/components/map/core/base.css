@@ -951,7 +951,7 @@ select.p-input {
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 52px;
+  min-height: 44px;
   padding: 6px 10px;
   border-radius: var(--p-radius);
   text-align: left;
@@ -961,12 +961,6 @@ select.p-input {
 .p-looks button[aria-pressed='true'] {
   background: var(--p-raised);
   box-shadow: inset 0 0 0 2px var(--p-accent);
-}
-
-.p-looks small {
-  display: block;
-  font-size: 13px;
-  color: var(--p-muted);
 }
 
 /* A tiny drawing of each: one small bar over the map, or a desk under it. */

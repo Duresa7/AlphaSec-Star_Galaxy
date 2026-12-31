@@ -126,7 +126,7 @@ import {
   type Selection,
 } from '../core/selection';
 import { Sheet } from '../core/Sheet';
-import { count, writtenRecord } from '../core/text';
+import { count, holdings, writtenRecord } from '../core/text';
 import { Tour, type TourStep } from '../core/Tour';
 import { useMapHandlers } from '../scene/handlers';
 import { frameListeners, mapView, middleSpot } from '../scene/mapView';
@@ -145,27 +145,27 @@ import './modern.css';
 const TOUR: TourStep[] = [
   {
     title: 'The map comes first',
-    body: 'Drag to move, scroll to zoom, and click any planet or fleet for a quick look. Double-click to fly there.',
+    body: 'Drag to move, scroll to zoom. Click a planet or fleet to see it.',
   },
   {
     target: '[data-tour="command"]',
-    title: 'Find it or do it',
-    body: 'Type a place to go there, or an action such as “hide fleets” or “download”. Press Control and K from anywhere.',
+    title: 'Search',
+    body: 'Type a planet or fleet to go there.',
   },
   {
     target: '[data-tour="layers"]',
-    title: 'Choose what is shown',
-    body: 'Factions with their totals, plus fleets, names and civilian traffic.',
+    title: 'Filters',
+    body: 'Show or hide factions, fleets and names.',
   },
   {
     target: '[data-tour="zoom"]',
-    title: 'Closer, further, everything',
-    body: 'Zoom in and out here. The button with the galaxy brings all of it back into view.',
+    title: 'Zoom',
+    body: 'Zoom in and out, or see the whole galaxy.',
   },
   {
     target: '[data-tour="add"]',
-    title: 'Add something',
-    body: 'Start here, or right-click the map exactly where a planet or fleet belongs.',
+    title: 'Add',
+    body: 'Add a planet or fleet. You can also right-click the map.',
   },
 ];
 
@@ -398,10 +398,12 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
             palette={palette}
             onPalette={(open) => (open ? setPalette(true) : closePalette())}
             onBegin={begin}
+            managing={managing}
             onFactions={() => {
               closePalette();
               setPanel('factions');
             }}
+            onFactionsDone={() => setPanel(closeUp ? 'inspector' : 'none')}
             onTour={() => {
               closePalette();
               onTour(true);
@@ -634,7 +636,7 @@ function NewThingCard({ placement }: { placement: Exclude<Placement, { kind: 'mo
         {placement.kind === 'planet' ? 'Open planet builder' : 'Open fleet builder'}
       </button>
       <p className="p-hint">
-        Click the map to move it somewhere else.{' '}
+        Click the map to move it.{' '}
         {isWorkedOn(placement) && (
           <button type="button" className="p-link" onClick={() => askToStartOver(placement)}>
             Start over
@@ -807,7 +809,9 @@ function Bar({
   palette,
   onPalette,
   onBegin,
+  managing,
   onFactions,
+  onFactionsDone,
   onTour,
 }: {
   admin: boolean;
@@ -815,7 +819,9 @@ function Bar({
   palette: boolean;
   onPalette: (open: boolean) => void;
   onBegin: (kind: 'planet' | 'fleet', point: null) => void;
+  managing: boolean;
   onFactions: () => void;
+  onFactionsDone: () => void;
   onTour: () => void;
 }) {
   const account = useAccount();
@@ -849,9 +855,6 @@ function Bar({
     >
       {(close) => (
         <div className="mod-actions">
-          <p>
-            Signed in as <b>{account.name}</b>
-          </p>
           {(
             [
               ['Download map', <Download key="i" aria-hidden="true" />, account.download],
@@ -914,8 +917,7 @@ function Bar({
           onClick={() => onPalette(!palette)}
         >
           <Search aria-hidden="true" />
-          <span>{phone ? 'Search' : 'Search or do anything'}</span>
-          {!phone && <kbd>{/Mac|iP/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>}
+          <span>Search</span>
         </button>
         <span data-tour="layers">
           <Pop
@@ -940,6 +942,18 @@ function Bar({
             )}
           </Pop>
         </span>
+        {!phone && admin && (
+          <button
+            type="button"
+            className="mod-trigger"
+            aria-label="Manage factions"
+            aria-pressed={managing}
+            onClick={managing ? onFactionsDone : onFactions}
+          >
+            <Flag aria-hidden="true" />
+            <span>Factions</span>
+          </button>
+        )}
         {!phone && admin && (
           <Pop
             label={`Year ${year} ATC`}
@@ -989,7 +1003,6 @@ function Bar({
                   >
                     <Rocket aria-hidden="true" /> New fleet
                   </button>
-                  {!phone && <p>Or right-click the map where it belongs.</p>}
                 </div>
               )}
             </Pop>
@@ -1068,11 +1081,7 @@ function Shown({ admin, onManage }: { admin: boolean; onManage: () => void }) {
           <FactionIcon faction={f} />
           <span>
             {f.label}
-            <small>
-              {f.planets + f.fleets
-                ? `${count(f.planets, 'planet')}, ${count(f.fleets, 'fleet')}, ${count(f.ships, 'ship')}`
-                : 'Nothing yet'}
-            </small>
+            <small>{holdings(f)}</small>
           </span>
         </Switch>
       ))}
@@ -1082,7 +1091,7 @@ function Shown({ admin, onManage }: { admin: boolean; onManage: () => void }) {
             Show all factions
           </button>
         )}
-        {admin && (
+        {admin && phone && (
           <button type="button" className="p-link" onClick={onManage}>
             Manage factions
           </button>
@@ -1199,7 +1208,7 @@ function Palette({
     },
     {
       label: `Switch to the ${other.name} style`,
-      words: `look theme interface ${other.detail}`,
+      words: 'look theme interface',
       icon: <PanelsTopLeft />,
       run: () => switchLook(other.id, admin),
     },
@@ -1235,13 +1244,7 @@ function Palette({
   const shown = parts.length ? matching.slice(0, 6) : matching.slice(0, admin ? 7 : 3);
 
   return (
-    <Command
-      className="mod-palette"
-      shouldFilter={false}
-      vimBindings={false}
-      loop
-      label="Search or do anything"
-    >
+    <Command className="mod-palette" shouldFilter={false} vimBindings={false} loop label="Search">
       <Command.List>
         {hits.length > 0 && (
           <Command.Group heading="Places and fleets">
@@ -1288,7 +1291,7 @@ function Palette({
           autoFocus
           value={query}
           onValueChange={ui.setSearchQuery}
-          placeholder="A planet, a fleet, or something to do"
+          placeholder="Search"
         />
         <IconButton label="Close search" onClick={onClose}>
           <X aria-hidden="true" />
@@ -1421,7 +1424,7 @@ function PanelTop({
   onBack,
   onClose,
 }: {
-  children: ReactNode;
+  children?: ReactNode;
 } & ({ onBack: () => void; onClose?: never } | { onClose: () => void; onBack?: never })) {
   return (
     <header className="mod-top">
@@ -1452,9 +1455,7 @@ function Inspector({ resolved, onBack }: { resolved: Resolved; onBack: () => voi
   }, [id]);
   return (
     <>
-      <PanelTop onBack={onBack}>
-        {admin && <span className="mod-tip">Click text to edit it</span>}
-      </PanelTop>
+      <PanelTop onBack={onBack} />
       <div className="mod-body" ref={body} key={id}>
         <LockNote target={targetOf(resolved)} />
         {resolved.kind === 'fleet' ? (

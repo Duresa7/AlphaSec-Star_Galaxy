@@ -232,18 +232,15 @@
   text-align: left;
 }
 
-/* What can be changed is underlined with dots, so nobody has to guess. */
-.pad .in-inline:not(.in-record),
-.pad-choice > span {
-  text-decoration: underline dotted oklch(from var(--tone) max(l, 0.66) c h / 0.6);
-  text-underline-offset: 5px;
-}
-
 .pad-choice {
   padding: 3px 7px;
   margin: -3px -7px;
   border-radius: var(--p-radius);
   transition: background-color 140ms ease;
+}
+
+.pad-side > .in-pencil {
+  margin-left: 0;
 }
 
 .pad-choosing {

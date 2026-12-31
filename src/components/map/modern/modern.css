@@ -277,14 +277,6 @@
   text-overflow: ellipsis;
 }
 
-.mod kbd {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  font: inherit;
-  font-size: 13px;
-}
-
 .mod-trigger {
   position: relative;
   display: inline-flex;
@@ -298,6 +290,13 @@
   font-size: 14.5px;
   white-space: nowrap;
   transition: background-color 140ms ease;
+}
+
+@media (min-width: 761px) and (max-width: 900px) {
+  .mod-trigger {
+    gap: 6px;
+    padding: 0 7px;
+  }
 }
 
 .mod-trigger svg {
@@ -316,7 +315,7 @@
   background: var(--p-accent);
 }
 
-.mod-trigger[data-state='open'] {
+.mod-trigger:is([data-state='open'], [aria-pressed='true']) {
   background: var(--p-hover);
 }
 
@@ -721,10 +720,6 @@
   flex: 1;
   min-width: 0;
   padding-left: 4px;
-}
-
-.mod-tip {
-  color: var(--p-muted);
 }
 
 .mod-body {

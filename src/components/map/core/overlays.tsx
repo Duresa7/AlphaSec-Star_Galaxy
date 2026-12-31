@@ -153,7 +153,7 @@ export function LookPicker() {
   const { isAdmin } = useRole();
   return (
     <div className="p-looks" role="group" aria-label="Map style">
-      {LOOKS.map(({ id, name, detail }) => (
+      {LOOKS.map(({ id, name }) => (
         <button
           key={id}
           type="button"
@@ -161,10 +161,7 @@ export function LookPicker() {
           onClick={() => id !== look && switchLook(id, isAdmin)}
         >
           <i data-look={id} aria-hidden="true" />
-          <span>
-            {name}
-            <small>{detail}</small>
-          </span>
+          <span>{name}</span>
         </button>
       ))}
     </div>

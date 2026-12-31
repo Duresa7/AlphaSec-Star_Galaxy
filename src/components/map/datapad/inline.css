@@ -58,9 +58,15 @@
   transition: background-color 140ms ease;
 }
 
-.in-by .in-inline {
-  text-decoration: underline dotted rgba(255, 255, 255, 0.5);
-  text-underline-offset: 4px;
+/* Next to everything that can be changed where it stands. */
+button > .in-pencil {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-left: 8px;
+  vertical-align: baseline;
+  opacity: 0.6;
 }
 
 .in-editing {

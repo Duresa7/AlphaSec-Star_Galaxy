@@ -131,7 +131,7 @@ function Choices({
         type="search"
         aria-label="Search icons"
         aria-describedby={hint}
-        placeholder="Search, such as Hutt or pirates"
+        placeholder="Search icons"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {

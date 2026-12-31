@@ -405,13 +405,8 @@ describe('half-finished planets and fleets', () => {
 
 describe('a half-typed faction', () => {
   const openNew = (look: MapLook) => {
-    if (look === 'modern') {
-      press(/^Filters/);
-      press('Manage factions');
-    } else {
-      press('Factions');
-      press('Manage');
-    }
+    if (look === 'console') press('Factions');
+    press('Manage factions');
     press('New faction');
   };
   const other = { modern: 'console', console: 'modern' } as const;
@@ -434,7 +429,6 @@ describe('a half-typed faction', () => {
     expect(nameField().value).toBe('Typed Faction');
     escape();
     await gone();
-    press(/^Filters/);
     press('Manage factions');
     expect(nameField().value).toBe('Typed Faction');
   });
@@ -473,7 +467,6 @@ describe('a half-typed faction', () => {
     await gone();
     db.loadFactions.mockResolvedValue([{ ...clans, label: 'Old Clans' }]);
     await act(() => useFactionStore.getState().initializeFactions());
-    press(/^Filters/);
     press('Manage factions');
     expect(nameField().value).toBe('War Clans');
     expect(screen.getByText(/Someone else changed the name to Old Clans/)).toBeTruthy();

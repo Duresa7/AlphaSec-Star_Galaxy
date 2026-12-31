@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowLeft, Maximize2, Move, Trash2 } from 'lucide-react';
+import { ArrowLeft, Maximize2, Move, Pencil, Trash2 } from 'lucide-react';
 import type { Fleet, Planet, StarSystem } from '@/types';
 import { useRole } from '@/hooks/useRole';
 import { shipCatalog, shipName } from '@/data/shipCatalog';
@@ -88,8 +88,7 @@ function Pad({
   onBack,
   head,
   pages,
-  tip,
-}: PadProps & { head: ReactNode; pages: Page[]; tip: boolean }) {
+}: PadProps & { head: ReactNode; pages: Page[] }) {
   const reduce = useReducedMotion();
   const dress = useDress(factionOf(resolved));
   const [chosen, setPage] = useState(0);
@@ -142,7 +141,6 @@ function Pad({
             <ArrowLeft aria-hidden="true" />
             Galaxy
           </button>
-          {tip && <span>Click text to edit it</span>}
         </div>
         <LockNote target={targetOf(resolved)} />
         <div className="pad-head">{head}</div>
@@ -281,6 +279,7 @@ function Choice({
         onClick={() => setEditing(true)}
       >
         {children}
+        <Pencil className="in-pencil" aria-hidden="true" />
       </button>
     );
   }
@@ -416,9 +415,7 @@ function FleetPad({ fleet, admin, ...pad }: PadProps & { fleet: Fleet; admin: bo
             ))}
           </ul>
         )}
-        {others.length > SHOWN && (
-          <p className="p-hint">{count(others.length - SHOWN, 'other kind')} on the next page</p>
-        )}
+        {others.length > SHOWN && <p className="p-hint">{others.length - SHOWN} more</p>}
       </section>
       {!isAdmin && <OnTheMap resolved={pad.resolved} admin={false} />}
     </>
@@ -438,9 +435,7 @@ function FleetPad({ fleet, admin, ...pad }: PadProps & { fleet: Fleet; admin: bo
           </ul>
         ) : (
           <p className="p-empty">
-            {fleet.shipCount
-              ? `${count(fleet.shipCount, 'ship')} in total, with no list of which.`
-              : 'No ships in this fleet yet.'}
+            {fleet.shipCount ? count(fleet.shipCount, 'ship') : 'No ships yet.'}
           </p>
         )
       }
@@ -455,7 +450,6 @@ function FleetPad({ fleet, admin, ...pad }: PadProps & { fleet: Fleet; admin: bo
   return (
     <Pad
       {...pad}
-      tip={admin}
       head={
         <>
           <h2 className="sr-only">{fleet.name}</h2>
@@ -561,7 +555,6 @@ function PlanetPad({
   return (
     <Pad
       {...pad}
-      tip={admin}
       head={
         <>
           <h2 className="sr-only">{planet.name}</h2>
@@ -662,7 +655,6 @@ function SystemPad({ system, ...pad }: PadProps & { system: StarSystem }) {
   return (
     <Pad
       {...pad}
-      tip={false}
       head={
         <>
           <PanelHeading focusKey={system.id}>{system.name}</PanelHeading>

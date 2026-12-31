@@ -40,7 +40,7 @@ import { passFocus } from './focus';
 import { useHolders } from './hooks';
 import type { Commit } from './useDraft';
 import type { Resolved } from './selection';
-import { count, splitList, unknownFaction, writtenRecord } from './text';
+import { count, saysClass, splitList, unknownFaction, writtenRecord } from './text';
 
 /* What a planet, system or fleet shows and how it is edited. Each look arranges these its own way. */
 
@@ -134,13 +134,13 @@ function ControllerSelect({
           </Marked>
         )}
       </Field>
-      <p className="p-hint">
-        {own === undefined
-          ? `${name} holds no share. It keeps the planet until you pick someone else.`
-          : own < most
-            ? `${name} holds less than another. The next change to a share gives the planet to whoever holds the most.`
-            : 'Whoever holds the most controls the planet. A tie changes nothing.'}
-      </p>
+      {(own === undefined || own < most) && (
+        <p className="p-hint">
+          {own === undefined
+            ? `${name} holds no share. It keeps the planet until you pick someone else.`
+            : `${name} holds less than another. The next change to a share gives the planet to whoever holds the most.`}
+        </p>
+      )}
     </>
   );
 }
@@ -341,9 +341,7 @@ export function LookEditor({ planet, system }: { planet: Planet; system: StarSys
   return (
     <div className="p-look">
       {hasPlanetModel(planet.id) ? (
-        <p className="p-hint">
-          This planet uses its own 3D model, so its surface cannot be restyled.
-        </p>
+        <p className="p-hint">This planet has its own 3D model.</p>
       ) : (
         <>
           <PresetPicker
@@ -501,12 +499,12 @@ export function FleetShipsFields({ fleet }: { fleet: Fleet }) {
 /** An older fleet can have a total without saying which ships. The first one listed replaces it. */
 export function UnlistedShips({ total }: { total: number }) {
   if (!total) return null;
-  return (
-    <p className="p-hint">
-      {count(total, 'ship')} in total, with no list of which. Listing ships here replaces that
-      total.
-    </p>
-  );
+  return <p className="p-hint">Adding ships here replaces the total of {count(total, 'ship')}.</p>;
+}
+
+/** What kind of ship it is, unless its name says so already. */
+function ShipClass({ of: ship }: { of: FleetShipEntry }) {
+  return saysClass(nameOfShip(ship), ship.shipClass) ? null : <small>{ship.shipClass}</small>;
 }
 
 const nameOfShip = ({ name, catalogId }: FleetShipEntry) =>
@@ -536,7 +534,7 @@ export function ShipList({ fleet }: { fleet: Fleet }) {
         <li key={keys[i]}>
           <span>
             {nameOfShip(entry)}
-            <small>{entry.shipClass}</small>
+            <ShipClass of={entry} />
           </span>
           <b>
             {Number.isFinite(entry.quantity) ? entry.quantity.toLocaleString('en-US') : 'Unknown'}
@@ -575,7 +573,7 @@ export function ShipRows({
         <li key={keys[i]} data-spot={entry.modelType ?? undefined}>
           <span>
             {nameOfShip(entry)}
-            <small>{entry.shipClass}</small>
+            <ShipClass of={entry} />
           </span>
           <Stepper
             label={`${nameOfShip(entry)} count`}
