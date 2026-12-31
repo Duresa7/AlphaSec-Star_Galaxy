@@ -132,9 +132,9 @@ import { useMapHandlers } from '../scene/handlers';
 import { frameListeners, mapView, middleSpot } from '../scene/mapView';
 import { LANDING_SPOT, screenSpots, type Marker } from '../scene/markers';
 import { UpClose } from '../upclose/UpClose';
-import { Datapad } from './Datapad';
-import { Chips, Fold, Inline, LongText } from './inline';
-import { usePadWidth } from './padWidth';
+import { Datapad } from '../datapad/Datapad';
+import { Chips, Fold, Inline, LongText } from '../datapad/inline';
+import { usePadWidth } from '../datapad/padWidth';
 import './modern.css';
 
 /*
@@ -291,14 +291,11 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
     startPlacing(newThing(kind), point ?? middleSpot());
   };
 
-  const leaving = {
-    onBack: () => {
-      setPanel('none');
-      backToMap();
-    },
-    onClose: closeDetails,
+  const goBack = () => {
+    setPanel('none');
+    backToMap();
   };
-  const inspector = inspecting && resolved && <Inspector resolved={resolved} {...leaving} />;
+  const inspector = inspecting && resolved && <Inspector resolved={resolved} onBack={goBack} />;
   const factionsPanel = managing && (
     <>
       <PanelTop onClose={() => setPanel(closeUp ? 'inspector' : 'none')}>
@@ -336,7 +333,7 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
               <Datapad
                 resolved={resolved}
                 sheet={{ heights, snap, onSnap: setSnap }}
-                {...leaving}
+                onBack={goBack}
               />
             ) : (
               (card || tallPanel) && (
@@ -366,7 +363,7 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
               )}
               <AnimatePresence initial={false}>
                 {pad && resolved ? (
-                  <Datapad key="pad" resolved={resolved} width={padWidth} {...leaving} />
+                  <Datapad key="pad" resolved={resolved} width={padWidth} onBack={goBack} />
                 ) : (
                   tallPanel && <SidePanel key="side">{inspector || factionsPanel}</SidePanel>
                 )}
@@ -550,7 +547,7 @@ function QuickLook({ resolved, onOpen }: { resolved: Resolved; onOpen: () => voi
           <X aria-hidden="true" />
         </IconButton>
       </header>
-      <p className="mod-by">
+      <p className="in-by">
         <FactionIcon faction={faction} />
         <span>
           {faction.label}, {kind.charAt(0).toLowerCase() + kind.slice(1)}
@@ -1425,9 +1422,7 @@ function PanelTop({
   onClose,
 }: {
   children: ReactNode;
-  onBack?: () => void;
-  onClose: () => void;
-}) {
+} & ({ onBack: () => void; onClose?: never } | { onClose: () => void; onBack?: never })) {
   return (
     <header className="mod-top">
       {onBack && (
@@ -1437,23 +1432,17 @@ function PanelTop({
         </button>
       )}
       <div>{children}</div>
-      <IconButton label="Close" onClick={onClose}>
-        <X aria-hidden="true" />
-      </IconButton>
+      {onClose && (
+        <IconButton label="Close" onClick={onClose}>
+          <X aria-hidden="true" />
+        </IconButton>
+      )}
     </header>
   );
 }
 
 /** Everything about something on the map. Up close the datapad takes over. */
-function Inspector({
-  resolved,
-  onBack,
-  onClose,
-}: {
-  resolved: Resolved;
-  onBack: () => void;
-  onClose: () => void;
-}) {
+function Inspector({ resolved, onBack }: { resolved: Resolved; onBack: () => void }) {
   const { isAdmin: admin } = useRole();
   const body = useRef<HTMLDivElement>(null);
   const id = idOf(resolved);
@@ -1463,7 +1452,7 @@ function Inspector({
   }, [id]);
   return (
     <>
-      <PanelTop onBack={onBack} onClose={onClose}>
+      <PanelTop onBack={onBack}>
         {admin && <span className="mod-tip">Click text to edit it</span>}
       </PanelTop>
       <div className="mod-body" ref={body} key={id}>
@@ -1524,7 +1513,7 @@ function PlanetPanel({
             name ? editPlanet(planet, { name }, contested) : undefined
           }
         />
-        <div className="mod-by">
+        <div className="in-by">
           <span className="mod-faction">
             <FactionIcon faction={faction} />
             <span>{faction.label}</span>
@@ -1543,11 +1532,11 @@ function PlanetPanel({
             className="p-link"
             onClick={() => choose({ kind: 'system', id: system.id })}
           >
-            Part of the {system.name} system
+            See the {system.name} system
           </button>
         )}
       </div>
-      {alert && <p className="mod-alert">{alert}</p>}
+      {alert && <p className="in-alert">{alert}</p>}
       <LongText
         label="Planetary record"
         value={writtenRecord(planet.description)}
@@ -1563,7 +1552,7 @@ function PlanetPanel({
         editable={admin}
         summary={<Facts facts={planetFacts(planet, system)} />}
       >
-        <div className="mod-stack">
+        <div className="in-stack">
           <PlanetWorldFields planet={planet} />
         </div>
       </Fold>
@@ -1575,7 +1564,7 @@ function PlanetPanel({
         <NotablePlacesField planet={planet} />
       </Fold>
       {admin && (
-        <section className="mod-block">
+        <section className="in-block">
           <header>
             <h3>Look</h3>
           </header>
@@ -1602,14 +1591,14 @@ function FleetPanel({ fleet, admin }: { fleet: Fleet; admin: boolean }) {
           editable={admin}
           onChange={(name, contested) => (name ? editFleet(fleet, { name }, contested) : undefined)}
         />
-        <div className="mod-by">
+        <div className="in-by">
           <span className="mod-faction">
             <FactionIcon faction={faction} />
             <span>{faction.label}</span>
           </span>
         </div>
       </div>
-      <section className="mod-block">
+      <section className="in-block">
         <header>
           <h3>Commander</h3>
         </header>
@@ -1622,7 +1611,7 @@ function FleetPanel({ fleet, admin }: { fleet: Fleet; admin: boolean }) {
           onChange={(v, contested) => editFleet(fleet, { commander: v || undefined }, contested)}
         />
       </section>
-      <section className="mod-block">
+      <section className="in-block">
         <header>
           <h3>{power.label}</h3>
         </header>
@@ -1638,7 +1627,7 @@ function FleetPanel({ fleet, admin }: { fleet: Fleet; admin: boolean }) {
         editable={admin}
         summary={<Facts facts={fleetFacts(fleet).filter((f) => f.label !== 'Commander')} />}
       >
-        <div className="mod-stack">
+        <div className="in-stack">
           <FactionSelect
             value={fleet.faction}
             onChange={(faction) => editFleet(fleet, { faction })}
@@ -1659,7 +1648,7 @@ function SystemPanel({ system }: { system: StarSystem }) {
     <>
       <div className="mod-title">
         <PanelHeading focusKey={system.id}>{system.name}</PanelHeading>
-        <div className="mod-by">
+        <div className="in-by">
           <span className="mod-faction">
             <FactionIcon faction={faction} />
             <span>{faction.label}</span>
@@ -1673,7 +1662,7 @@ function SystemPanel({ system }: { system: StarSystem }) {
         editable={false}
         onChange={() => {}}
       />
-      <section className="mod-block">
+      <section className="in-block">
         <header>
           <h3>{count(system.planets.length, 'planet')}</h3>
         </header>
@@ -1691,11 +1680,11 @@ function SystemPanel({ system }: { system: StarSystem }) {
           ))}
         </ul>
       </section>
-      <section className="mod-block">
+      <section className="in-block">
         <Facts facts={systemFacts(system)} />
       </section>
       {systemNotables(system).length > 0 && (
-        <section className="mod-block">
+        <section className="in-block">
           <header>
             <h3>Points of interest</h3>
           </header>

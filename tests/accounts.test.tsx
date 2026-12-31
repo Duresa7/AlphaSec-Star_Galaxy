@@ -389,8 +389,7 @@ describe.each(['modern', 'console'] as const)('%s, for someone who may not edit'
       async () => {
         act(() => choose({ kind: 'fleet', id: 'f1' }, true));
         await settle(300);
-        if (look === 'console') fireEvent.click(screen.getByRole('switch', { name: 'Edit' }));
-        else fireEvent.click(screen.getByRole('button', { name: /^Name: / }));
+        fireEvent.click(screen.getByRole('button', { name: /^Name: / }));
         expect(screen.getAllByRole('textbox').length).toBeGreaterThan(0);
       },
     ],

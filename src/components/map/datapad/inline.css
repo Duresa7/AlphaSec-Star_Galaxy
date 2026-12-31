@@ -1,0 +1,114 @@
+/* Text that is read first and edited where it stands, and the blocks it comes in. */
+
+.in-by {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 9px;
+  color: #dddee2;
+}
+
+.in-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.in-block > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.in-block h3 {
+  font-size: 15.5px;
+  font-weight: 600;
+}
+
+.in-stack {
+  display: grid;
+  gap: 14px;
+}
+
+.in-text {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.in-text[data-empty] {
+  color: var(--p-muted);
+}
+
+.in-record {
+  font-size: 15.5px;
+  line-height: 1.55;
+}
+
+/* Editable text keeps its place exactly; only the paper behind it changes. */
+.in-inline,
+.in-editing {
+  padding: 3px 7px;
+  margin: -3px -7px;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.in-inline {
+  cursor: text !important;
+  transition: background-color 140ms ease;
+}
+
+.in-by .in-inline {
+  text-decoration: underline dotted rgba(255, 255, 255, 0.5);
+  text-underline-offset: 4px;
+}
+
+.in-editing {
+  display: block;
+  width: calc(100% + 14px);
+  resize: none;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.in-by .in-editing {
+  width: 180px;
+}
+
+.in-long {
+  justify-items: start;
+}
+
+.in-long > .in-text {
+  width: calc(100% + 14px);
+}
+
+div.in-text.in-record {
+  width: 100%;
+}
+
+.in-clamp:not(textarea) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+}
+
+.in-alert {
+  padding: 10px 14px;
+  border-radius: 12px;
+  color: #ffe0b8;
+  background: rgba(150, 84, 14, 0.5);
+}
+
+.in-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .in-inline:hover {
+    background: var(--p-raised);
+  }
+}

@@ -7,6 +7,7 @@ import {
   type RefObject,
 } from 'react';
 import { useDraft, type Commit } from '../core/useDraft';
+import './inline.css';
 
 /* Pieces of a panel that is read first and edited where it stands. */
 
@@ -27,7 +28,7 @@ export function Inline({ editable, ...rest }: InlineProps & { editable: boolean 
   const { value, placeholder, className = '' } = rest;
   if (editable) return <InlineEdit {...rest} />;
   return (
-    <div className={`mod-text ${className}`} data-empty={value ? undefined : ''}>
+    <div className={`in-text ${className}`} data-empty={value ? undefined : ''}>
       {value || placeholder}
     </div>
   );
@@ -78,7 +79,7 @@ function InlineEdit({
       <button
         ref={button}
         type="button"
-        className={`mod-text mod-inline ${className}`}
+        className={`in-text in-inline ${className}`}
         data-empty={draft.value ? undefined : ''}
         aria-label={`${label}: ${draft.value || 'empty'}. Edit`}
         onClick={() => setEditing(true)}
@@ -90,7 +91,7 @@ function InlineEdit({
   return (
     <textarea
       ref={area}
-      className={`mod-text mod-editing ${className}`}
+      className={`in-text in-editing ${className}`}
       aria-label={label}
       rows={1}
       value={draft.value}
@@ -120,8 +121,8 @@ export function LongText(props: {
   const [open, setOpen] = useState(false);
   const tall = props.value.length > 420;
   return (
-    <div className="mod-stack mod-long">
-      <Inline {...props} long className={`mod-record${tall && !open ? ' mod-clamp' : ''}`} />
+    <div className="in-stack in-long">
+      <Inline {...props} long className={`in-record${tall && !open ? ' in-clamp' : ''}`} />
       {tall && (
         <button type="button" className="p-link" onClick={() => setOpen(!open)}>
           {open ? 'Show less' : 'Read all of it'}
@@ -145,7 +146,7 @@ export function Fold({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <section className="mod-block">
+    <section className="in-block">
       <header>
         <h3>{title}</h3>
         {editable && (
@@ -169,7 +170,7 @@ export function Chips({ items }: { items: string[] }) {
   if (!items.length) return <p className="p-empty">None recorded.</p>;
   const shown = open ? items : items.slice(0, 8);
   return (
-    <div className="mod-chips">
+    <div className="in-chips">
       {shown.map((t, i) => (
         <span key={`${i}-${t}`} className="p-chip">
           {t}

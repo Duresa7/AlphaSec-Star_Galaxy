@@ -7,13 +7,7 @@ import {
   type ReactNode,
   type ComponentProps,
 } from 'react';
-import {
-  AnimatePresence,
-  motion,
-  useReducedMotion,
-  type HTMLMotionProps,
-  type MotionStyle,
-} from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion, type HTMLMotionProps } from 'framer-motion';
 import { Link } from 'react-router';
 import { Command } from 'cmdk';
 import {
@@ -33,13 +27,10 @@ import {
   LogOut,
   Menu,
   MessageSquareText,
-  Move,
   Navigation,
-  Rocket,
   Search,
   Settings,
   SlidersHorizontal,
-  Trash2,
   Undo2,
   ZoomIn,
   ZoomOut,
@@ -55,39 +46,13 @@ import {
   cancelPlacing,
   canPlace,
   isWorkedOn,
-  moveLabel,
   newFleetDraft,
   newPlanetDraft,
-  remove,
   setDown,
-  startMoving,
   startPlacing,
-  targetOf,
   undo,
-  wholeSystem,
 } from '../core/actions';
-import {
-  kindLabel,
-  planetAlert,
-  planetFacts,
-  planetType,
-  systemFacts,
-  systemNotables,
-} from '../core/describe';
-import {
-  ControlEditor,
-  Facts,
-  FleetNameFields,
-  FleetShipsFields,
-  LookEditor,
-  MarkerSizeOf,
-  NotablePlacesField,
-  PlanetNameFields,
-  PlanetRecordField,
-  PlanetWorldFields,
-  PresetPicker,
-  ShipsEditor,
-} from '../core/editors';
+import { PresetPicker, ShipsEditor } from '../core/editors';
 import { presetOf } from '../core/edits';
 import { FactionIcon, FactionSign } from '../core/FactionIcon';
 import { FactionManager } from '../core/FactionManager';
@@ -95,7 +60,6 @@ import { GalaxyIcon } from '../core/GalaxyIcon';
 import { FactionSelect, PanelHeading, Stepper, TextField } from '../core/fields';
 import {
   isEditingFactions,
-  useFaction,
   useFactionStats,
   useInsets,
   useIsLow,
@@ -105,7 +69,6 @@ import {
   type LoadState,
 } from '../core/hooks';
 import type { LookProps } from '../core/look';
-import { LockNote } from '../core/LockNote';
 import { ArrivalTitle, LookPicker } from '../core/overlays';
 import { finishTypingFirst, useLoadProblem, useSaving } from '../core/saving';
 import { findPlaces, fleetHit, systemHit } from '../core/search';
@@ -113,48 +76,36 @@ import {
   backToMap,
   choose,
   clearSelection,
-  factionOf,
-  flyToSelection,
-  idOf,
-  isCustom,
-  markerIdOf,
-  nameOf,
   showWholeGalaxy,
   useCloseUp,
   useResolved,
   zoomIn,
   zoomOut,
-  type Resolved,
 } from '../core/selection';
 import { clamp } from '@/utils/math';
-import { count, writtenRecord } from '../core/text';
+import { count } from '../core/text';
 import { Tour, type TourStep } from '../core/Tour';
 import { useMapHandlers } from '../scene/handlers';
+import { Datapad } from '../datapad/Datapad';
+import { padHeights, usePadWidth } from '../datapad/padWidth';
 import { frameListeners, middlePixel, middleSpot, reframeInPlace } from '../scene/mapView';
-import { screenSpots } from '../scene/markers';
-import { EdgeTag, Shares, Sign } from '../upclose/parts';
-import { closeUpTargets } from '../upclose/targets';
-import { useDress } from '../upclose/tone';
 import { UpClose } from '../upclose/UpClose';
-import { FleetReadout } from './FleetReadout';
 import './console.css';
 
 /*
- * Console: you sit at the helm. Everything is worked from one desk along the bottom, by station.
- * The target's readout runs left to right across the desk, and new things are set down by
- * steering the map under a fixed crosshair. The desk folds down until only its raised edge is left,
- * and whatever cannot wait is then said on plates standing on that edge.
+ * Console: you sit at the helm. The galaxy is worked from one desk along the bottom, by station, and
+ * new things are set down by steering the map under a fixed crosshair. The desk folds down until
+ * only its raised edge is left, and whatever cannot wait is then said on plates standing on that
+ * edge. Up close it leaves altogether, for the same datapad that the other look has.
  */
 
-type Station = 'target' | 'navigate' | 'factions' | 'display' | 'build' | 'menu';
+type Station = 'navigate' | 'factions' | 'display' | 'build' | 'menu';
 
 const FOLDED = 52;
 /** What stays free above an open desk on a low screen. */
 const LEFT_OPEN = 64;
 /** A plate with the gap under it. On a phone its keys go below the words. */
 const PLATE = { wide: 68, stacked: 116 };
-/** The name of the ship that is pointed out, standing on the edge, with the gap under it. */
-const TAG = 40;
 /** Half of the crosshair, with its coordinates. */
 const SIGHT = 60;
 
@@ -186,12 +137,12 @@ const TOUR: TourStep[] = [
   {
     target: '[data-tour="screen"]',
     title: 'Main screen',
-    body: 'Choose anything on the map and its readout appears here.',
+    body: 'Whatever station you choose appears here. Click a planet or fleet, here or on the map, to fly to it.',
   },
   {
     target: '[data-tour="helm"]',
     title: 'Helm',
-    body: 'Zoom, see the whole galaxy, or approach whatever you have targeted.',
+    body: 'Zoom in and out, or see the whole galaxy.',
   },
   {
     target: '[data-tour="fold"]',
@@ -210,41 +161,28 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
   const uiHidden = useGalaxyUIStore((s) => s.uiHidden);
   const setUiHidden = useGalaxyUIStore((s) => s.setUiHidden);
   const setQuery = useGalaxyUIStore((s) => s.setSearchQuery);
-  const key = resolved ? idOf(resolved) : '';
 
   const [station, setStation] = useState<Station>(() =>
-    admin && isEditingFactions() ? 'factions' : resolved ? 'target' : 'navigate',
+    admin && isEditingFactions() ? 'factions' : 'navigate',
   );
-  const [armed, setArmed] = useState(false);
   const [managing, setManaging] = useState(isEditingFactions);
 
   // Folded or not is up to whoever sits here. Asking for something on the desk, or the tour of it,
   // opens it for as long as that takes. Without a map there is nothing to make room for.
   const low = useIsLow();
   const chosen = useGalaxyUIStore((s) => s.deskFolded);
-  const [called, setCalled] = useState<'search' | 'details' | null>(null);
-  const folded = (chosen ?? low) && !called && !tour && load !== 'failed';
+  const [searching, setSearching] = useState(false);
+  const folded = (chosen ?? low) && !searching && !tour && load !== 'failed';
+  // Up close there is no desk at all, and it comes back the way it was.
+  const opened = closeUp && load === 'ready' && !placement ? resolved : null;
+  const away = opened !== null;
+  const stowed = folded || away;
   const desk = useRef<HTMLElement>(null);
   const handle = useRef<HTMLButtonElement>(null);
   const toggleDesk = () => {
-    setCalled(null);
+    setSearching(false);
     useGalaxyUIStore.getState().setDeskFolded(!folded);
   };
-  const openDetails = () => {
-    setStation('target');
-    setCalled('details');
-    // Once it is there. The key that was pressed leaves with its plate.
-    window.setTimeout(() => desk.current?.querySelector('h2')?.focus({ preventScroll: true }));
-  };
-
-  // Locking on to something brings its readout up. Losing it falls back to navigation.
-  const [seen, setSeen] = useState(key);
-  if (seen !== key) {
-    setSeen(key);
-    if (key) setStation('target');
-    else if (station === 'target') setStation('navigate');
-  }
-
   const go = (next: Station) => {
     if (placement) cancelPlacing({ inSight: next === 'build' });
     if (next !== 'navigate') setQuery('');
@@ -262,52 +200,45 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
     load === 'ready' &&
     !placement &&
     admin &&
-    (active === 'build' ||
-      (active === 'target' && armed && Boolean(resolved)) ||
-      (active === 'factions' && managing));
+    (active === 'build' || (active === 'factions' && managing));
   const stacked = phone && !low;
   // On a low screen the plate lies on the edge itself.
   const plate = stacked ? PLATE.stacked : PLATE.wide;
   const strip = useSaving() !== null && (admin || lost) ? plate : 0;
-  // Where the list of ships is out of sight, what the line leads to is said on the edge.
-  const tagged =
-    closeUp && !placement && resolved && resolved.kind !== 'system' && (folded || phone)
-      ? resolved
-      : null;
-  const standing =
-    closeUp || placement ? strip + (folded && !low ? plate : 0) + (tagged ? TAG : 0) : 0;
+  const standing = placement ? strip + (folded && !low ? plate : 0) : 0;
   const { open, tall } = deskHeights(useScreenHeight(), stacked);
   const covered = (folded ? FOLDED : working ? tall : open) + standing;
-  useInsets({ left: 0, right: 0, top: phone ? 60 : 56, bottom: covered - LIP, lip: LIP }, false);
+  const padWidth = usePadWidth();
+  const [snap, setSnap] = useState(0);
+  const sheets = padHeights(useScreenHeight());
+  useInsets(
+    away
+      ? phone
+        ? { left: 0, right: 0, top: 70, bottom: sheets[0] }
+        : { left: 0, right: padWidth + 32, top: 64, bottom: 90 }
+      : { left: 0, right: 0, top: phone ? 60 : 56, bottom: covered - LIP, lip: LIP },
+    false,
+  );
   // The galaxy stays where it is while the desk goes up or down, as it does for everything else.
-  // What is being looked at up close, or would end up behind the desk, moves over with it.
+  // Only the crosshair may not end up behind it.
   const placing = placement !== null;
-  const was = useRef({ folded, placing, working });
   useLayoutEffect(() => {
-    const before = was.current;
-    was.current = { folded, placing, working };
-    const moved = before.folded !== folded || before.working !== working;
-    if (!moved && before.placing === placing) return;
-    const edge = window.innerHeight - covered;
-    const spot = !placing && !folded && resolved && screenSpots.get(markerIdOf(resolved));
-    const hides = placing ? middlePixel().y + SIGHT > edge : spot && spot.y > edge;
-    if (hides || (closeUp && moved)) reframeInPlace();
-  }, [folded, closeUp, placing, working, resolved, covered]);
+    if (placing && middlePixel().y + SIGHT > window.innerHeight - covered) reframeInPlace();
+  }, [placing, covered]);
   // The keyboard does not stay behind in what has just been put away.
   useLayoutEffect(() => {
     const at = document.activeElement;
-    if (!folded || !desk.current?.contains(at) || !at?.closest('[inert]')) return;
-    const next = desk.current.querySelector<HTMLElement>('.con-plate [data-next]');
+    if (!stowed || !desk.current?.contains(at) || !at?.closest('[inert]')) return;
+    const next = away
+      ? document.querySelector<HTMLElement>('.pad .up-key')
+      : desk.current.querySelector<HTMLElement>('.con-plate [data-next]');
     (next ?? handle.current)?.focus({ preventScroll: true });
-  }, [folded]);
+  }, [stowed, away]);
 
   useMapHandlers({
     dragMarkers: false,
     placing: 'middle',
-    onPick: ({ kind, id }, double) => {
-      choose({ kind, id }, double);
-      setStation('target');
-    },
+    onPick: ({ kind, id }) => choose({ kind, id }, true),
     onEmptyClick: () => {
       if (closeUp) clearSelection();
     },
@@ -316,8 +247,10 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
   useMapKeys({
     onSearch: () => {
       setUiHidden(false);
+      // Searching is done from the desk, and the desk is where the galaxy is.
+      if (away) backToMap();
       go('navigate');
-      if (folded) setCalled('search');
+      if (folded) setSearching(true);
       requestAnimationFrame(() =>
         document.querySelector<HTMLInputElement>('.con-find input')?.focus(),
       );
@@ -326,15 +259,13 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
       if (uiHidden) setUiHidden(false);
       else if (placement) stopPlacing();
       else if (useGalaxyUIStore.getState().searchQuery) setQuery('');
-      else if (armed && station === 'target') setArmed(false);
-      else if (called) setCalled(null);
+      else if (searching) setSearching(false);
       else if (closeUp) backToMap();
       else clearSelection();
     },
   });
 
-  const keys: Array<{ id: Station; label: string; icon: ReactNode; off?: boolean }> = [
-    { id: 'target', label: 'Target', icon: <Crosshair aria-hidden="true" />, off: !resolved },
+  const keys: Array<{ id: Station; label: string; icon: ReactNode }> = [
     { id: 'navigate', label: 'Navigate', icon: <Navigation aria-hidden="true" /> },
     { id: 'factions', label: 'Factions', icon: <Flag aria-hidden="true" /> },
     { id: 'display', label: 'Display', icon: <Layers aria-hidden="true" /> },
@@ -348,25 +279,15 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
     if (placement) {
       return <Placing placement={placement} onCancel={stopPlacing} folded={folded} />;
     }
-    if (active === 'target' && resolved) {
-      return <Target resolved={resolved} armed={armed && admin} onArm={setArmed} />;
-    }
     if (active === 'factions') {
       return <Factions admin={admin} managing={managing} onManage={setManaging} />;
     }
     if (active === 'display') return <Display />;
     if (active === 'build') return <Build />;
     if (active === 'menu') return <ShipMenu admin={admin} onTour={() => onTour(true)} />;
-    return <Navigate onPick={() => called === 'search' && setCalled(null)} />;
+    return <Navigate onPick={() => setSearching(false)} />;
   };
-  const readoutKey =
-    load !== 'ready'
-      ? 'signal'
-      : placement
-        ? 'placing'
-        : active === 'target'
-          ? `target:${key}`
-          : active;
+  const readoutKey = load !== 'ready' ? 'signal' : placement ? 'placing' : active;
 
   if (uiHidden) {
     return (
@@ -378,25 +299,42 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
   }
   return (
     <>
-      <div className="con-vignette" data-folded={folded ? '' : undefined} aria-hidden="true" />
+      <div className="con-vignette" data-folded={stowed ? '' : undefined} aria-hidden="true" />
       <ArrivalTitle resolved={resolved} />
       {placement && <CentreSight />}
-      {closeUp && resolved && load === 'ready' && <UpClose resolved={resolved} />}
+      {opened && <UpClose resolved={opened} />}
+      {phone && opened && (
+        <Datapad
+          resolved={opened}
+          sheet={{ heights: sheets, snap, onSnap: setSnap }}
+          onBack={backToMap}
+        />
+      )}
+      {!phone && (
+        <>
+          <AnimatePresence initial={false}>
+            {opened && <Datapad key="pad" resolved={opened} width={padWidth} onBack={backToMap} />}
+          </AnimatePresence>
+          {opened && <Helm className="con-view" />}
+        </>
+      )}
       <section
         ref={desk}
         className="con-desk"
         aria-label="Control desk"
         data-folded={folded ? '' : undefined}
+        data-away={away ? '' : undefined}
         data-tall={working ? '' : undefined}
         style={{
           ['--open' as string]: `${open}px`,
           ['--tall' as string]: `${tall}px`,
           ['--folded' as string]: `${FOLDED}px`,
+          ['--beside' as string]: `${away && !phone ? padWidth + 32 : 0}px`,
         }}
         // Asked for by keyboard, many times a day, so it is simply there.
-        data-instant={called === 'search' ? '' : undefined}
+        data-instant={searching ? '' : undefined}
       >
-        <Crown admin={admin} folded={folded}>
+        <Crown admin={admin} folded={folded} away={away}>
           {load !== 'failed' && (
             <button
               ref={handle}
@@ -418,14 +356,14 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
             </button>
           )}
         </Crown>
-        <nav className="con-stations" aria-label="Stations" data-tour="stations" inert={folded}>
+        <nav className="con-stations" aria-label="Stations" data-tour="stations" inert={stowed}>
           {keys.map((k) => (
             <button
               key={k.id}
               type="button"
               className="con-key"
               aria-pressed={active === k.id && !placement}
-              disabled={k.off || load !== 'ready'}
+              disabled={load !== 'ready'}
               onClick={() => go(k.id)}
             >
               {k.icon}
@@ -433,48 +371,16 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
             </button>
           ))}
         </nav>
-        <div className="con-screen" data-tour="screen" inert={folded}>
+        <div className="con-screen" data-tour="screen" inert={stowed}>
           <Projection id={readoutKey}>{readout()}</Projection>
         </div>
-        <div className="con-helm" data-tour="helm" role="group" aria-label="Helm" inert={folded}>
-          <button
-            type="button"
-            className="con-key con-approach"
-            disabled={!resolved || Boolean(placement)}
-            data-lit={resolved && !closeUp ? '' : undefined}
-            onClick={closeUp ? backToMap : flyToSelection}
-          >
-            {closeUp ? <ArrowLeft aria-hidden="true" /> : <Rocket aria-hidden="true" />}
-            {closeUp ? 'Back to map' : 'Approach'}
-          </button>
-          <button type="button" className="con-key con-zoom" onClick={zoomIn}>
-            <ZoomIn aria-hidden="true" />
-            Zoom in
-          </button>
-          <button type="button" className="con-key con-zoom" onClick={zoomOut}>
-            <ZoomOut aria-hidden="true" />
-            Zoom out
-          </button>
-          <button type="button" className="con-key con-wide" onClick={showWholeGalaxy}>
-            <GalaxyIcon />
-            Whole galaxy
-          </button>
-        </div>
+        <Helm className="con-helm" inert={stowed} />
         <div className="con-plates">
-          {tagged && load === 'ready' && <Tag resolved={tagged} />}
           <AnimatePresence>
             {folded && load === 'ready' && placement && (
               <Plate key="placing" className="con-plate">
                 <PlacingPlate placement={placement} onCancel={stopPlacing} />
               </Plate>
-            )}
-            {folded && load === 'ready' && !placement && resolved && (
-              <TargetPlate
-                key="target"
-                resolved={resolved}
-                closeUp={closeUp}
-                onDetails={openDetails}
-              />
             )}
           </AnimatePresence>
           {(admin || lost) && load === 'ready' && <Commit />}
@@ -485,23 +391,45 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
   );
 }
 
+/** Zooming, and the way to everything at once. Up close it stands alone in the corner. */
+function Helm({ className, inert }: { className: string; inert?: boolean }) {
+  return (
+    <div className={className} data-tour="helm" role="group" aria-label="Helm" inert={inert}>
+      <button type="button" className="con-key con-zoom" onClick={zoomIn}>
+        <ZoomIn aria-hidden="true" />
+        Zoom in
+      </button>
+      <button type="button" className="con-key con-zoom" onClick={zoomOut}>
+        <ZoomOut aria-hidden="true" />
+        Zoom out
+      </button>
+      <button type="button" className="con-key con-wide" onClick={showWholeGalaxy}>
+        <GalaxyIcon />
+        Whole galaxy
+      </button>
+    </div>
+  );
+}
+
 /* ── Above the desk ──────────────────────────────────────── */
 
 /** The raised middle of the desk: what this is, and what year it shows. */
 function Crown({
   admin,
   folded,
+  away,
   children,
 }: {
   admin: boolean;
   folded: boolean;
+  away: boolean;
   children: ReactNode;
 }) {
   const year = useGalaxyDataStore((s) => s.currentYear);
   const setYear = useGalaxyDataStore((s) => s.setCurrentYear);
   const view = useViewName();
   return (
-    <header className="con-crown">
+    <header className="con-crown" inert={away}>
       <b>{TITLE}</b>
       <span>{view}</span>
       <span className="con-year">
@@ -665,44 +593,6 @@ function Plate({ children, ...rest }: HTMLMotionProps<'div'>) {
     </motion.div>
   );
 }
-
-/** What is targeted while the desk is folded, and the way to all there is to know about it. */
-function TargetPlate({
-  resolved,
-  closeUp,
-  onDetails,
-}: {
-  resolved: Resolved;
-  closeUp: boolean;
-  onDetails: () => void;
-}) {
-  const faction = useFaction(factionOf(resolved));
-  const { style } = useDress(factionOf(resolved));
-  return (
-    <Plate className="up con-plate" style={style as MotionStyle}>
-      <p role="status">
-        <b>{nameOf(resolved)}</b>
-        <small>
-          <FactionIcon faction={faction} /> {faction.label}
-        </small>
-      </p>
-      <button type="button" className="con-key" onClick={closeUp ? backToMap : flyToSelection}>
-        {closeUp ? <ArrowLeft aria-hidden="true" /> : <Rocket aria-hidden="true" />}
-        {closeUp ? 'Back to map' : 'Approach'}
-      </button>
-      <button type="button" className="con-key" data-next="" onClick={onDetails}>
-        <ChevronUp aria-hidden="true" />
-        Details
-      </button>
-    </Plate>
-  );
-}
-
-const Tag = ({ resolved }: ComponentProps<typeof EdgeTag>) => (
-  <div className="up" {...useDress(factionOf(resolved))}>
-    <EdgeTag resolved={resolved} />
-  </div>
-);
 
 function PlacingPlate({ placement, onCancel }: { placement: Placement; onCancel: () => void }) {
   return (
@@ -1198,193 +1088,5 @@ function Placing({
         </button>
       </div>
     </div>
-  );
-}
-
-/* ── Target ──────────────────────────────────────────────── */
-
-function Target({
-  resolved,
-  armed,
-  onArm,
-}: {
-  resolved: Resolved;
-  armed: boolean;
-  onArm: (on: boolean) => void;
-}) {
-  const { isAdmin: admin } = useRole();
-  const faction = useFaction(factionOf(resolved));
-  const kind = kindLabel(resolved);
-  return (
-    <Columns
-      scrollKey={`${idOf(resolved)}${armed}`}
-      className="up con-target"
-      {...useDress(factionOf(resolved))}
-    >
-      <Column className="con-who">
-        <Sign faction={factionOf(resolved)} />
-        <div className="con-who-name">
-          <PanelHeading focusKey={idOf(resolved)}>{nameOf(resolved)}</PanelHeading>
-          <p className="con-id">
-            <FactionIcon faction={faction} />
-            <span>
-              {faction.label}, {kind.charAt(0).toLowerCase() + kind.slice(1)}
-            </span>
-          </p>
-          {resolved.kind === 'planet' && resolved.system.planets.length > 1 && (
-            <button
-              type="button"
-              className="p-link"
-              onClick={() => choose({ kind: 'system', id: resolved.system.id })}
-            >
-              {resolved.system.name} system
-            </button>
-          )}
-        </div>
-        {admin && (
-          <div className="con-row">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={armed}
-              className="con-toggle con-arm"
-              onClick={() => onArm(!armed)}
-            >
-              <i aria-hidden="true" />
-              <span>Edit</span>
-            </button>
-            <button type="button" className="con-key" onClick={() => startMoving(resolved)}>
-              <Move aria-hidden="true" />
-              {moveLabel(resolved)}
-            </button>
-          </div>
-        )}
-        <LockNote target={targetOf(resolved)} />
-      </Column>
-      {armed ? <EditColumns resolved={resolved} /> : <ReadColumns resolved={resolved} />}
-    </Columns>
-  );
-}
-
-function ReadColumns({ resolved }: { resolved: Resolved }) {
-  if (resolved.kind === 'fleet') return <FleetReadout fleet={resolved.fleet} />;
-  if (resolved.kind === 'system') {
-    const { system } = resolved;
-    const notable = systemNotables(system);
-    return (
-      <>
-        <Column title="System">
-          <Facts facts={systemFacts(system)} />
-          <p>{writtenRecord(system.description)}</p>
-        </Column>
-        <Column title={count(system.planets.length, 'planet')} wide>
-          <ul className="con-planets">
-            {system.planets.map((p) => (
-              <li key={p.id}>
-                <button
-                  type="button"
-                  className="con-toggle"
-                  onClick={() => choose({ kind: 'system', id: system.id, planetId: p.id })}
-                >
-                  <span>
-                    {p.name}
-                    <small>{planetType(p)}</small>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Column>
-        <Column title="Points of interest">
-          <List items={notable} />
-        </Column>
-      </>
-    );
-  }
-  const { planet, system } = resolved;
-  const alert = planetAlert(planet);
-  return (
-    <>
-      <Column title="Who controls it">
-        <Shares planet={planet} targets={closeUpTargets} />
-      </Column>
-      <Column title="The world" wide>
-        {alert && <p className="con-alert">{alert}</p>}
-        <Facts facts={planetFacts(planet, system)} />
-      </Column>
-      <Column title="Planetary record" wide>
-        <p className="con-record">
-          {writtenRecord(planet.description) || 'Nothing has been written yet.'}
-        </p>
-        <h3>Points of interest</h3>
-        <List items={planet.notable ?? []} />
-      </Column>
-    </>
-  );
-}
-
-const List = ({ items }: { items: string[] }) =>
-  items.length ? (
-    <ul className="con-list">
-      {items.map((t, i) => (
-        <li key={`${i}-${t}`}>{t}</li>
-      ))}
-    </ul>
-  ) : (
-    <p className="p-empty">None recorded.</p>
-  );
-
-function EditColumns({ resolved }: { resolved: Resolved }) {
-  const whole = wholeSystem(resolved);
-  const marker = (
-    <Column title="On the map">
-      <MarkerSizeOf resolved={resolved} />
-      {isCustom(resolved) && (
-        <button type="button" className="con-key con-delete" onClick={() => remove(resolved)}>
-          <Trash2 aria-hidden="true" />
-          Delete {whole ? `the ${whole}` : resolved.kind}
-        </button>
-      )}
-    </Column>
-  );
-  if (resolved.kind === 'fleet') {
-    return (
-      <>
-        {resolved.fleet.isCustom && (
-          <>
-            <Column title="Command">
-              <FleetNameFields fleet={resolved.fleet} />
-            </Column>
-            <Column title="Ships" wide>
-              <FleetShipsFields fleet={resolved.fleet} />
-            </Column>
-          </>
-        )}
-        {marker}
-      </>
-    );
-  }
-  if (resolved.kind === 'system') {
-    return marker;
-  }
-  const { planet, system } = resolved;
-  return (
-    <>
-      <Column title="Who controls it">
-        <ControlEditor planet={planet} />
-      </Column>
-      <Column title="Record" wide>
-        <PlanetRecordField planet={planet} />
-        <NotablePlacesField planet={planet} />
-      </Column>
-      <Column title="The world" wide>
-        <PlanetNameFields planet={planet} system={system} />
-        <PlanetWorldFields planet={planet} />
-      </Column>
-      <Column title="Look" wide>
-        <LookEditor planet={planet} system={system} />
-      </Column>
-      {marker}
-    </>
   );
 }

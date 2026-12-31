@@ -99,19 +99,27 @@
   --move: 240ms;
 }
 
+/* Up close there is no desk. What stands on its edge comes down to the edge of the screen. */
+.con-desk[data-away] {
+  --now: 0px;
+  --move: 220ms;
+}
+
 .con-desk[data-instant],
 .con-desk[data-instant] * {
   transition-duration: 0s !important;
 }
 
 /* Out of sight, and out of the way of the strip a phone keeps free at the bottom. */
+.con-crown,
 .con-stations,
 .con-screen,
 .con-helm {
   transition: visibility 0s;
 }
 
-.con-desk[data-folded] > :is(.con-stations, .con-screen, .con-helm) {
+.con-desk[data-folded] > :is(.con-stations, .con-screen, .con-helm),
+.con-desk[data-away] > :is(.con-crown, .con-stations, .con-screen, .con-helm) {
   visibility: hidden;
   transition-delay: var(--move);
 }
@@ -233,9 +241,10 @@
   background: #2b2e34;
 }
 
-/* Three rows of keys on both sides, which is all the height the desk needs. */
+/* Three rows of keys, which is all the height the desk needs. */
 .con-stations,
-.con-helm {
+.con-helm,
+.con-view {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
@@ -254,19 +263,37 @@
   padding-left: 12px;
 }
 
+.con-stations .con-key:first-child,
+.con-stations .con-key:last-child:nth-child(even) {
+  grid-column: 1 / -1;
+}
+
+.con-helm .con-key {
+  height: calc((var(--open) - var(--top) - var(--foot) - 6px) / 2);
+}
+
+/* The same keys on their own, where the desk is not there to hold them. */
+.con-view {
+  position: absolute;
+  z-index: 6;
+  bottom: 20px;
+  left: 18px;
+}
+
+.con-view .con-key {
+  min-height: 40px;
+  font-size: 14px;
+}
+
 .con-stations svg,
-.con-helm svg {
+.con-helm svg,
+.con-view svg {
   width: 18px;
   height: 18px;
 }
 
-.con-approach,
 .con-wide {
   grid-column: 1 / -1;
-}
-
-.con-helm .con-approach {
-  font-size: 16px;
 }
 
 /* ── The main screen ── */
@@ -337,7 +364,7 @@
   flex: none;
 }
 
-.con h3 {
+.con-desk h3 {
   font-size: 16px;
   font-weight: 600;
   color: var(--p-accent-text);
@@ -349,36 +376,12 @@
   font-weight: 600;
 }
 
-.con-id {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-}
-
-.con-record {
-  font-family: 'Spline Sans', system-ui, sans-serif;
-  font-size: 15.5px;
-  line-height: 1.5;
-}
-
-.con-list {
-  display: grid;
-  gap: 7px;
-}
-
-.con .p-facts > div {
+.con-desk .p-facts > div {
   grid-template-columns: 96px minmax(0, 1fr);
 }
 
 .con .p-facts {
   gap: 5px;
-}
-
-.con-alert {
-  padding: 6px 10px;
-  border-radius: 4px;
-  color: #ffd9a1;
-  background: #5a3205;
 }
 
 .con-row,
@@ -424,22 +427,6 @@
   height: 100%;
   padding: 8px 16px;
   text-align: center;
-}
-
-.con-meter {
-  display: flex;
-  gap: 4px;
-}
-
-.con-meter span {
-  flex: 1;
-  height: 26px;
-  border-radius: 2px;
-  background: #16374a;
-}
-
-.con-meter span[data-on] {
-  background: var(--lit);
 }
 
 /* ── Navigate ── */
@@ -520,7 +507,7 @@
   box-shadow: inset 0 0 0 2px var(--p-accent);
 }
 
-.con small {
+.con-desk small {
   display: block;
   margin-top: 1px;
   font-size: 13px;
@@ -608,22 +595,9 @@
   min-height: 46px;
 }
 
-.con-row .con-key:not(.con-tall),
-.con-row .con-arm {
+.con-row .con-key:not(.con-tall) {
   gap: 8px;
   padding-inline: 10px;
-}
-
-.con-arm {
-  width: auto;
-  min-height: 44px;
-  white-space: nowrap;
-  font-weight: 600;
-}
-
-.con-planets {
-  display: grid;
-  gap: 6px;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -640,13 +614,28 @@
 .con-plates {
   position: absolute;
   bottom: calc(100% + 10px);
-  left: 50%;
+  left: calc(50% - var(--beside) / 2);
   display: grid;
   justify-items: center;
   gap: 8px;
   width: max-content;
   transform: translateX(-50%);
   pointer-events: none;
+}
+
+/* Between the keys for zooming and the datapad. */
+@media (min-width: 1240px) {
+  .con-desk[data-away] .con-plates {
+    --taken: 264px;
+    left: calc((100% - var(--beside) + var(--taken)) / 2);
+  }
+}
+
+/* With less room it goes above those keys. */
+@media (min-width: 761px) and (max-width: 1239px) {
+  .con-desk[data-away] .con-plates {
+    bottom: calc(100% + 120px);
+  }
 }
 
 .con-plates > * {
@@ -659,7 +648,7 @@
   align-items: center;
   gap: 10px;
   /* One width whatever it says, so its buttons stay under the pointer. */
-  width: min(760px, calc(100vw - 36px));
+  width: min(760px, calc(100vw - 36px - var(--beside) - var(--taken, 0px)));
   padding: 8px 12px 11px 16px;
   border-radius: 8px;
   background: var(--metal);
@@ -826,9 +815,6 @@
     padding: 0 2px;
     font-size: 13px;
   }
-  .con-helm .con-approach {
-    font-size: 15px;
-  }
 }
 
 @media (max-width: 1100px) {
@@ -907,9 +893,8 @@
   .con-helm .con-zoom {
     display: none;
   }
-  .con-helm .con-approach,
   .con-helm .con-wide {
-    height: calc((var(--open) - var(--top) - var(--foot) - 6px) / 2);
+    height: calc(var(--open) - var(--top) - var(--foot));
     flex-direction: column;
     gap: 4px;
   }
@@ -1028,11 +1013,6 @@
   }
   .con-find-side p {
     display: none;
-  }
-  .con-id > span:last-child {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
   .con-input input {
     height: 42px;

@@ -623,14 +623,6 @@
   flex: 1;
 }
 
-.mod-by {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 9px;
-  color: #dddee2;
-}
-
 .mod-summary {
   display: -webkit-box;
   overflow: hidden;
@@ -722,78 +714,11 @@
   gap: 4px;
 }
 
-.mod-block {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-}
-
-.mod-block > header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-}
-
-.mod-block h3 {
-  font-size: 15.5px;
-  font-weight: 600;
-}
-
-.mod-stack {
-  display: grid;
-  gap: 14px;
-}
-
-.mod-text {
-  overflow-wrap: anywhere;
-  white-space: pre-line;
-}
-
-.mod-text[data-empty] {
-  color: var(--p-muted);
-}
-
 .mod-h {
   font-size: 27px;
   font-weight: 650;
   line-height: 1.15;
   letter-spacing: -0.022em;
-}
-
-.mod-record {
-  font-size: 15.5px;
-  line-height: 1.55;
-}
-
-/* Editable text keeps its place exactly; only the paper behind it changes. */
-.mod-inline,
-.mod-editing {
-  padding: 3px 7px;
-  margin: -3px -7px;
-  border-radius: 8px;
-  text-align: left;
-}
-
-.mod-inline {
-  cursor: text !important;
-  transition: background-color 140ms ease;
-}
-
-.mod-by .mod-inline {
-  text-decoration: underline dotted rgba(255, 255, 255, 0.5);
-  text-underline-offset: 4px;
-}
-
-.mod-editing {
-  display: block;
-  width: calc(100% + 14px);
-  resize: none;
-  overflow: hidden;
-  background: rgba(0, 0, 0, 0.45);
-}
-
-.mod-by .mod-editing {
-  width: 180px;
 }
 
 .mod-faction {
@@ -803,41 +728,9 @@
   min-width: 0;
 }
 
-.mod-quick .mod-by {
+.mod-quick .in-by {
   flex-wrap: nowrap;
   align-items: baseline;
-}
-
-.mod-long {
-  justify-items: start;
-}
-
-.mod-long > .mod-text {
-  width: calc(100% + 14px);
-}
-
-div.mod-text.mod-record {
-  width: 100%;
-}
-
-.mod-clamp:not(textarea) {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 8;
-}
-
-.mod-alert {
-  padding: 10px 14px;
-  border-radius: 12px;
-  color: #ffe0b8;
-  background: rgba(150, 84, 14, 0.5);
-}
-
-.mod-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
 }
 
 .mod-power {
@@ -873,8 +766,7 @@ div.mod-text.mod-record {
   .mod-actions > button:hover,
   .p-looks button:hover,
   .mod-planets button:hover,
-  .mod-count:hover,
-  .mod-inline:hover {
+  .mod-count:hover {
     background: var(--p-raised);
   }
   .mod-command:hover,
