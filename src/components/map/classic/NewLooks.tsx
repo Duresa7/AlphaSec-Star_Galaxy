@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { Sparkles, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useRole } from '@/hooks/useRole';
 import { switchLook } from '../core/actions';
 import { IconButton } from '../core/fields';
@@ -50,7 +50,6 @@ export function NewLooks({ quiet }: { quiet: boolean }) {
           ref={(el) => setRoot(el?.closest<HTMLElement>('.map-root') ?? null)}
           className="cls-button cls-try"
         >
-          <Sparkles aria-hidden="true" />
           Try our new look
         </Popover.Trigger>
         <Popover.Portal container={root}>
