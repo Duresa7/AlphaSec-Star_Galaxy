@@ -225,10 +225,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!supabaseConfigured || !session?.user?.id) return;
-    const interval = setInterval(() => {
-      void fetchProfile(session.user.id, 'background');
-    }, 60_000);
-    return () => clearInterval(interval);
+    // Nobody looks at a hidden tab. What it missed, such as a lost role, is read on return.
+    const refreshIfVisible = () => {
+      if (!document.hidden) void fetchProfile(session.user.id, 'background');
+    };
+    const interval = setInterval(refreshIfVisible, 60_000);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+    };
   }, [session, fetchProfile]);
 
   const signUp = useCallback(
