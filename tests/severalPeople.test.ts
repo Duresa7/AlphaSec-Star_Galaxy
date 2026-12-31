@@ -12,6 +12,7 @@ import {
   isSplit,
   keepMine,
   ownerAfter,
+  placeOf,
   readItem,
   readRow,
   readShips,
@@ -91,6 +92,8 @@ const LOOKED = 16_000;
 const PATIENCE = 15_000;
 const FACTIONS = ['neutral', 'sith_empire', 'galactic_republic', 'hutt_cartel'];
 const PLANETS = ['vhal', 'ord'];
+/** Where things can stand. Two of these have more digits than the server gives back. */
+const PLACES = [0, 92.27838767193818, -33.333333333333336];
 const TAGS = ['Port', 'Mine', 'Dock', 'Gate'];
 const ID = { system: 'pair', fleet: 'dawn' } as const;
 const TABLE = { system: 'custom_systems', fleet: 'custom_fleets' } as const;
@@ -390,7 +393,10 @@ const oldPlanet = (id: string, random: Dice) => ({
 });
 
 function reset(random: Dice) {
-  const at = { position_x: 1, position_y: 0, position_z: 1, marker_size: 2, created_by: 'ben' };
+  const at = {
+    ...{ position_x: PLACES[1], position_y: 0, position_z: PLACES[1] },
+    ...{ marker_size: 2, created_by: 'ben' },
+  };
   const updated_at = server.stamp();
   const planets = PLANETS.map((id) => oldPlanet(id, random));
   Object.assign(server.tables, {
@@ -811,8 +817,8 @@ async function play(seed: number, moves: number, seen: Record<string, number>, f
       patchFleet(p, { commander }, () => p.store().updateFleetStats(ID.fleet, { commander }));
     },
     move(p) {
-      const [x, z] = [upTo(3), upTo(3)];
-      const at = `${x}/${z}`;
+      const [x, z] = [PLACES[upTo(3)], PLACES[upTo(3)]];
+      const at = placeOf(x, z);
       const to = (item: Fleet | StarSystem) => item.position.clone().setX(x).setZ(z);
       if (upTo(2)) {
         const next = to(p.fleet());
@@ -1227,6 +1233,8 @@ async function play(seed: number, moves: number, seen: Record<string, number>, f
   }
 
   async function toggle(p: Person) {
+    // Else a save could end in the same seconds in which they catch up, and either could be first.
+    if ([...p.work.values()].some(({ sent }) => sent?.nameless)) await wait(LOOKUP);
     p.online = !p.online;
     if (!p.online) p.mail = [];
     p.connect(p.online);
@@ -1248,7 +1256,7 @@ async function play(seed: number, moves: number, seen: Record<string, number>, f
         Prefer: 'resolution=merge-duplicates',
         'X-Client-Info': 'supabase-js-web/2.95.0',
       },
-      body: JSON.stringify([{ ...stored, position_x: upTo(3) }]),
+      body: JSON.stringify([{ ...stored, position_x: PLACES[upTo(3)] }]),
     });
     expect(answer.ok, `${say}: is taken`).toBe(false);
     expect(server.tables, `${say}: changes nothing`).toEqual(before);
@@ -1690,7 +1698,8 @@ async function comeAndGo(seed: number, moves: number, seen: Record<string, numbe
       else if (roll < 22) {
         const id = `new-${seed}-${move}`;
         say += ` makes ${id}`;
-        await p.store().addCustomFleet({ ...p.fleet(), id, name: id });
+        const position = p.fleet().position.clone().setX(PLACES[2]);
+        await p.store().addCustomFleet({ ...p.fleet(), id, name: id, position });
         made.add(id);
         count('made');
       } else if (roll < 38 && own.length) {

@@ -134,11 +134,15 @@ const readPlanet = (p: Row): PlanetState => ({
   shares: readShares(p.factionControl),
 });
 
+/** The server gives back 15 digits of whatever is stored, so nobody can know of more. */
+export const placeOf = (x: unknown, z: unknown) =>
+  [x, z].map((n) => Number(Number(n).toPrecision(15))).join('/');
+
 /** A row of the shared map. */
 export function readRow(kind: Kind, row: Row): State {
   const common = {
     name: String(row.name),
-    at: `${String(row.position_x)}/${String(row.position_z)}`,
+    at: placeOf(row.position_x, row.position_z),
     height: Number(row.position_y),
     size: Number(row.marker_size),
   };
@@ -160,7 +164,7 @@ export function readRow(kind: Kind, row: Row): State {
 export function readItem(item: StarSystem | Fleet): State {
   const common = {
     name: item.name,
-    at: `${item.position.x}/${item.position.z}`,
+    at: placeOf(item.position.x, item.position.z),
     height: item.position.y,
     size: item.markerSize ?? 0,
   };

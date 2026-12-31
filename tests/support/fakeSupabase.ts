@@ -31,6 +31,17 @@ const HOUR = 3600;
 const EDITORS = ['admin', 'bossman'];
 const MAP_TABLES = ['custom_systems', 'custom_fleets', 'custom_factions', 'app_settings'];
 
+const FLOATS = ['position_x', 'position_y', 'position_z', 'marker_size'];
+/** The database writes such a number with 15 digits, whatever it has stored. */
+function asWritten(row: Row): Row {
+  const written = structuredClone(row);
+  for (const column of FLOATS) {
+    const n = written[column];
+    if (typeof n === 'number') written[column] = Number(n.toPrecision(15));
+  }
+  return written;
+}
+
 const refused: Answer = {
   status: 403,
   body: { code: '42501', message: 'new row violates row-level security policy' },
@@ -310,9 +321,11 @@ export function fakeSupabase(tables: Tables) {
     }
     const columns = params.get('select');
     const names = columns && columns !== '*' ? columns.split(',').map((c) => c.trim()) : null;
-    const sent = structuredClone(found).map((row) =>
-      names ? Object.fromEntries(names.map((name) => [name, row[name] ?? null])) : row,
-    );
+    const sent = found
+      .map(asWritten)
+      .map((row) =>
+        names ? Object.fromEntries(names.map((name) => [name, row[name] ?? null])) : row,
+      );
     const extra = {
       'content-range': `${sent.length ? `0-${sent.length - 1}` : '*'}/${prefer.includes('count=') ? total : '*'}`,
     };
@@ -414,7 +427,7 @@ export function fakeSupabase(tables: Tables) {
         } catch {
           continue;
         }
-        const record = type === 'DELETE' ? {} : structuredClone(server.told(row, changed));
+        const record = type === 'DELETE' ? {} : server.told(asWritten(row), changed);
         this.say(joinRef, null, topic, 'postgres_changes', {
           ids: [binding.id],
           data: {

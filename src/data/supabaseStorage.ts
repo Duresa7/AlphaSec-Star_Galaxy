@@ -1,5 +1,6 @@
 import { MapConflictError, UnreadableListError } from './mapConflict';
 import { equalJSON } from '@/utils/equalJSON';
+import { asStored } from '@/utils/asStored';
 import { shipTotal } from '@/utils/fleetComposition';
 import { starSystems } from './galaxyData';
 import * as THREE from 'three';
@@ -232,7 +233,7 @@ export function dbToSystem(row: DbSystem): StarSystem {
   return {
     id: row.id,
     name: row.name,
-    position: new THREE.Vector3(row.position_x, row.position_y, row.position_z),
+    position: asStored(new THREE.Vector3(row.position_x, row.position_y, row.position_z)),
     stored: { createdBy: row.created_by, updatedAt: row.updated_at, planets: row.planets },
     faction: planets[0]?.faction || 'neutral',
     starType: base?.starType ?? 'white',
@@ -266,7 +267,7 @@ export function dbToFleet(row: DbFleet): Fleet {
   return {
     id: row.id,
     name: row.name,
-    position: new THREE.Vector3(row.position_x, row.position_y, row.position_z),
+    position: asStored(new THREE.Vector3(row.position_x, row.position_y, row.position_z)),
     faction: row.faction,
     stored: {
       createdBy: row.created_by,

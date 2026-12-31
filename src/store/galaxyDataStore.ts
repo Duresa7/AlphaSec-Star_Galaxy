@@ -41,6 +41,7 @@ import {
 } from './mapHistory';
 import { forgetWaiting, handOver, keyOf, whyLocked, type Target } from './mapLocks';
 import { changedParts, mergeWork, planetIsGone, sameWork, withPlanets } from './mapMerge';
+import { asStored } from '@/utils/asStored';
 import { equalJSON } from '@/utils/equalJSON';
 import { shareOut } from '@/utils/factionControl';
 import { fitting, recognizeShips, shipTotal, shipTotalAfter } from '@/utils/fleetComposition';
@@ -836,7 +837,8 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       set({ writeError: 'That ID is already in use. Place the item again.' });
       return;
     }
-    record(target, undefined, { apply: () => item });
+    const placed = { ...item, position: asStored(item.position) };
+    record(target, undefined, { apply: () => placed });
   }
   function remove(kind: 'system' | 'fleet', id: string, seen?: StarSystem | Fleet): Refused {
     const target = { kind, id };
@@ -1047,12 +1049,12 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       })),
     cancelPositionPreview: (kind, id) => publish({ kind, id }),
     updateCustomSystemPosition: (id, position, from) => {
-      const next = position.clone();
+      const next = asStored(position);
       const contested = moved({ kind: 'system', id }, from);
       editSystem(id, { apply: (s) => ({ ...s, position: next }), contested });
     },
     updateCustomFleetPosition: (id, position, from) => {
-      const next = position.clone();
+      const next = asStored(position);
       const contested = moved({ kind: 'fleet', id }, from);
       editFleet(id, { apply: (f) => ({ ...f, position: next }), contested });
     },

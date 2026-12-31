@@ -1584,6 +1584,87 @@ describe('several things typed into one item while it is being saved', () => {
   });
 });
 
+describe('a place on the map with more digits than the server gives back', () => {
+  // The server says 92.2783876719382 and -33.3333333333333.
+  const spot = { x: 92.27838767193818, z: -33.333333333333336 };
+  const drag = (kind: 'system' | 'fleet', id: string, to = spot, from = { x: 1, z: 1 }) =>
+    act(() => void commitMarkerMove(kind, id, to, from));
+  const asked = () => /Someone else|clashes with/.test(page()) || data().conflicts.length > 0;
+
+  it.each([
+    ['fleet', 'dawn'],
+    ['system', 'vhal'],
+  ] as const)('blames nobody for moving a %s when the answer gets lost', async (kind, id) => {
+    await openMap();
+    await wait(16_000);
+    drag(kind, id);
+    const held = holdSave();
+    await save();
+    held.arrive();
+    held.lose();
+    await wait(8000);
+    expect(asked()).toBe(false);
+    expect(data().pendingChanges).toEqual([]);
+  });
+
+  it('nor for placing a new one that arrives after the page gave up', async () => {
+    await openMap();
+    await wait(16_000);
+    const position = fleet()!.position.clone().set(spot.x, 0, spot.z);
+    act(() => void data().addCustomFleet({ ...fleet()!, id: 'new', name: 'New', position }));
+    const held = holdSave();
+    await save();
+    held.lose();
+    await wait(8000);
+    expect(page()).toContain('may have been saved already');
+    held.arrive();
+    await wait(1000);
+    expect(asked()).toBe(false);
+    expect(data().pendingChanges).toEqual([]);
+    expect(server.tables.custom_fleets.filter((f) => f.id === 'new')).toHaveLength(1);
+  });
+
+  it('nor for picking a marker up while its last move is being saved', async () => {
+    await openMap();
+    await wait(16_000);
+    drag('fleet', 'dawn');
+    const held = holdSave();
+    await save();
+    const { x, z } = fleet()!.position;
+    held.answer();
+    await wait(500);
+    drag('fleet', 'dawn', { x: 5, z: 5 }, { x, z });
+    expect(asked()).toBe(false);
+    await save(500);
+    expect(row()).toMatchObject({ position_x: 5, position_z: 5 });
+  });
+
+  it('still counts the smallest move', async () => {
+    Object.assign(row()!, { position_x: spot.x, position_z: spot.z });
+    await openMap();
+    const from = { x: fleet()!.position.x, z: fleet()!.position.z };
+    drag('fleet', 'dawn', { x: from.x + 1e-9, z: from.z }, from);
+    expect(data().pendingChanges).toMatchObject([{ id: 'dawn', fields: ['position'] }]);
+    await save(500);
+    expect(row()?.position_x).not.toBe(spot.x);
+    expect(row()?.position_x).toBeCloseTo(spot.x + 1e-9, 12);
+  });
+
+  it('leaves the stored place alone when something else is saved', async () => {
+    Object.assign(row()!, { position_x: spot.x, position_z: spot.z });
+    await openMap();
+    act(() => void data().updateFleetStats('dawn', { commander: 'Mine' }));
+    server.edit('custom_fleets', 'dawn', { name: 'Theirs' });
+    await wait(500);
+    await press('Keep mine');
+    await save(500);
+    expect(row()).toMatchObject({
+      ...{ commander: 'Mine', name: 'Theirs' },
+      ...{ position_x: spot.x, position_z: spot.z },
+    });
+  });
+});
+
 describe('when it cannot be found out who is saving', () => {
   const LOOKUPS: Array<[string, () => Promise<Response>]> = [
     ['gets no answer', () => new Promise(() => {})],
