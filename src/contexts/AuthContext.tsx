@@ -16,7 +16,7 @@ import {
   type RecoveryTokenOutcome,
 } from '@/contexts/authContextHelpers';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
-import { deleteAccount as deleteAccountRequest } from '@/data/supabaseStorage';
+import { deleteAccount as deleteAccountRequest } from '@/data/accountStorage';
 import { forgetUnsavedWork, unsavedWork, unsavedWorkIsOf } from '@/store/unsavedWork';
 import { withTimeout } from '@/utils/withTimeout';
 import { clearPendingGoogleAuthIntent } from '@/utils/googleAuth';

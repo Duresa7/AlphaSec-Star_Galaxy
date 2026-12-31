@@ -17,9 +17,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => mocks.auth }));
-vi.mock('@/data/supabaseStorage', () => ({
+vi.mock('@/data/supabaseStorage', () => ({ logAction: mocks.logAction }));
+vi.mock('@/data/accountStorage', () => ({
   updateDisplayName: vi.fn(async () => ({ error: null })),
-  logAction: mocks.logAction,
   logOwnAction: mocks.logOwnAction,
 }));
 vi.mock('@/components/news/NewsShell', () => ({

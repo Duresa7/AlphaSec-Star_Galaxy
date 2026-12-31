@@ -30,7 +30,6 @@ export default defineConfig(({ mode }) => {
           codeSplitting: {
             groups: [
               { name: 'three', test: /node_modules\/three\// },
-              { name: 'react-three', test: /node_modules\/@react-three\/(?:fiber|drei)\// },
               { name: 'supabase', test: /node_modules\/@supabase\// },
               { name: 'tiptap', test: /node_modules\/@tiptap\// },
             ],

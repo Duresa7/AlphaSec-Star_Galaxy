@@ -60,7 +60,7 @@ const mocks = vi.hoisted(() => {
         })),
       };
     }),
-    deleteAccountRequest: vi.fn(async () => ({ error: null })),
+    deleteAccountRequest: vi.fn(async (): Promise<{ error: string | null }> => ({ error: null })),
     clearPendingGoogleAuthIntent: vi.fn(),
     syncPendingGoogleAuthSession: vi.fn(async () => {}),
     startGoogleSignIn: vi.fn(async () => ({ error: null })),
@@ -88,7 +88,7 @@ vi.mock('@/lib/supabase', () => ({
   },
 }));
 
-vi.mock('@/data/supabaseStorage', () => ({
+vi.mock('@/data/accountStorage', () => ({
   deleteAccount: mocks.deleteAccountRequest,
 }));
 
@@ -222,6 +222,11 @@ function Probe() {
         }
       >
         request-reset-with-captcha
+      </button>
+      <button
+        onClick={() => void auth.deleteAccount().then(({ error }) => setResult(error ?? 'ok'))}
+      >
+        delete-account
       </button>
       <div data-testid="result">{result}</div>
     </div>
@@ -442,6 +447,35 @@ describe('AuthProvider', () => {
         error: { code: 'weak_password', message: 'Password is too weak.' },
       });
       expect(await updatePassword()).toBe('Password is too weak.');
+    });
+  });
+
+  describe('deleteAccount', () => {
+    async function deleteSignedIn() {
+      mocks.deleteAccountRequest.mockClear();
+      mocks.state.getSessionResult = Promise.resolve({ data: { session: session('user-1') } });
+      render(
+        <AuthProvider>
+          <Probe />
+        </AuthProvider>,
+      );
+      await waitFor(() => expect(screen.getByTestId('session').textContent).toBe('user-1'));
+      fireEvent.click(screen.getByRole('button', { name: 'delete-account' }));
+      await waitFor(() => expect(screen.getByTestId('result').textContent).not.toBe(''));
+      expect(mocks.deleteAccountRequest).toHaveBeenCalledTimes(1);
+      return screen.getByTestId('result').textContent;
+    }
+
+    it('asks for the deletion once, then signs out', async () => {
+      expect(await deleteSignedIn()).toBe('ok');
+      expect(screen.getByTestId('session').textContent).toBe('none');
+      expect(mocks.signOut).toHaveBeenCalledWith({ scope: 'local' });
+    });
+
+    it('stays signed in when the deletion is refused', async () => {
+      mocks.deleteAccountRequest.mockResolvedValueOnce({ error: 'Delete failed' });
+      expect(await deleteSignedIn()).toBe('Delete failed');
+      expect(screen.getByTestId('session').textContent).toBe('user-1');
     });
   });
 

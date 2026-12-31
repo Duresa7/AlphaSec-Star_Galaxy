@@ -18,7 +18,7 @@ vi.mock('@/hooks/useAuth', () => ({
     completePasswordReset: mocks.completePasswordReset,
   }),
 }));
-vi.mock('@/data/supabaseStorage', () => ({ logOwnAction: mocks.logOwnAction }));
+vi.mock('@/data/accountStorage', () => ({ logOwnAction: mocks.logOwnAction }));
 
 import { ResetPasswordPage } from '@/pages/ResetPasswordPage';
 

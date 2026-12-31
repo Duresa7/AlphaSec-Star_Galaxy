@@ -14,7 +14,6 @@ import type {
   Faction,
   Planet,
   AuditAction,
-  SelfServiceAuditAction,
   AuditLogEntry,
   UserManagementProfile,
   ShipModelType,
@@ -707,18 +706,6 @@ export async function logAction(
   if (error) logger.error('Failed to log audit action:', error);
 }
 
-export async function logOwnAction(
-  action: SelfServiceAuditAction,
-  details?: Record<string, unknown>,
-): Promise<void> {
-  if (!supabaseConfigured) return;
-  const { error } = await supabase.rpc('log_own_action', {
-    p_action: action,
-    p_details: action === 'email_changed' ? null : (details ?? null),
-  });
-  if (error) logger.error('Failed to log audit action:', error);
-}
-
 function mapAuditLogRow(row: Record<string, unknown>): AuditLogEntry {
   return {
     id: Number(row.id),
@@ -822,37 +809,6 @@ export async function fetchUserManagementProfiles(): Promise<UserManagementProfi
 
   const rows = (data || []) as Record<string, unknown>[];
   return rows.map(mapUserManagementRow);
-}
-
-export async function updateDisplayName(
-  userId: string,
-  displayName: string,
-): Promise<{ error: string | null }> {
-  if (!supabaseConfigured) return { error: 'Supabase not configured' };
-  const { error } = await supabase
-    .from('profiles')
-    .update({ display_name: displayName })
-    .eq('id', userId);
-
-  if (error) return { error: error.message };
-  return { error: null };
-}
-
-export async function deleteAccount(): Promise<{ error: string | null }> {
-  if (!supabaseConfigured) return { error: 'Supabase not configured' };
-  try {
-    const { error } = await supabase.functions.invoke('delete-account', {
-      method: 'POST',
-    });
-    if (error) {
-      return { error: error.message || 'Delete failed' };
-    }
-    return { error: null };
-  } catch (err) {
-    return {
-      error: err instanceof Error ? err.message : 'Failed to delete account',
-    };
-  }
 }
 
 const RESET_EMAIL_FAILED = "We couldn't send the reset email. Check your connection and try again.";
