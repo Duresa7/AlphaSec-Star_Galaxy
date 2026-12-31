@@ -14,7 +14,7 @@ import {
 } from '@/components/news/settings/SettingsSectionNav';
 import { ThemeSettingsSection } from '@/components/news/settings/ThemeSettingsSection';
 import { useNewsThemeContext } from '@/components/news/theme/newsTheme';
-import { updateDisplayName, logOwnAction } from '@/data/supabaseStorage';
+import { updateDisplayName, logOwnAction } from '@/data/accountStorage';
 import { useAuth } from '@/hooks/useAuth';
 import { PASSWORD_RULES } from '@/hooks/useAuthForm';
 import { getUserIdentity } from '@/utils/getUserIdentity';

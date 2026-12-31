@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { logOwnAction } from '@/data/supabaseStorage';
+import { logOwnAction } from '@/data/accountStorage';
 import { useAuth } from '@/hooks/useAuth';
 import { PASSWORD_RULES, validateNewPassword } from '@/hooks/useAuthForm';
 
