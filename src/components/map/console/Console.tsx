@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { AnimatePresence, motion, useReducedMotion, type HTMLMotionProps } from 'framer-motion';
 import { Link } from 'react-router';
+import { flushSync } from 'react-dom';
 import { Command } from 'cmdk';
 import {
   ArrowLeft,
@@ -77,6 +78,7 @@ import {
   backToMap,
   choose,
   clearSelection,
+  idOf,
   showWholeGalaxy,
   useCloseUp,
   useResolved,
@@ -247,14 +249,15 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
 
   useMapKeys({
     onSearch: () => {
-      setUiHidden(false);
-      // Searching is done from the desk, and the desk is where the galaxy is.
-      if (away) backToMap();
-      go('navigate');
-      if (folded) setSearching(true);
-      requestAnimationFrame(() =>
-        document.querySelector<HTMLInputElement>('.con-find input')?.focus(),
-      );
+      // At once: what is typed next belongs in the field, and on the map its letters are shortcuts.
+      flushSync(() => {
+        setUiHidden(false);
+        // Searching is done from the desk, and the desk is where the galaxy is.
+        if (away) backToMap();
+        go('navigate');
+        if (folded) setSearching(true);
+      });
+      document.querySelector<HTMLInputElement>('.con-find input')?.focus();
     },
     onEscape: () => {
       if (uiHidden) setUiHidden(false);
@@ -314,7 +317,10 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
       {!phone && (
         <>
           <AnimatePresence initial={false}>
-            {opened && <Datapad key="pad" resolved={opened} width={padWidth} onBack={backToMap} />}
+            {/* A pad for each place: one that is leaving would take a new place along with it. */}
+            {opened && (
+              <Datapad key={idOf(opened)} resolved={opened} width={padWidth} onBack={backToMap} />
+            )}
           </AnimatePresence>
           {opened && <Helm className="con-view" />}
         </>

@@ -12,6 +12,7 @@ import { IconButton } from './fields';
 import { useFaction } from './hooks';
 import { LOOKS } from './look';
 import { factionOf, isCloseUp, markerIdOf, nameOf, type Resolved } from './selection';
+import { Translation } from './Translation';
 
 const TOAST_MS = 4200;
 const TOAST_UNDO_MS = 7000;
@@ -143,6 +144,7 @@ export function ArrivalTitle({ resolved }: { resolved: Resolved | null }) {
         <FactionIcon faction={sign} large />
         {sign.label}
       </span>
+      {arrived && <Translation key={arrived} />}
     </div>
   );
 }

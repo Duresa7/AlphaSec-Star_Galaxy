@@ -413,6 +413,23 @@ describe('a planet among others', () => {
   });
 });
 
+describe.each([
+  ['Modern', Modern],
+  ['Console', Console],
+])('%s when another place is opened while the last one is still leaving', (_, Look) => {
+  it('shows it', async () => {
+    const { systems } = data();
+    const [system] = systems;
+    useGalaxyDataStore.setState({ systems: [{ ...system, id: 'next', name: 'Next' }] });
+    show(Look);
+    act(() => clearSelection());
+    act(() => choose({ kind: 'system', id: 'next' }, true));
+    await act(() => new Promise((done) => setTimeout(done, 400)));
+    expect(screen.getAllByRole('complementary', { name: 'Details' })).toHaveLength(1);
+    expect(button('Galaxy')).toBeTruthy();
+  });
+});
+
 describe("Console's desk while something is open", () => {
   const desk = () => screen.getByRole('region', { name: 'Control desk' });
 
@@ -449,5 +466,7 @@ describe("Console's desk while something is open", () => {
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     expect(isCloseUp()).toBe(false);
     expect(screen.getByRole('combobox').closest('[inert]')).toBeNull();
+    // Before the next key, which would otherwise be a shortcut on the map.
+    expect(document.activeElement).toBe(screen.getByRole('combobox'));
   });
 });

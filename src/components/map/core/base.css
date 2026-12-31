@@ -1022,6 +1022,22 @@ select.p-input {
   text-shadow: 0 0 8px #000;
 }
 
+/* ── Translating what was opened ── drawn over the words, which are there all the time. */
+.p-translation {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  color: var(--tone-line, var(--p-accent));
+  pointer-events: none;
+}
+
+[data-translating],
+[data-translating] * {
+  -webkit-text-fill-color: transparent;
+  text-shadow: none !important;
+}
+
 /* ── Choosing a look ── */
 .p-looks {
   display: grid;

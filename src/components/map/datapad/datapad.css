@@ -127,15 +127,12 @@
 }
 
 .pad-top .pad-letters {
-  width: 82px;
-  height: 7.5px;
-  overflow: visible;
+  width: auto;
+  height: 9px;
 }
 
 .pad-letters path {
-  fill: none;
-  stroke: var(--case-ink);
-  stroke-width: 1.7;
+  fill: var(--case-ink);
   opacity: 0.7;
 }
 
@@ -161,6 +158,7 @@
 }
 
 .pad-screen {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;

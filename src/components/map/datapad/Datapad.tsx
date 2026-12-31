@@ -39,6 +39,8 @@ import {
 } from '../core/selection';
 import { Sheet } from '../core/Sheet';
 import { count, writtenRecord } from '../core/text';
+import { AUREBESH } from '../core/aurebesh';
+import { Translation } from '../core/Translation';
 import { EdgeTag, Picture, Shares, ShipEntry, Sign, Strength } from '../upclose/parts';
 import { numberOf, useRoster } from '../upclose/roster';
 import { closeUpTargets, pointsAt, useMark } from '../upclose/targets';
@@ -132,7 +134,7 @@ function Pad({
     <>
       <div className="pad-top" aria-hidden="true">
         <Sign faction={factionOf(resolved)} />
-        <Lettering seed={resolved.kind} />
+        <Lettering word={resolved.kind} />
         <i />
       </div>
       <div className="pad-screen" ref={screen} data-window="">
@@ -153,6 +155,7 @@ function Pad({
         >
           {pages[at].content}
         </div>
+        <Translation of=".pad-head, .pad-page" />
       </div>
       <div
         ref={keys}
@@ -670,32 +673,19 @@ function SystemPad({ system, ...pad }: PadProps & { system: StarSystem }) {
 
 /* ── Lettering ───────────────────────────────────────────── */
 
-/**
- * Marks as you see them on the edge of a panel. They are made up, say nothing and are hidden from
- * screen readers: whatever matters is written out in words.
- */
-const MARKS = [
-  'M1 1h6v4H3v4',
-  'M1 9V1h6M4 5h3',
-  'M1 1v8h6V4',
-  'M1 1h6L1 9h6',
-  'M7 1H1v8M4 5l3 4',
-  'M1 5h6M4 1v8',
-  'M1 9l3-8 3 8',
-  'M1 1h6v8M1 5v4',
-];
-const LETTERS = 10;
-
-function Lettering({ seed }: { seed: string }) {
-  let n = [...seed].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) >>> 0, 7);
-  const picked = Array.from({ length: LETTERS }, () => {
-    n = (Math.imul(n, 1103515245) + 12345) >>> 0;
-    return MARKS[(n >>> 17) % MARKS.length];
+/** What is on the pad, in Aurebesh on the edge of its case. The pad says it in English too. */
+function Lettering({ word }: { word: string }) {
+  let x = 0;
+  const signs = [...word].map((letter) => {
+    const [width, outline] = AUREBESH[letter];
+    const at = x;
+    x += width + 45;
+    return { at, outline };
   });
   return (
-    <svg className="pad-letters" viewBox={`0 0 ${LETTERS * 11} 10`} aria-hidden="true">
-      {picked.map((d, i) => (
-        <path key={i} d={d} transform={`translate(${i * 11} 0)`} />
+    <svg className="pad-letters" viewBox={`0 0 ${x} 100`} aria-hidden="true">
+      {signs.map(({ at, outline }) => (
+        <path key={at} d={outline} transform={`translate(${at} 0)`} />
       ))}
     </svg>
   );
