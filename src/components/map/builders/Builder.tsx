@@ -22,6 +22,7 @@ import {
   shipTotalAfter,
 } from '@/utils/fleetComposition';
 import {
+  builtOn,
   canPlace,
   closeBuilder,
   finishBuilder,
@@ -42,6 +43,7 @@ import {
   TextField,
 } from '../core/fields';
 import { passFocus } from '../core/focus';
+import { useLockNote } from '../core/hooks';
 import { count } from '../core/text';
 import { shipLabel } from '../upclose/roster';
 import { TargetLines } from '../upclose/TargetLines';
@@ -64,6 +66,8 @@ interface BuilderProps<Draft> {
   changed: boolean;
   /** Someone else deleted what this builder was opened for. */
   gone: string | null;
+  /** Why what it was opened for cannot be changed just now. */
+  locked: string | null;
   onChange: (patch: Partial<Draft>, contested?: boolean) => void;
 }
 
@@ -88,6 +92,7 @@ function Frame({
   missing,
   changed,
   gone,
+  locked,
   children,
   over,
 }: {
@@ -102,12 +107,13 @@ function Frame({
   missing: string;
   changed: boolean;
   gone: string | null;
+  locked: string | null;
   children: ReactNode;
   /** What lies over the stage and the choices. */
   over?: ReactNode;
 }) {
   const dress = useDress(faction);
-  const usable = ready && !gone;
+  const usable = ready && !gone && !locked;
   return (
     <Dialog
       label={title}
@@ -143,7 +149,7 @@ function Frame({
               {gone}
             </p>
           ) : (
-            !ready && <p className="p-hint">{missing}</p>
+            (locked || !ready) && <p className="p-hint">{locked ?? missing}</p>
           )}
           <button type="button" className="p-button" onClick={() => closeBuilder(changed)}>
             Cancel
@@ -163,6 +169,7 @@ function PlanetBuilder({
   editing,
   changed,
   gone,
+  locked,
   control,
   onChange,
 }: BuilderProps<PlanetDraft> & {
@@ -204,6 +211,7 @@ function PlanetBuilder({
       missing="It needs a name first."
       changed={changed}
       gone={gone}
+      locked={locked}
     >
       {!editing && (
         <Section title="Identity">
@@ -384,6 +392,7 @@ function FleetBuilder({
   editing,
   changed,
   gone,
+  locked,
   unlisted,
   onChange,
 }: BuilderProps<FleetDraft> & {
@@ -447,6 +456,7 @@ function FleetBuilder({
       missing={draft.name.trim() ? 'Add at least one ship.' : 'It needs a name first.'}
       changed={changed}
       gone={gone}
+      locked={locked}
     >
       <Section title="Identity">
         <TextField
@@ -580,7 +590,8 @@ export default function Builder({ builder }: { builder: OpenBuilder }) {
     return useGalaxyDataStore.subscribe(followMap);
   }, []);
 
-  const props = { editing: Boolean(editing), changed, gone };
+  const locked = useLockNote(builtOn(builder));
+  const props = { editing: Boolean(editing), changed, gone, locked };
   if (builder.kind === 'planet') {
     return (
       <PlanetBuilder

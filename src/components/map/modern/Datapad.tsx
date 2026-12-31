@@ -4,7 +4,8 @@ import { ArrowLeft, Maximize2, Move, Trash2, X } from 'lucide-react';
 import type { Fleet, Planet, StarSystem } from '@/types';
 import { useRole } from '@/hooks/useRole';
 import { shipCatalog, shipName } from '@/data/shipCatalog';
-import { moveLabel, remove, startMoving, wholeSystem } from '../core/actions';
+import { moveLabel, remove, startMoving, targetOf, wholeSystem } from '../core/actions';
+import { LockNote } from '../core/LockNote';
 import {
   fleetFacts,
   planetAlert,
@@ -131,6 +132,7 @@ function Pad({
             <X aria-hidden="true" />
           </IconButton>
         </div>
+        <LockNote target={targetOf(resolved)} />
         <div className="pad-head">{head}</div>
         <div
           className="pad-page"
@@ -452,7 +454,9 @@ function FleetPad({ fleet, admin, ...pad }: PadProps & { fleet: Fleet; admin: bo
             placeholder="Unnamed"
             maxLength={30}
             editable={admin}
-            onChange={(name, contested) => name && editFleet(fleet, { name }, contested)}
+            onChange={(name, contested) =>
+              name ? editFleet(fleet, { name }, contested) : undefined
+            }
           />
           <Choice
             label="Faction"
@@ -556,7 +560,9 @@ function PlanetPad({
             placeholder="Unnamed"
             maxLength={30}
             editable={admin && Boolean(system.isCustom)}
-            onChange={(name, contested) => name && editPlanet(planet, { name }, contested)}
+            onChange={(name, contested) =>
+              name ? editPlanet(planet, { name }, contested) : undefined
+            }
           />
           <div className="mod-by">
             <p className="pad-side">

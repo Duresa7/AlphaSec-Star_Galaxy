@@ -129,8 +129,8 @@ const theirSystem = (extra: Partial<StarSystem> = {}) =>
 
 const fleet = () => data().fleets.find((f) => f.id === 'fleet-1')!;
 const system = () => data().systems.find((s) => s.id === 'sys-1')!;
-const editFleet: typeof edit = (...args) => act(() => edit(...args));
-const editPlanet: typeof editOn = (...args) => act(() => editOn(...args));
+const editFleet = (...args: Parameters<typeof edit>) => act(() => void edit(...args));
+const editPlanet = (...args: Parameters<typeof editOn>) => act(() => void editOn(...args));
 
 function show(Look: Look) {
   render(

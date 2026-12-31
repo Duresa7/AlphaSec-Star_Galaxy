@@ -6,6 +6,8 @@ import type {
   FleetDraft,
   MapLook,
   NewKind,
+  OpenBuilder,
+  PendingChange,
   Placement,
   Planet,
   PlanetDraft,
@@ -17,6 +19,7 @@ import { shipCatalog } from '@/data/shipCatalog';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
+import { handOverLater, whyLocked, type Target } from '@/store/mapLocks';
 import { addCatalogShip, fitting, shipTotal, shipTotalAfter } from '@/utils/fleetComposition';
 import { getSolePlanet } from '@/utils/places';
 import { landing, middleSpot } from '../scene/mapView';
@@ -32,6 +35,19 @@ const data = () => useGalaxyDataStore.getState();
 const ui = () => useGalaxyUIStore.getState();
 const vector = ({ x, z }: { x: number; z: number }) => new THREE.Vector3(x, 0, z);
 const newId = (kind: string) => `${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+/** The change that is being saved, or whose outcome is not known, and so locks this. */
+export const lockOf = (
+  { kind, id }: Target,
+  { pendingChanges }: { pendingChanges: PendingChange[] } = data(),
+) => pendingChanges.find((c) => c.lock && c.kind === kind && c.id === id);
+
+/** Says why something that takes more than one step cannot begin now. The store refuses the rest. */
+function isRefused(target: Target) {
+  const locked = lockOf(target);
+  if (locked) ui().notify(whyLocked(locked));
+  return Boolean(locked);
+}
 
 /* ── Moving ──────────────────────────────────────────────── */
 
@@ -185,11 +201,15 @@ export function cancelPlacing({ inSight = false } = {}) {
   if (!inSight) mentionKept(placement);
 }
 
+export const targetOf = (resolved: Resolved): { kind: MarkerKind; id: string } => ({
+  kind: resolved.kind === 'fleet' ? 'fleet' : 'system',
+  id: markerIdOf(resolved),
+});
+
 export function startMoving(resolved: Resolved) {
-  const target = resolved.kind === 'fleet' ? 'fleet' : 'system';
-  const id = markerIdOf(resolved);
+  const { kind: target, id } = targetOf(resolved);
   const item = marked(target, id);
-  if (!item) return;
+  if (!item || isRefused({ kind: target, id })) return;
   const { x, z } = item.position;
   startPlacing({
     kind: 'move',
@@ -257,6 +277,8 @@ async function addFleet(draft: FleetDraft, spot: Spot): Promise<boolean> {
 export async function setDown() {
   const { placement } = ui();
   if (!placement) return;
+  // Someone moving it can still set it down once it is saved.
+  if (placement.kind === 'move' && isRefused({ kind: placement.target, id: placement.id })) return;
   const spot = landing.point ?? middleSpot();
   ui().setPlacement(null);
   if (placement.kind === 'move') {
@@ -366,10 +388,17 @@ function follow<T extends object, E extends { start: T }>(
   return { parts, draft: { ...draft, ...news }, editing: { ...editing, start } };
 }
 
+/** The design that was finished while its planet or fleet was being saved, as it is by now. */
+let finished: OpenBuilder | null = null;
+
 /** While a builder is open, whatever was not changed in it follows the shared map. */
 export function followMap() {
-  const { builder, setBuilder } = ui();
+  const { builder } = ui();
   if (!builder?.editing) return;
+  const setBuilder = (next: OpenBuilder) => {
+    if (finished === builder) finished = next;
+    ui().setBuilder(next);
+  };
   if (builder.kind === 'planet') {
     const planet = planetNow(builder.editing);
     if (!planet) return;
@@ -407,10 +436,25 @@ export function closeBuilder(changed: boolean) {
   });
 }
 
+/** What a builder was opened for. Nothing if it makes something new. */
+export function builtOn(builder: OpenBuilder): Target | undefined {
+  if (!builder.editing) return;
+  return builder.kind === 'planet'
+    ? { kind: 'system', id: builder.editing.systemId }
+    : { kind: 'fleet', id: builder.editing.fleetId };
+}
+
 /** Closes the builder with its result: onto the map if it is new, into the map if it exists. */
 export function finishBuilder() {
   const { builder, setBuilder } = ui();
   if (!builder) return;
+  const target = builtOn(builder);
+  if (target && lockOf(target)) {
+    // It stays open until then. Whoever goes on with the design finishes it anew.
+    finished = builder;
+    handOverLater(target, () => ui().builder === finished && finishBuilder());
+    return;
+  }
   // If someone else deleted it, the builder says so and stays open with the design.
   if (builder.kind === 'planet') {
     if (!builder.editing) {
@@ -526,7 +570,7 @@ function deleted(kind: MarkerKind, id: string, name: string) {
 export function remove(resolved: Resolved) {
   if (!isCustom(resolved)) return;
   if (resolved.kind === 'fleet') {
-    void data().removeCustomFleet(resolved.fleet.id, resolved.fleet);
+    if (data().removeCustomFleet(resolved.fleet.id, resolved.fleet)) return;
     deleted('fleet', resolved.fleet.id, resolved.fleet.name);
     return;
   }
@@ -534,12 +578,12 @@ export function remove(resolved: Resolved) {
   const system = data().systems.find((s) => s.id === resolved.system.id);
   if (!system) return;
   if (isOnePlace(system)) removeSystem(system, resolved.system);
-  else askToDeleteSystem(system);
+  else if (!isRefused({ kind: 'system', id: system.id })) askToDeleteSystem(system);
 }
 
 /** `seen` is what someone had before them when they chose to delete it. */
 function removeSystem(system: StarSystem, seen: StarSystem) {
-  void data().removeCustomSystem(system.id, seen);
+  if (data().removeCustomSystem(system.id, seen)) return;
   deleted('system', system.id, placeName(system));
 }
 
@@ -563,7 +607,7 @@ function askToDeleteSystem(system: StarSystem) {
 
 /** Undoes the last change and brings back what it was about, where possible. */
 export function undo() {
-  if (!data().canUndo || data().isWriting) return;
+  if (!data().canUndo) return;
   data().undo();
   ui().dismissToast();
 }
@@ -629,16 +673,24 @@ export function forgetWork() {
   data().forgetChanges();
   clearSelection();
   useGalaxyUIStore.setState({ ...useGalaxyUIStore.getInitialState(), look });
-  useFactionStore.setState({ removalError: null });
+  useFactionStore.setState({ failure: null, checking: [] });
 }
 
 export function askToDiscard() {
   const { pendingChanges } = data();
+  // Whatever is being saved stays, even if that is over before the question is answered.
+  const staying = pendingChanges.filter((c) => c.lock);
+  const going = pendingChanges.length - staying.length;
+  if (!going) return;
+  const names = listOf(staying.map((c) => (c.kind === 'timeline' ? 'The year' : c.name)));
+  const rest = staying.length
+    ? ` ${names} ${staying.length === 1 ? 'stays as it is' : 'stay as they are'}, because it is not known yet whether the last save arrived.`
+    : '';
   ui().setQuestion({
-    title: `Discard ${count(pendingChanges.length, 'change')}?`,
-    body: 'The map goes back to the shared version. This cannot be undone.',
+    title: `Discard ${count(going, 'change')}?`,
+    body: `The map goes back to the shared version. This cannot be undone.${rest}`,
     confirm: 'Discard',
-    onConfirm: () => void data().discardAllChanges(),
+    onConfirm: () => data().discardAllChanges(staying),
   });
 }
 

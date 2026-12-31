@@ -3,6 +3,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-rou
 import type { NavigateFunction } from 'react-router';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MapLook } from '../src/types';
+import type { Answer } from './support/fakeSupabase';
 
 /*
  * What someone sees when the session cannot be renewed or the connection breaks. Everything is
@@ -31,8 +32,21 @@ vi.mock('../src/components/map/scene/MapScene', () => ({
 }));
 
 import { GalaxyRoute } from '../src/components/auth/GalaxyRoute';
-import { remove } from '../src/components/map/core/actions';
+import {
+  commitMarkerMove,
+  designPlanet,
+  finishBuilder,
+  outfitFleet,
+  previewMarkerMove,
+  remove,
+  setDown,
+  startMoving,
+  undo,
+  undoDeletion,
+} from '../src/components/map/core/actions';
+import { FactionManager } from '../src/components/map/core/FactionManager';
 import { choose } from '../src/components/map/core/selection';
+import { landing } from '../src/components/map/scene/mapView';
 import { AuthProvider } from '../src/contexts/AuthContext';
 import {
   loadCustomFleets,
@@ -887,6 +901,464 @@ describe.each(['modern', 'console'] as const)('%s: rights that are taken away', 
   });
 });
 
+/**
+ * Holds on to the next change to the map. `arrive` lets the server store it, `answer` tells this tab
+ * as well, and `lose` breaks the connection under it, after which it can still arrive.
+ */
+const holdSave = () => {
+  const held = { arrive: () => {}, answer: () => {}, lose: () => {} };
+  server.intercept = (request, answer) => {
+    if (request.method === 'GET') return answer();
+    server.intercept = null;
+    let result: Answer | undefined;
+    held.arrive = () => void (result ??= answer());
+    return new Promise((resolve, reject) => {
+      held.lose = () => reject(new TypeError('Failed to fetch'));
+      held.answer = () => {
+        held.arrive();
+        resolve(result!);
+      };
+    });
+  };
+  return held;
+};
+const save = async (ms = 100) => {
+  void data().saveAllChanges();
+  await wait(ms);
+};
+const row = (id = 'dawn') => server.tables.custom_fleets.find((f) => f.id === id);
+const press = async (name: string | RegExp) => {
+  fireEvent.click(screen.getByRole('button', { name }));
+  await wait(300);
+};
+const closeTab = () => {
+  const close = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(close);
+  return close.defaultPrevented;
+};
+const message = () => useGalaxyUIStore.getState().toast?.message;
+const openPanel = async (look: MapLook, where: Parameters<typeof choose>[0]) => {
+  act(() => choose(where, true));
+  await wait(500);
+  if (look === 'console') fireEvent.click(screen.getByRole('switch', { name: 'Edit' }));
+};
+const openName = async (look: MapLook) => {
+  await openPanel(look, { kind: 'fleet', id: 'dawn' });
+  if (look === 'modern') fireEvent.click(screen.getByRole('button', { name: /^Name: / }));
+  return screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' });
+};
+
+describe('while something is being saved', () => {
+  const dawn = { kind: 'fleet', id: 'dawn' } as const;
+  const vhalOne = { kind: 'system', id: 'vhal' } as const;
+  const COMMANDER = () => void data().updateFleetStats('dawn', { commander: 'Mine' });
+  const CLIMATE = () => void data().updatePlanetStats('vhal', 'vhal-1', { climate: 'Mine' });
+  const EVERYTHING: Array<[string, () => void]> = [
+    ['a field', () => data().updateFleetStats('dawn', { commander: 'Again' })],
+    ['its old value', () => data().updateFleetStats('dawn', { commander: 'Old' })],
+    ['the marker size', () => data().updateFleetMarkerSize('dawn', 7)],
+    ['a move', () => void commitMarkerMove('fleet', 'dawn', { x: 9, z: 9 }, { x: 1, z: 1 })],
+    ['deleting', () => remove({ kind: 'fleet', fleet: fleet()! })],
+    ['Undo', undo],
+    ['undoing a deletion', () => undoDeletion(dawn)],
+    ['giving it up', () => data().revertChange('fleet', 'dawn')],
+    ['discarding everything', () => data().discardAllChanges()],
+  ];
+
+  it.each(EVERYTHING)('%s does nothing to it', async (_, attempt) => {
+    await openMap();
+    act(COMMANDER);
+    const held = holdSave();
+    await save();
+    const before = [fleet(), data().pendingChanges];
+    act(attempt);
+    expect([fleet(), data().pendingChanges]).toEqual(before);
+    held.answer();
+    await wait(500);
+    expect(data().pendingChanges).toEqual([]);
+    expect(data().canUndo).toBe(false);
+    expect(row()?.commander).toBe('Mine');
+    expect(fleet()?.commander).toBe('Mine');
+  });
+
+  it('says why, unless what was typed is kept for later', async () => {
+    await openMap();
+    act(COMMANDER);
+    const held = holdSave();
+    await save();
+    act(() => void data().updateFleetStats('dawn', { name: 'Typed' }, false));
+    expect(message()).toBeUndefined();
+    act(() => data().updateFleetMarkerSize('dawn', 7));
+    expect(message()).toMatch(/^Saving Dawn\. You can change it again as soon as that is done/);
+    held.answer();
+    await wait(500);
+  });
+
+  it.each([
+    [
+      'a planet',
+      CLIMATE,
+      () => {
+        void data().updatePlanetStats('vhal', 'vhal-1', { climate: 'Again' });
+        data().updatePlanetShare('vhal', 'vhal-1', 'clan', 40);
+        data().renameCustomSystem('vhal', 'Again');
+        data().updateCustomSystemMarkerSize('vhal', 7);
+        void commitMarkerMove('system', 'vhal', { x: 9, z: 9 }, { x: 1, z: 1 });
+        remove({ kind: 'system', system: system()! });
+      },
+      () => system(),
+    ],
+    [
+      'the year',
+      () => void data().setCurrentYear(195),
+      () => void data().setCurrentYear(196),
+      () => data().currentYear,
+    ],
+  ])('changes nothing about %s either', async (_, change, attempts, shown) => {
+    await openMap();
+    act(change);
+    const held = holdSave();
+    await save();
+    const before = shown();
+    act(attempts);
+    expect(shown()).toEqual(before);
+    held.answer();
+    await wait(500);
+    expect(data().pendingChanges).toEqual([]);
+    expect(data().canUndo).toBe(false);
+  });
+
+  it('puts a marker back that was being dragged when it began', async () => {
+    await openMap();
+    act(COMMANDER);
+    act(() => previewMarkerMove('fleet', 'dawn', { x: 5, z: 5 }));
+    const held = holdSave();
+    await save();
+    act(() => previewMarkerMove('fleet', 'dawn', { x: 6, z: 6 }));
+    act(() => void commitMarkerMove('fleet', 'dawn', { x: 7, z: 7 }, { x: 1, z: 1 }));
+    expect(fleet()?.position).toMatchObject({ x: 1, z: 1 });
+    held.answer();
+    await wait(500);
+    expect(fleet()?.position).toMatchObject({ x: 1, z: 1 });
+    expect(row()).toMatchObject({ position_x: 1, position_z: 1 });
+  });
+
+  it('lets someone set down what they were moving once it is saved', async () => {
+    await openMap();
+    act(() => startMoving({ kind: 'fleet', fleet: fleet()! }));
+    act(COMMANDER);
+    const held = holdSave();
+    await save();
+    landing.point = { x: 4, z: 4 };
+    await act(() => setDown());
+    expect(useGalaxyUIStore.getState().placement).toMatchObject({ kind: 'move', id: 'dawn' });
+    held.answer();
+    await wait(500);
+    await act(() => setDown());
+    expect(fleet()?.position).toMatchObject({ x: 4, z: 4 });
+    expect(data().pendingChanges).toMatchObject([{ fields: ['position'] }]);
+  });
+
+  it('leaves everything else to be changed, undone, saved and given up', async () => {
+    await openMap();
+    act(COMMANDER);
+    const held = holdSave();
+    await save();
+    act(() => void data().updateFleetStats('dusk', { commander: 'First' }));
+    act(() => undo());
+    expect(fleet('dusk')?.commander).toBe('Old');
+    act(() => void data().updateFleetStats('dusk', { commander: 'Second' }));
+    await save(500);
+    expect(row('dusk')?.commander).toBe('Second');
+    act(CLIMATE);
+    act(() => data().discardAllChanges());
+    expect(data().pendingChanges).toMatchObject([{ id: 'dawn', lock: 'saving' }]);
+    held.answer();
+    await wait(500);
+    expect(data().pendingChanges).toEqual([]);
+    expect(row()?.commander).toBe('Mine');
+  });
+
+  it('takes back one step at a time afterwards', async () => {
+    await openMap();
+    act(COMMANDER);
+    const held = holdSave();
+    await save();
+    act(() => void data().updateFleetStats('dawn', { name: 'Too early' }));
+    held.answer();
+    await wait(500);
+    act(() => void data().updateFleetStats('dawn', { commander: 'Keep this' }));
+    await wait(1000);
+    act(() => remove({ kind: 'fleet', fleet: fleet()! }));
+    act(() => undoDeletion(dawn));
+    expect(fleet()).toMatchObject({ name: 'Dawn', commander: 'Keep this' });
+    act(() => void data().updateFleetStats('dawn', { name: 'Undo this' }));
+    act(() => undo());
+    expect(fleet()).toMatchObject({ name: 'Dawn', commander: 'Keep this' });
+  });
+
+  it('warns before the tab is closed, until the outcome is known', async () => {
+    await openMap();
+    act(() => void data().updateFleetStats('dawn', { shipCount: 89 }));
+    const held = holdSave();
+    await save();
+    act(() => void data().updateFleetStats('dawn', { shipCount: 12 }));
+    expect(closeTab()).toBe(true);
+    held.lose();
+    server.live = false;
+    server.drop();
+    await wait(1000);
+    expect(data().pendingChanges).toMatchObject([{ lock: 'checking' }]);
+    expect(closeTab()).toBe(true);
+    held.arrive();
+    await wait(6000);
+    expect(data().pendingChanges).toEqual([]);
+    expect(closeTab()).toBe(false);
+  });
+
+  it('says nothing about a save that takes no longer than usual', async () => {
+    await openMap();
+    await openPanel('modern', dawn);
+    act(COMMANDER);
+    const held = holdSave();
+    await save(500);
+    expect(page()).not.toMatch(/You can change it again/);
+    await wait(200);
+    expect(page()).toMatch(/Saving Dawn\. You can change it again/);
+    held.answer();
+    await wait(300);
+    expect(page()).not.toMatch(/You can change it again/);
+  });
+
+  describe.each(['modern', 'console'] as const)('%s', (look) => {
+    it('keeps what is being typed, and hands it over when that is done', async () => {
+      await openMap(look);
+      act(COMMANDER);
+      const field = await openName(look);
+      field.focus();
+      fireEvent.change(field, { target: { value: 'Half' } });
+      const held = holdSave();
+      await save(1500);
+      expect(document.activeElement).toBe(field);
+      fireEvent.change(field, { target: { value: 'Half a name' } });
+      await wait(1500);
+      expect(field.value).toBe('Half a name');
+      fireEvent.blur(field);
+      await wait(100);
+      expect(page() + field.value).toContain('Half a name');
+      expect(data().pendingChanges.map((c) => c.fields)).toEqual([['commander']]);
+      held.answer();
+      await wait(500);
+      expect(row()).toMatchObject({ name: 'Dawn', commander: 'Mine' });
+      expect(data().pendingChanges.map((c) => c.fields)).toEqual([['name']]);
+      expect(data().conflicts).toEqual([]);
+      expect(fleet()?.name).toBe('Half a name');
+      act(() => undo());
+      expect(fleet()).toMatchObject({ name: 'Dawn', commander: 'Mine' });
+    });
+
+    it('keeps it when its field has gone in the meantime', async () => {
+      await openMap(look);
+      act(COMMANDER);
+      const field = await openName(look);
+      fireEvent.change(field, { target: { value: 'Typed' } });
+      const held = holdSave();
+      await save(1000);
+      fireEvent.blur(field);
+      act(() => choose({ kind: 'system', id: 'vhal' }));
+      await wait(1000);
+      held.answer();
+      await wait(500);
+      expect(data().pendingChanges.map((c) => c.fields)).toEqual([['name']]);
+      expect(fleet()?.name).toBe('Typed');
+    });
+
+    it('lets go of it when Escape is pressed instead', async () => {
+      await openMap(look);
+      act(COMMANDER);
+      const field = await openName(look);
+      fireEvent.change(field, { target: { value: 'Typed' } });
+      const held = holdSave();
+      await save(1000);
+      fireEvent.keyDown(field, { key: 'Escape' });
+      held.answer();
+      await wait(500);
+      expect(data().pendingChanges).toEqual([]);
+      expect(fleet()?.name).toBe('Dawn');
+    });
+  });
+
+  it('asks about what was typed if someone else changed the same in the meantime', async () => {
+    await openMap();
+    act(COMMANDER);
+    const field = await openName('modern');
+    fireEvent.change(field, { target: { value: 'Typed' } });
+    const held = holdSave();
+    await save(1000);
+    fireEvent.blur(field);
+    held.answer();
+    // Both live messages come before the answer is dealt with, or right after it.
+    server.edit('custom_fleets', 'dawn', { name: 'Theirs' });
+    await wait(500);
+    expect(data().conflicts).toMatchObject([{ id: 'dawn', deleted: false }]);
+    expect(fleet()?.name).toBe('Typed');
+  });
+
+  it('keeps a point of interest that was added meanwhile', async () => {
+    await openMap('console');
+    act(CLIMATE);
+    await openPanel('console', vhalOne);
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Points of interest' });
+    const held = holdSave();
+    await save(500);
+    fireEvent.change(field, { target: { value: 'Old gate, Tower' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(field.value).toBe('Old gate, Tower');
+    held.answer();
+    await wait(500);
+    expect(field.value).toBe('');
+    expect(system()?.planets[0].notable).toEqual(['Old gate', 'Tower']);
+    expect(data().pendingChanges.map((c) => c.fields)).toEqual([['notable']]);
+  });
+
+  it.each(['fleet', 'planet'] as const)('finishes a %s in its builder afterwards', async (kind) => {
+    await openMap();
+    act(kind === 'fleet' ? COMMANDER : CLIMATE);
+    act(() => (kind === 'fleet' ? outfitFleet(fleet()!) : designPlanet(system()!.planets[0])));
+    const held = holdSave();
+    await save(200);
+    const { builder, setBuilder } = useGalaxyUIStore.getState();
+    act(() => {
+      if (builder?.kind === 'fleet') {
+        setBuilder({ ...builder, draft: { ...builder.draft, faction: 'sith_empire' } });
+      } else if (builder?.kind === 'planet') {
+        const appearance = { ...builder.draft.appearance, rings: 0.9 };
+        setBuilder({ ...builder, draft: { ...builder.draft, appearance } });
+      }
+    });
+    act(() => finishBuilder());
+    expect(useGalaxyUIStore.getState().builder).not.toBeNull();
+    await wait(1000);
+    expect(page()).toMatch(/You can change it again as soon as that is done/);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /^Use this/ }).disabled).toBe(
+      true,
+    );
+    held.answer();
+    await wait(500);
+    expect(useGalaxyUIStore.getState().builder).toBeNull();
+    if (kind === 'fleet')
+      expect(fleet()).toMatchObject({ faction: 'sith_empire', commander: 'Mine' });
+    else
+      expect(system()?.planets[0]).toMatchObject({ climate: 'Mine', appearance: { rings: 0.9 } });
+    expect(data().pendingChanges).toHaveLength(1);
+    expect(data().conflicts).toEqual([]);
+  });
+
+  it('applies nothing from a builder that was closed instead', async () => {
+    await openMap();
+    act(COMMANDER);
+    act(() => outfitFleet(fleet()!));
+    const held = holdSave();
+    await save(200);
+    act(() => finishBuilder());
+    act(() => useGalaxyUIStore.getState().setBuilder(null));
+    held.answer();
+    await wait(500);
+    expect(data().pendingChanges).toEqual([]);
+  });
+
+  it('stops waiting for an answer that never comes, and holds up nothing else', async () => {
+    await openMap();
+    await wait(15_000);
+    act(COMMANDER);
+    holdSave();
+    await save(14_000);
+    expect(data().pendingChanges).toMatchObject([{ id: 'dawn', lock: 'saving' }]);
+    act(() => void data().updateFleetStats('dusk', { commander: 'Second' }));
+    await save(500);
+    expect(row('dusk')?.commander).toBe('Second');
+    expect(data().pendingChanges).toMatchObject([{ id: 'dawn' }]);
+    await wait(8000);
+    // It was looked for, and it had not arrived.
+    expect(data().pendingChanges).toMatchObject([{ id: 'dawn', fields: ['commander'] }]);
+    expect(data().pendingChanges[0].lock).toBeUndefined();
+    expect(page()).toMatch(/Could not save Dawn/);
+    await save(500);
+    expect(data().pendingChanges).toEqual([]);
+    expect(row()?.commander).toBe('Mine');
+  });
+
+  it('sends many changes side by side, so that one without an answer does not hold up the rest', async () => {
+    const ids = Array.from({ length: 20 }, (_, n) => `f${n}`);
+    server.tables.custom_fleets = ids.map((id) => FLEET(id, id));
+    await openMap();
+    act(() => ids.forEach((id) => void data().updateFleetStats(id, { commander: 'Mine' })));
+    holdSave();
+    await save(1000);
+    expect(data().pendingChanges).toHaveLength(1);
+    expect(server.tables.custom_fleets.filter((f) => f.commander === 'Mine')).toHaveLength(19);
+  });
+});
+
+describe('a page that is out of date', () => {
+  const outdated = () => {
+    server.intercept = (request, answer) =>
+      request.method === 'GET'
+        ? answer()
+        : {
+            status: 400,
+            body: {
+              code: 'P0001',
+              message: 'This page is out of date. Reload it to change the map.',
+            },
+          };
+  };
+
+  it('says so in words, and keeps the work', async () => {
+    await openMap();
+    act(() => void data().updateFleetStats('dawn', { commander: 'Mine' }));
+    outdated();
+    await save(500);
+    expect(page()).toMatch(/This page is out of date\. Reload it to change the map\./);
+    expect(page()).not.toMatch(/P0001/);
+    expect(data().pendingChanges).toMatchObject([{ id: 'dawn', fields: ['commander'] }]);
+    expect(fleet()?.commander).toBe('Mine');
+    expect(data().canUndo).toBe(true);
+  });
+
+  it('says so for a faction too', async () => {
+    await openMap();
+    outdated();
+    let shared: boolean | undefined;
+    void useFactionStore
+      .getState()
+      .updateFaction('clan', { label: 'Mine' })
+      .then((done) => (shared = done));
+    await wait(500);
+    expect(shared).toBe(false);
+    expect(useFactionStore.getState().failure).toMatch(/This page is out of date/);
+    expect(useFactionStore.getState().getFactionById('clan')?.label).toBe('Clan');
+  });
+});
+
+it('names both numbers when two people give the same ship another one', async () => {
+  const ship = { catalogId: 'valor-cruiser', name: 'Valor-class Cruiser', shipClass: 'Cruiser' };
+  Object.assign(server.tables.custom_fleets[0], {
+    composition: [{ ...ship, quantity: 10 }],
+    ship_count: 10,
+  });
+  await openMap();
+  await wait(15_000);
+  const [mine] = fleet()!.composition!;
+  act(() => void data().updateFleetStats('dawn', { composition: [{ ...mine, quantity: 13 }] }));
+  server.edit('custom_fleets', 'dawn', {
+    composition: [{ ...ship, quantity: 20 }],
+    ship_count: 20,
+  });
+  await wait(500);
+  expect(page()).toMatch(/13 Valor-class Cruiser instead of 20/);
+});
+
 describe('when the answer to a save gets lost', () => {
   let attempt = 0;
   /** The server stores the next change, but nobody hears back. */
@@ -911,256 +1383,356 @@ describe('when the answer to a save gets lost', () => {
       throw new TypeError('Failed to fetch');
     };
   };
-  const save = async () => {
-    void data().saveAllChanges();
-    await wait(500);
-  };
+  const undoButton = () => screen.queryByRole('button', { name: 'Undo the last change' });
+  const CHECKING = /Checking whether your last save of .* arrived\. You can change it again/;
 
-  it.each([
-    ['fleet', () => data().updateFleetStats('dawn', { commander: 'Mine' })],
+  /** Makes a change whose save gets no answer, while this tab hears of nothing. */
+  const start = async (change: () => void, arrives = true) => {
+    await openMap();
+    await wait(15_000);
+    act(change);
+    goOffline(arrives);
+    await save(500);
+    expect(data().pendingChanges).toMatchObject([{ lock: 'checking' }]);
+    expect(page()).toMatch(CHECKING);
+  };
+  const place = () => void data().addCustomFleet({ ...fleet()!, id: 'new', name: 'New' });
+  const CHANGES: Array<[string, () => void]> = [
+    ['a fleet', () => void data().updateFleetStats('dawn', { commander: 'Mine' })],
     [
-      'planet',
-      () => data().updatePlanetStats('vhal', 'vhal-1', { description: 'Mine', climate: 'Cold' }),
+      'a planet',
+      () =>
+        void data().updatePlanetStats('vhal', 'vhal-1', { description: 'Mine', climate: 'Cold' }),
     ],
-    ['year', () => data().setCurrentYear(195)],
-    ['deletion', () => void data().removeCustomFleet('dawn')],
-  ])('recognises its own change to a %s when it comes back', async (_, change) => {
+    ['the year', () => void data().setCurrentYear(195)],
+    ['a deletion', () => void data().removeCustomFleet('dawn')],
+  ];
+
+  it.each(CHANGES)('recognises its own change to %s when it comes back', async (_, change) => {
     await openMap();
     act(change);
     loseAnswer();
-    await save();
-    await wait(1000);
+    await save(1000);
     expect(data().conflicts).toEqual([]);
     expect(data().pendingChanges).toEqual([]);
     expect(data().writeError).toBeNull();
   });
 
-  it.each([
-    ['fleet', () => data().updateFleetStats('dawn', { commander: 'Mine' })],
-    ['year', () => data().setCurrentYear(195)],
-  ])('recognises it when it only looks for it on the next try (%s)', async (_, change) => {
-    await openMap();
-    await wait(15_000);
-    act(change);
-    goOffline();
-    await save();
-    expect(data().pendingChanges).toHaveLength(1);
-    expect(page()).toMatch(/Check your connection/);
+  it.each([...CHANGES, ['something new', place] as [string, () => void]])(
+    'finds out by itself that %s was saved',
+    async (_, change) => {
+      await start(change);
+      server.intercept = null;
+      await wait(11_000);
+      expect(data().pendingChanges).toEqual([]);
+      expect(data().conflicts).toEqual([]);
+      expect(data().canUndo).toBe(false);
+      expect(page()).not.toMatch(CHECKING);
+      expect(closeTab()).toBe(false);
+    },
+  );
+
+  it.each(CHANGES)(
+    'finds out by itself that %s was not, and opens it as it was',
+    async (_, change) => {
+      await start(change, false);
+      const [{ lock: _lock, ...before }] = data().pendingChanges;
+      expect(undoButton()).toBeNull();
+      server.intercept = null;
+      await wait(11_000);
+      expect(page()).not.toMatch(CHECKING);
+      expect(page()).toMatch(/Could not save/);
+      expect(data().pendingChanges).toEqual([before]);
+      fireEvent.click(undoButton()!);
+      expect(data().pendingChanges).toEqual([]);
+      expect(data().canUndo).toBe(false);
+    },
+  );
+
+  it('keeps every step of the change it was not', async () => {
+    await start(() => {
+      void data().updateFleetStats('dawn', { commander: 'Mine' });
+      void data().updateFleetStats('dawn', { shipCount: 40 });
+    }, false);
     server.intercept = null;
-    await save();
-    expect(data().conflicts).toEqual([]);
+    await wait(11_000);
+    act(() => undo());
+    expect(fleet()).toMatchObject({ commander: 'Mine', shipCount: 12 });
+    act(() => undo());
+    expect(fleet()).toMatchObject({ commander: 'Old', shipCount: 12 });
+  });
+
+  it('does not wait for the next look when Save is pressed', async () => {
+    await start(CHANGES[0][1]);
+    server.intercept = null;
+    await wait(200);
+    expect(data().pendingChanges).toHaveLength(1);
+    await save(500);
     expect(data().pendingChanges).toEqual([]);
   });
 
-  it('keeps what was typed after it', async () => {
-    await openMap();
-    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
-    loseAnswer();
-    void data().saveAllChanges();
-    act(() => data().updateFleetStats('dawn', { name: 'Later' }));
-    await wait(1000);
+  it('changes nothing until it is known, and then what others did is there too', async () => {
+    await start(() => void data().updateFleetStats('dawn', { shipCount: 89 }));
+    act(() => {
+      void data().updateFleetStats('dawn', { shipCount: 12 });
+      undo();
+      undoDeletion({ kind: 'fleet', id: 'dawn' });
+      data().revertChange('fleet', 'dawn');
+      data().discardAllChanges();
+      remove({ kind: 'fleet', fleet: fleet()! });
+    });
+    expect(message()).toMatch(CHECKING);
+    expect(fleet()?.shipCount).toBe(89);
+    expect(data().pendingChanges).toHaveLength(1);
+    server.edit('custom_fleets', 'dawn', { name: 'Ben renamed' });
+    server.intercept = null;
+    await wait(11_000);
     expect(data().conflicts).toEqual([]);
-    expect(data().pendingChanges.map((c) => c.fields)).toEqual([['name']]);
-    expect(fleet()).toMatchObject({ commander: 'Mine', name: 'Later' });
+    expect(data().pendingChanges).toEqual([]);
+    expect(fleet()).toMatchObject({ name: 'Ben renamed', shipCount: 89 });
+    // Now it can be changed, and nobody has to be asked about it.
+    act(() => void data().updateFleetStats('dawn', { shipCount: 12 }));
+    await save(500);
+    expect(data().pendingChanges).toEqual([]);
+    expect(row()).toMatchObject({ name: 'Ben renamed', ship_count: 12 });
+  });
+
+  it('looks once at a time and not for long, and saves everything else meanwhile', async () => {
+    await start(CHANGES[0][1]);
+    let looking = 0;
+    let most = 0;
+    let looks = 0;
+    server.intercept = (request, answer) => {
+      if (request.method !== 'GET' || request.params.get('id') !== 'eq.dawn') return answer();
+      looks++;
+      most = Math.max(most, ++looking);
+      // It never answers. The test ends it when the look has to be over.
+      setTimeout(() => looking--, 10_100);
+      return new Promise(() => {});
+    };
+    await wait(20_000);
+    act(() => void data().updateFleetStats('dusk', { commander: 'First' }));
+    act(() => undo());
+    act(() => void data().updateFleetStats('dusk', { commander: 'Second' }));
+    await save(500);
+    expect(row('dusk')?.commander).toBe('Second');
+    act(() => void data().updateFleetStats('dusk', { commander: 'Third' }));
+    act(() => data().discardAllChanges());
+    expect(fleet('dusk')?.commander).toBe('Second');
+    await wait(60_000);
+    expect(looks).toBeGreaterThan(4);
+    expect(most).toBeLessThanOrEqual(1);
+    expect(data().pendingChanges).toMatchObject([{ id: 'dawn', lock: 'checking' }]);
+    server.intercept = null;
+    await wait(16_000);
+    expect(data().pendingChanges).toEqual([]);
+  });
+
+  it('says what stays when the rest is discarded', async () => {
+    await start(CHANGES[0][1]);
+    act(() => void data().updateFleetStats('dusk', { commander: 'Mine' }));
+    await press('Discard');
+    expect(page()).toMatch(/Discard 1 change\?/);
+    expect(page()).toMatch(/Dawn stays as it is, because it is not known yet/);
+    // It is known by the time the answer comes, and it stays all the same.
+    server.tables.custom_fleets[0].commander = 'Old';
+    server.tables.custom_fleets[0].updated_at = data().fleets[0].stored?.updatedAt;
+    server.intercept = null;
+    await wait(11_000);
+    expect(data().pendingChanges.map((c) => c.lock)).toEqual([undefined, undefined]);
+    act(() => useGalaxyUIStore.getState().question!.onConfirm());
+    expect(data().pendingChanges).toMatchObject([{ id: 'dawn', fields: ['commander'] }]);
+    expect(fleet('dusk')?.commander).toBe('Old');
   });
 
   it('still asks when someone else changed it after that', async () => {
     await openMap();
-    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+    act(() => void data().updateFleetStats('dawn', { commander: 'Mine' }));
     server.intercept = (request) => {
       if (request.method === 'GET') throw new TypeError('Failed to fetch');
       server.intercept = null;
       server.edit('custom_fleets', 'dawn', { commander: 'Theirs' });
       throw new TypeError('Failed to fetch');
     };
-    await save();
-    await wait(1000);
+    await save(1000);
     expect(data().conflicts).toHaveLength(1);
     expect(data().pendingChanges).toHaveLength(1);
   });
 
-  /** A new fleet whose first save got no answer, while this tab hears of nothing. */
-  const placeUnanswered = async (arrives = true) => {
-    await openMap();
-    await wait(15_000);
-    act(() => void data().addCustomFleet({ ...fleet()!, id: 'new', name: 'New' }));
-    goOffline(arrives);
-    await save();
-    expect(server.tables.custom_fleets).toHaveLength(arrives ? 3 : 2);
-  };
-  const press = async (name: string) => {
-    fireEvent.click(screen.getByRole('button', { name }));
+  it('opening the map again tells as well', async () => {
+    await start(() => void data().updateFleetStats('dawn', { name: 'Dawn Two' }));
+    await visit('/');
+    server.intercept = null;
+    await visit('/map');
     await wait(500);
-  };
+    expect(data().pendingChanges).toEqual([]);
+    expect(fleet()?.name).toBe('Dawn Two');
+  });
 
   // Nothing tells these two apart for certain, so the person who placed it is asked.
   it.each([
     ['was deleted since', true, 'Leave it out', 2],
     ['never arrived', false, 'Place it again', 3],
   ])('asks before it sends something new again that %s', async (_, arrives, answer, left) => {
-    await placeUnanswered(arrives);
+    await start(place, arrives);
     if (arrives) server.remove('custom_fleets', 'new');
     server.intercept = null;
-    await save();
+    await save(500);
     expect(page()).toContain('New may have been saved already');
     expect(server.tables.custom_fleets).toHaveLength(2);
     await press(answer);
-    await save();
+    await save(500);
     expect(server.tables.custom_fleets).toHaveLength(left);
     expect(data().fleets).toHaveLength(left);
     expect(data().conflicts).toEqual([]);
     expect(data().pendingChanges).toEqual([]);
   });
 
-  it.each([true, false])(
-    'deletes something new for good, whether or not it had arrived (%s)',
-    async (arrives) => {
-      await placeUnanswered(arrives);
-      act(() => remove({ kind: 'fleet', fleet: fleet('new')! }));
-      expect(fleet('new')).toBeUndefined();
-      expect(data().pendingChanges).toMatchObject([{ id: 'new', change: 'deleted' }]);
-      server.intercept = null;
-      await save();
-      expect(server.tables.custom_fleets).toHaveLength(2);
-      expect(data().conflicts).toEqual([]);
-      expect(data().pendingChanges).toEqual([]);
-    },
-  );
+  it('takes over what someone changed on a new fleet since', async () => {
+    await start(place);
+    server.edit('custom_fleets', 'new', { name: 'Theirs' });
+    server.intercept = null;
+    await wait(11_000);
+    expect(data().pendingChanges).toEqual([]);
+    expect(data().conflicts).toEqual([]);
+    expect(fleet('new')?.name).toBe('Theirs');
+  });
 
-  describe('and nothing else gets through either', () => {
-    const stored = (id = 'dawn') => server.tables.custom_fleets.find((f) => f.id === id);
-    const undoButton = () => screen.queryByRole('button', { name: 'Undo the last change' });
-    const WAITS = /not known yet whether the last save of D.* arrived.*cannot be undone/;
-    const start = async (change: () => void, arrives = true) => {
+  describe('and it only arrives after someone looked for it', () => {
+    const ships = (shipCount: number) => void data().updateFleetStats('dawn', { shipCount });
+    /** The save is on its way for so long that a look finds the old version, and it opens again. */
+    const startLate = async (change: () => void) => {
       await openMap();
       await wait(15_000);
       act(change);
-      goOffline(arrives);
+      const held = holdSave();
       await save();
-      expect(data().pendingChanges).toMatchObject([{ unanswered: true }]);
+      held.lose();
+      await wait(6000);
+      expect(data().pendingChanges).toHaveLength(1);
+      expect(data().pendingChanges[0].lock).toBeUndefined();
+      return held;
     };
-    const rename = () => data().updateFleetStats('dawn', { name: 'Dawn Two' });
-    const CHANGES: Array<[string, () => void]> = [
-      ['a deletion', () => void data().removeCustomFleet('dawn')],
-      ['a new commander', () => data().updateFleetStats('dawn', { commander: 'Mine' })],
-    ];
 
-    it.each(CHANGES)('nothing takes back %s that may have arrived', async (_, change) => {
-      await start(change);
-      const shown = fleet()?.commander;
-      expect(page()).toMatch(WAITS);
-      expect(undoButton()).toBeNull();
-      act(() => {
-        data().undo();
-        data().undoDeletion({ kind: 'fleet', id: 'dawn' });
-        data().revertChange('fleet', 'dawn');
-        void data().discardAllChanges();
-      });
-      expect(fleet()?.commander).toBe(shown);
-      expect(data().pendingChanges).toHaveLength(1);
-      // The connection is back, and the tab finds out by itself.
-      server.intercept = null;
-      await wait(11_000);
-      expect(data().pendingChanges).toEqual([]);
-      expect(fleet()?.commander).toBe(stored()?.commander);
-      expect(page()).not.toMatch(WAITS);
-    });
-
-    it.each(CHANGES)('%s that never arrived can be taken back afterwards', async (_, change) => {
-      await start(change, false);
-      server.intercept = null;
-      await wait(11_000);
-      expect(page()).not.toMatch(WAITS);
-      expect(data().pendingChanges).toHaveLength(1);
-      fireEvent.click(undoButton()!);
-      expect(data().pendingChanges).toEqual([]);
-      expect(fleet()?.commander).toBe('Old');
-      expect(stored()?.commander).toBe('Old');
-    });
-
-    it('a correction afterwards is saved, however often looking for it fails', async () => {
-      await start(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
-      act(() => data().updateFleetStats('dawn', { commander: 'Old' }));
-      // The correction itself can be taken back.
-      act(() => data().undo());
-      expect(fleet()?.commander).toBe('Mine');
-      act(() => data().updateFleetStats('dawn', { commander: 'Old' }));
-      for (let n = 0; n < 3; n++) {
-        await save();
-        // The client tries a read again by itself for a while.
-        await wait(20_000);
-        expect(data().pendingChanges).toMatchObject([{ id: 'dawn', unanswered: true }]);
-        expect(page()).toMatch(WAITS);
-      }
-      server.intercept = null;
-      act(() => data().updateFleetStats('dusk', { commander: 'Second' }));
-      await save();
-      expect(stored('dusk')?.commander).toBe('Second');
-      expect(stored()?.commander).toBe('Old');
-      expect(data().pendingChanges).toEqual([]);
-    });
-
-    it('discarding keeps only what may have arrived', async () => {
-      await start(rename);
-      act(() => {
-        data().updateFleetStats('dawn', { commander: 'Later' });
-        data().updateFleetStats('dusk', { commander: 'Mine' });
-        void data().discardAllChanges();
-      });
-      expect(data().pendingChanges).toMatchObject([{ id: 'dawn', fields: ['name'] }]);
-      expect(fleet('dusk')?.commander).toBe('Old');
-    });
-
-    it('a new fleet does not come back after it was taken away', async () => {
-      await placeUnanswered();
-      act(() => data().undo());
-      expect(fleet('new')).toBeDefined();
-      server.intercept = null;
-      await wait(11_000);
-      expect(data().pendingChanges).toEqual([]);
-      expect(fleet('new')).toBeDefined();
-      expect(stored('new')).toBeDefined();
-    });
-
-    it('taking away a new fleet that someone changed since is a question', async () => {
-      await placeUnanswered();
-      act(() => void data().removeCustomFleet('new'));
-      // Someone who saw it on the shared map gives it a name, and this tab does not hear of it.
-      const { tell } = server;
-      server.tell = () => {};
-      server.edit('custom_fleets', 'new', { name: 'Theirs' });
-      server.tell = tell;
-      server.intercept = null;
-      await wait(11_000);
-      expect(data().pendingChanges).toMatchObject([{ id: 'new', change: 'deleted' }]);
-      expect(data().conflicts).toMatchObject([{ id: 'new', deleted: false }]);
-      act(() => data().resolveConflict(data().conflicts[0], 'local'));
-      await save();
-      expect(stored('new')).toBeUndefined();
-      expect(fleet('new')).toBeUndefined();
-      expect(data().pendingChanges).toEqual([]);
-    });
-
-    it('later work on a new fleet joins what someone changed on it since', async () => {
-      await placeUnanswered();
-      act(() => data().updateFleetStats('new', { commander: 'Mine' }));
-      server.edit('custom_fleets', 'new', { name: 'Theirs' });
-      server.intercept = null;
-      await wait(11_000);
-      act(() => data().resolveConflict(data().conflicts[0], 'local'));
-      await save();
-      expect(stored('new')).toMatchObject({ name: 'Theirs', commander: 'Mine' });
-      expect(data().pendingChanges).toEqual([]);
-    });
-
-    it('opening the map again tells as well', async () => {
-      await start(rename);
-      await visit('/');
-      server.intercept = null;
-      await visit('/map');
+    it.each(CHANGES)('%s that was left alone is simply saved', async (_, change) => {
+      const held = await startLate(change);
+      held.arrive();
       await wait(500);
       expect(data().pendingChanges).toEqual([]);
-      expect(fleet()?.name).toBe('Dawn Two');
+      expect(data().conflicts).toEqual([]);
+      expect(data().canUndo).toBe(false);
+    });
+
+    it('a correction made too early is refused, not silently replaced later', async () => {
+      await openMap();
+      await wait(15_000);
+      act(() => ships(89));
+      const held = holdSave();
+      await save();
+      held.lose();
+      await wait(100);
+      act(() => ships(12));
+      expect(message()).toMatch(/last save of Dawn arrived/);
+      expect(fleet()?.shipCount).toBe(89);
+      expect(closeTab()).toBe(true);
+      await wait(6000);
+      act(() => ships(40));
+      held.arrive();
+      await wait(500);
+      expect(fleet()?.shipCount).toBe(40);
+      expect(data().conflicts).toMatchObject([{ id: 'dawn' }]);
+    });
+
+    it('it shows up even if it was undone', async () => {
+      const held = await startLate(() => ships(89));
+      act(() => undo());
+      expect(fleet()?.shipCount).toBe(12);
+      held.arrive();
+      await wait(500);
+      expect(fleet()?.shipCount).toBe(89);
+      expect(row()?.ship_count).toBe(89);
+      expect(data().pendingChanges).toEqual([]);
+    });
+
+    it.each([
+      ['Keep mine', 42],
+      ['Use theirs', 89],
+    ])('it is a question if something else was chosen since (%s)', async (answer, left) => {
+      const held = await startLate(() => ships(89));
+      act(() => ships(42));
+      held.arrive();
+      await wait(500);
+      expect(fleet()?.shipCount).toBe(42);
+      expect(data().conflicts).toMatchObject([{ id: 'dawn', deleted: false }]);
+      expect(page()).toMatch(/42 .* instead of 89/);
+      await press(answer);
+      await save(500);
+      expect(row()?.ship_count).toBe(left);
+      expect(fleet()?.shipCount).toBe(left);
+      expect(data().pendingChanges).toEqual([]);
+    });
+
+    it.each([true, false])(
+      'it never replaces what was saved since (chosen anew: %s)',
+      async (anew) => {
+        const held = await startLate(() => ships(89));
+        if (anew) act(() => ships(42));
+        await save(500);
+        expect(data().pendingChanges).toEqual([]);
+        const saved = structuredClone(row());
+        held.arrive();
+        await wait(500);
+        expect(row()).toEqual(saved);
+        expect(fleet()?.shipCount).toBe(anew ? 42 : 89);
+      },
+    );
+
+    it('a deletion that was taken back still happens, in sight', async () => {
+      const held = await startLate(() => void data().removeCustomFleet('dawn'));
+      act(() => undo());
+      expect(fleet()).toBeDefined();
+      held.arrive();
+      await wait(500);
+      expect(fleet()).toBeUndefined();
+    });
+
+    it('a deletion does not take what was saved since', async () => {
+      const held = await startLate(() => void data().removeCustomFleet('dawn'));
+      act(() => undo());
+      act(() => ships(42));
+      await save(500);
+      held.arrive();
+      await wait(500);
+      expect(fleet()?.shipCount).toBe(42);
+      expect(row()?.ship_count).toBe(42);
+    });
+
+    it.each([
+      ['Place it again', 'left alone', 1],
+      ['Leave it out', 'left out', 1],
+    ])('something new shows up once, also if it was %s', async (answer, _, times) => {
+      const held = await startLate(place);
+      await press(answer);
+      held.arrive();
+      await wait(500);
+      expect(server.tables.custom_fleets.filter((f) => f.id === 'new')).toHaveLength(times);
+      expect(fleet('new')).toBeDefined();
+      expect(data().pendingChanges).toEqual([]);
+      expect(data().conflicts).toEqual([]);
+    });
+
+    it('something new that was changed since is a question', async () => {
+      const held = await startLate(place);
+      await press('Place it again');
+      act(() => void data().updateFleetStats('new', { commander: 'Later' }));
+      held.arrive();
+      await wait(500);
+      expect(data().conflicts).toMatchObject([{ id: 'new', deleted: false }]);
+      expect(fleet('new')?.commander).toBe('Later');
+      await press('Keep mine');
+      await save(500);
+      expect(row('new')?.commander).toBe('Later');
+      expect(server.tables.custom_fleets).toHaveLength(3);
     });
   });
 
@@ -1181,16 +1753,15 @@ describe('when the answer to a save gets lost', () => {
           .getState()
           .createFaction({ id, label: name, ...colors })
           .then((done) => (shared = done));
-        await wait(20_000);
+        await wait(100);
+        held.lose();
+        await wait(6000);
         return shared;
       };
-      server.intercept = (request, answer) => {
-        if (request.table !== 'custom_factions') return answer();
-        if (request.method === 'POST') answer();
-        throw new TypeError('Failed to fetch');
-      };
+      const held = holdSave();
       expect(await share('New')).toBe(false);
-      server.intercept = null;
+      // Only now does it arrive.
+      held.arrive();
       server.edit('custom_factions', id, theirs);
       await wait(1000);
       expect(await share(label)).toBe(works);
@@ -1200,29 +1771,82 @@ describe('when the answer to a save gets lost', () => {
     },
   );
 
-  it('remembers that something new was deleted while it was being saved', async () => {
-    await openMap();
-    await wait(15_000);
-    act(() => void data().addCustomFleet({ ...fleet()!, id: 'new', name: 'New' }));
-    let finish = () => {};
-    server.intercept = (request, answer) => {
-      if (request.method !== 'POST' || request.table !== 'custom_fleets') return answer();
-      server.intercept = null;
-      const result = answer();
-      return new Promise((resolve) => (finish = () => resolve(result)));
+  describe('about a faction', () => {
+    const clan = () => useFactionStore.getState().getFactionById('clan');
+    const stored = () => server.tables.custom_factions.find((f) => f.id === 'clan');
+    const openForm = async () => {
+      await openMap();
+      act(() => useGalaxyUIStore.getState().setFactionForms({ open: 'clan' }));
+      render(<FactionManager />);
+      return screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' });
     };
-    await save();
-    expect(data().isWriting).toBe(true);
-    // The live message about it came first.
-    expect(data().versions('fleet').has('new')).toBe(true);
-    act(() => remove({ kind: 'fleet', fleet: fleet('new')! }));
-    expect(fleet('new')).toBeUndefined();
-    finish();
-    await wait(500);
-    expect(fleet('new')).toBeUndefined();
-    expect(data().pendingChanges).toMatchObject([{ id: 'new', change: 'deleted' }]);
-    await save();
-    expect(server.tables.custom_fleets).toHaveLength(2);
+
+    it.each([true, false])(
+      'nobody can change it again until it is known whether that arrived (%s)',
+      async (arrives) => {
+        const field = await openForm();
+        fireEvent.change(field, { target: { value: 'Mine' } });
+        await press('Update faction');
+        goOffline(arrives);
+        await press('Share it');
+        await wait(8000);
+        expect(page()).toMatch(/Checking whether your last save of Mine arrived/);
+        expect(field.closest('fieldset')?.disabled).toBe(true);
+        let shared: boolean | undefined;
+        const { updateFaction, removeFaction } = useFactionStore.getState();
+        void updateFaction('clan', { label: 'Second' }).then((done) => (shared = done));
+        void removeFaction('clan');
+        await wait(1000);
+        expect(shared).toBe(false);
+        server.intercept = null;
+        await wait(6000);
+        expect(page()).not.toMatch(/Checking whether/);
+        expect(stored()?.label).toBe(arrives ? 'Mine' : 'Clan');
+        expect(clan()?.label).toBe(arrives ? 'Mine' : 'Clan');
+        if (arrives) return;
+        expect(field.value).toBe('Mine');
+        expect(page()).toMatch(/Could not share this/);
+        await press('Try again');
+        expect(stored()?.label).toBe('Mine');
+      },
+    );
+
+    it.each([true, false])(
+      'finds out what became of deleting it (arrived: %s)',
+      async (arrives) => {
+        server.tables.custom_fleets[0].faction = 'clan';
+        await openMap();
+        server.rpc = () => {
+          if (arrives) {
+            server.tables.custom_factions = [];
+            Object.assign(row()!, { faction: 'neutral', updated_at: server.stamp() });
+          }
+          throw new TypeError('Failed to fetch');
+        };
+        let done: boolean | undefined;
+        void useFactionStore
+          .getState()
+          .removeFaction('clan')
+          .then((result) => (done = result));
+        await wait(1000);
+        server.rpc = null;
+        expect(done).toBe(arrives);
+        expect(clan() === undefined).toBe(arrives);
+        expect(fleet()?.faction).toBe(arrives ? 'neutral' : 'clan');
+      },
+    );
+
+    it('waits for planets and fleets of it that are being checked', async () => {
+      await start(() => void data().updateFleetStats('dawn', { faction: 'clan' }));
+      let done: boolean | undefined;
+      void useFactionStore
+        .getState()
+        .removeFaction('clan')
+        .then((result) => (done = result));
+      await wait(100);
+      expect(done).toBe(false);
+      expect(clan()).toBeDefined();
+    });
   });
 });
 

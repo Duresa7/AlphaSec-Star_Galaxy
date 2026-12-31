@@ -441,13 +441,15 @@ describe('where icons are shown', () => {
 
 it('shares an icon that was changed after the answer to a new faction got lost', async () => {
   const faction = { id: 'moon', label: 'Moon', markerColor: '#111111', barColor: '#222222' };
+  let arrive = () => {};
   server.intercept = (request, go) => {
-    if (request.table !== 'custom_factions') return go();
-    if (request.method === 'GET') return { status: 400, body: { message: 'Not now' } };
-    go();
+    if (request.table !== 'custom_factions' || request.method === 'GET') return go();
+    arrive = () => void go();
     throw new TypeError('Failed to fetch');
   };
   expect(await store().createFaction({ ...faction, icon: 'witches' })).toBe(false);
+  // It was still on its way.
+  arrive();
   expect(row('moon')).toMatchObject({ icon: 'witches' });
   server.intercept = null;
   expect(await store().createFaction({ ...faction, icon: 'jedi' })).toBe(true);

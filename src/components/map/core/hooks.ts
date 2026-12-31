@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
 } from 'react';
 import { useIsPresent } from 'framer-motion';
@@ -13,9 +14,10 @@ import { UNKNOWN_ICON } from '@/data/factionIcons';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
+import { whyLocked, type Target } from '@/store/mapLocks';
 import { sharesOf } from '@/utils/factionControl';
 import { mapView, reframe, type Insets } from '../scene/mapView';
-import { undo } from './actions';
+import { lockOf, undo } from './actions';
 import { unknownFaction } from './text';
 
 export type LoadState = 'loading' | 'failed' | 'ready';
@@ -147,3 +149,22 @@ export function isEditingFactions() {
 
 export const useHiddenFactions = () =>
   useGalaxyUIStore((s) => Object.values(s.factionFilters).some((shown) => !shown));
+
+/** A save is usually over before this, and then nothing has to be said about it. */
+const NOTICEABLE_MS = 600;
+
+/** Why this cannot be changed just now. Null when it can, or will be able to in a moment. */
+export function useLockNote(target: Target | undefined) {
+  const locked = useGalaxyDataStore((s) => target && lockOf(target, s));
+  const [slow, setSlow] = useState(false);
+  const isLocked = Boolean(locked);
+  useEffect(() => {
+    if (!isLocked) return;
+    const timer = window.setTimeout(() => setSlow(true), NOTICEABLE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [isLocked]);
+  return locked && (slow || locked.lock === 'checking') ? whyLocked(locked) : null;
+}

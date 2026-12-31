@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
-import type { Fleet, FleetShipEntry, Planet, StarSystem } from '@/types';
+import type { Fleet, FleetShipEntry, Planet, Refused, StarSystem } from '@/types';
 import { PLANET_PRESETS, presetForPlanetType } from '@/config/planetPresets';
 import { CUSTOM_SHIP_CLASSES } from '@/constants/ships';
 import { shipCatalog, shipName } from '@/data/shipCatalog';
@@ -36,6 +36,7 @@ import {
 } from './fields';
 import { passFocus } from './focus';
 import { useHolders } from './hooks';
+import type { Commit } from './useDraft';
 import type { Resolved } from './selection';
 import { count, splitList, unknownFaction, writtenRecord } from './text';
 
@@ -211,7 +212,9 @@ export function PlanetNameFields({ planet, system }: { planet: Planet; system: S
           label="Name"
           value={planet.name}
           maxLength={30}
-          onChange={(name, contested) => name && editPlanet(planet, { name }, contested)}
+          onChange={(name, contested) =>
+            name ? editPlanet(planet, { name }, contested) : undefined
+          }
         />
       )}
       <TextField
@@ -233,25 +236,27 @@ export function PlanetWorldFields({ planet }: { planet: Planet }) {
         label="Climate"
         items={splitList(planet.climate)}
         placeholder="Such as temperate"
-        onChange={(v) => editPlanet(planet, { climate: text(v) })}
+        onChange={(v, contested) => editPlanet(planet, { climate: text(v) }, contested)}
       />
       <ListField
         label="Terrain"
         items={splitList(planet.terrain)}
         placeholder="Such as forests"
-        onChange={(v) => editPlanet(planet, { terrain: text(v) })}
+        onChange={(v, contested) => editPlanet(planet, { terrain: text(v) }, contested)}
       />
       <ListField
         label="Inhabitants"
         items={splitList(planet.nativeInhabitants)}
         placeholder="Who lives here"
-        onChange={(v) => editPlanet(planet, { nativeInhabitants: text(v) })}
+        onChange={(v, contested) => editPlanet(planet, { nativeInhabitants: text(v) }, contested)}
       />
       <ListField
         label="Hyperlanes"
         items={planet.hyperlanes ?? []}
         placeholder="Routes that pass by"
-        onChange={(v) => editPlanet(planet, { hyperlanes: v.length ? v : null })}
+        onChange={(v, contested) =>
+          editPlanet(planet, { hyperlanes: v.length ? v : null }, contested)
+        }
       />
     </>
   );
@@ -263,7 +268,7 @@ export function NotablePlacesField({ planet }: { planet: Planet }) {
       label="Points of interest"
       items={planet.notable ?? []}
       placeholder="Such as a city or ruin"
-      onChange={(v) => editPlanet(planet, { notable: v.length ? v : null })}
+      onChange={(v, contested) => editPlanet(planet, { notable: v.length ? v : null }, contested)}
     />
   );
 }
@@ -424,7 +429,7 @@ export function FleetNameFields({ fleet }: { fleet: Fleet }) {
         label="Name"
         value={fleet.name}
         maxLength={30}
-        onChange={(name, contested) => name && editFleet(fleet, { name }, contested)}
+        onChange={(name, contested) => (name ? editFleet(fleet, { name }, contested) : undefined)}
       />
       <TextField
         label="Commander"
@@ -526,13 +531,17 @@ export function ShipRows({
 }: {
   entries: FleetShipEntry[];
   /** Null takes the ship out of the fleet. */
-  onChange: (entry: FleetShipEntry, next: FleetShipEntry | null, contested?: boolean) => void;
+  onChange: (
+    entry: FleetShipEntry,
+    next: FleetShipEntry | null,
+    contested?: boolean,
+  ) => Refused | void;
 }) {
   const keys = shipKeys(entries);
   const list = useRef<HTMLUListElement>(null);
   const remove = (entry: FleetShipEntry, i: number) => {
     const around = list.current?.parentElement;
-    onChange(entry, null);
+    if (onChange(entry, null)) return;
     // On to the ship that takes its place, the last one before it, or where to add another.
     passFocus(() => {
       const left = list.current?.querySelectorAll<HTMLElement>('.p-icon');
@@ -564,15 +573,16 @@ export function ShipRows({
   );
 }
 
-export function OwnShipForm({ onAdd }: { onAdd: (add: AddShip) => void }) {
+export function OwnShipForm({ onAdd }: { onAdd: (add: AddShip) => Refused | void }) {
   const [name, setName] = useState('');
   const [shipClass, setShipClass] = useState<string>(CUSTOM_SHIP_CLASSES[0]);
   const [quantity, setQuantity] = useState(CUSTOM_SHIP_QUANTITY_MIN);
   const add = () => {
     if (!name.trim()) return;
-    onAdd((entries) =>
+    const refused = onAdd((entries) =>
       addOrIncrementCustomShipEntry(entries, { name, shipClass, quantityToAdd: quantity }),
     );
+    if (refused) return;
     setName('');
     setQuantity(CUSTOM_SHIP_QUANTITY_MIN);
   };
@@ -626,7 +636,7 @@ export function ShipsEditor({
   onChange,
 }: {
   entries: FleetShipEntry[];
-  onChange: (entries: FleetShipEntry[], contested?: boolean) => void;
+  onChange: Commit<FleetShipEntry[]>;
 }) {
   const [adding, setAdding] = useState(false);
   return (
@@ -666,8 +676,9 @@ export function ShipsEditor({
       {adding && (
         <OwnShipForm
           onAdd={(add) => {
-            onChange(add(entries));
-            setAdding(false);
+            const refused = onChange(add(entries));
+            if (!refused) setAdding(false);
+            return refused;
           }}
         />
       )}

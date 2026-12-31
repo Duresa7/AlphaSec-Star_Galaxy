@@ -313,24 +313,26 @@ describe('unsaved work and who it belongs to', () => {
 
   it('stops being saved once its owner has left', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
+    // More than are sent side by side.
+    db.fleets = Array.from({ length: 10 }, (_, n) => fleet(`f${n}`, `F ${n}`));
     let answer = () => {};
     db.saveFleet.mockImplementation(
       (item: Fleet) => new Promise((resolve) => (answer = () => resolve(item))),
     );
     await openMap();
     act(() => {
-      data().updateFleetStats('f1', { commander: 'One' });
-      data().updateFleetStats('f2', { commander: 'Two' });
+      for (const { id } of data().fleets) data().updateFleetStats(id, { commander: 'Mine' });
       void data().saveAllChanges();
     });
     await settle();
-    expect(db.saveFleet).toHaveBeenCalledOnce();
+    const sent = db.saveFleet.mock.calls.length;
+    expect(sent).toBeLessThan(10);
     await visit('/');
     await signOutByMenu();
     expect(work()).toEqual(NOTHING);
     act(() => answer());
     await settle();
-    expect(db.saveFleet).toHaveBeenCalledOnce();
+    expect(db.saveFleet).toHaveBeenCalledTimes(sent);
     expect(data()).toMatchObject({ isWriting: false, writeError: null, conflicts: [] });
     expect(work()).toEqual(NOTHING);
   });

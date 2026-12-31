@@ -24,7 +24,7 @@ import { splitList } from '@/utils/splitList';
  *
  * Where both changed one of the last three, or the ships cannot be matched one by one, a mixture
  * would be something nobody chose. Then keeping one's own replaces the other's, and the clash says so
- * beforehand with both versions.
+ * beforehand with both versions. It also does where both gave one ship another number.
  */
 
 /** One of three versions: what someone began with, what they made of it, or what is shared now. */
@@ -130,6 +130,18 @@ function mergeShips(versions: Versions<Ships>): Ships | undefined {
   };
 }
 
+/** Ships of both lists that each of the two gave another number. */
+function bothNumbered(versions: Versions<Ships>) {
+  const known = each(versions, ({ composition = [] }) => byShip(composition));
+  // Nobody may ever have counted a ship. That is not the same as there being none.
+  const number = (ship: FleetShipEntry | undefined) => ship && [ship.quantity ?? null];
+  return [...known.mine].flatMap(([key, mine]) => {
+    const [base, theirs] = [known.base.get(key), known.theirs.get(key)];
+    const numbers = { base: number(base), mine: number(mine), theirs: number(theirs) };
+    return theirs && bothChanged(numbers) ? [{ mine, theirs }] : [];
+  });
+}
+
 function mergeFleets(versions: Versions<Fleet>, clashes: Clash[]): Fleet {
   const next = { ...mergeFields(versions), position: mergePosition(versions) };
   const ships = each(versions, shipsOf);
@@ -137,7 +149,11 @@ function mergeFleets(versions: Versions<Fleet>, clashes: Clash[]): Fleet {
   if (equalJSON(base, mine) || equalJSON(mine, theirs)) return { ...next, ...ships.theirs };
   if (!equalJSON(base, theirs)) {
     const merged = mergeShips(ships);
-    if (merged) return { ...next, ...merged };
+    if (merged) {
+      const numbers = bothNumbered(ships);
+      if (numbers.length) clashes.push({ about: 'numbers', ships: numbers });
+      return { ...next, ...merged };
+    }
     clashes.push({ about: 'ships', mine: ships.mine, theirs: ships.theirs });
   }
   const { composition, shipCount } = ships.mine;

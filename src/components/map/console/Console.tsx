@@ -54,14 +54,15 @@ import {
   askToStartOver,
   cancelPlacing,
   canPlace,
-  moveLabel,
   isWorkedOn,
+  moveLabel,
   newFleetDraft,
   newPlanetDraft,
   remove,
   setDown,
   startMoving,
   startPlacing,
+  targetOf,
   undo,
   wholeSystem,
 } from '../core/actions';
@@ -104,6 +105,7 @@ import {
   type LoadState,
 } from '../core/hooks';
 import type { LookProps } from '../core/look';
+import { LockNote } from '../core/LockNote';
 import { ArrivalTitle, LookPicker } from '../core/overlays';
 import { finishTypingFirst, useLoadProblem, useSaving } from '../core/saving';
 import { findPlaces, fleetHit, systemHit } from '../core/search';
@@ -1257,6 +1259,7 @@ function Target({
             </button>
           </div>
         )}
+        <LockNote target={targetOf(resolved)} />
       </Column>
       {armed ? <EditColumns resolved={resolved} /> : <ReadColumns resolved={resolved} />}
     </Columns>

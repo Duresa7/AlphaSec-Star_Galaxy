@@ -179,13 +179,23 @@ export function fakeSupabase(tables: Tables) {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const headers = new Headers(init.headers);
     const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
+    const { signal } = init;
+    // Whoever asked can give up on it. What was sent can still arrive after that.
+    const givenUp = new Promise<never>((_, reject) => {
+      const stop = () => reject(new DOMException('The user aborted a request.', 'AbortError'));
+      if (signal?.aborted) stop();
+      signal?.addEventListener('abort', stop);
+    });
     const {
       status,
       body: answer,
       headers: extra,
-    } = await (url.pathname.startsWith('/auth/')
-      ? auth(url, headers, body)
-      : rest(url, init.method ?? 'GET', headers, body));
+    } = await Promise.race([
+      url.pathname.startsWith('/auth/')
+        ? auth(url, headers, body)
+        : rest(url, init.method ?? 'GET', headers, body),
+      givenUp,
+    ]);
     return new Response(status === 204 || init.method === 'HEAD' ? null : JSON.stringify(answer), {
       status,
       headers: { 'content-type': 'application/json', ...extra },

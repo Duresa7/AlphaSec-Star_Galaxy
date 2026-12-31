@@ -7,6 +7,7 @@ import type {
   PendingChange,
   Planet,
   PlanetStatsUpdate,
+  Refused,
   StarSystem,
   Fleet,
   Spot,
@@ -31,14 +32,14 @@ import {
 import { TOPDOWN_MARKER_MAX_SIZE, TOPDOWN_MARKER_MIN_SIZE } from '@/config/topDownMarkerConfig';
 import {
   MapHistory,
-  keyOf,
   matches,
   summarize,
   type Draft,
+  type Lock,
   type Operation,
-  type Target,
   type Value,
 } from './mapHistory';
+import { forgetWaiting, handOver, keyOf, whyLocked, type Target } from './mapLocks';
 import { changedParts, mergeWork, planetIsGone, withPlanets } from './mapMerge';
 import { equalJSON } from '@/utils/equalJSON';
 import { shareOut } from '@/utils/factionControl';
@@ -46,6 +47,7 @@ import { fitting, recognizeShips, shipTotal, shipTotalAfter } from '@/utils/flee
 import { clamp } from '@/utils/math';
 import { getSolePlanet } from '@/utils/places';
 import { logger } from '@/utils/logger';
+import { askWithin, withTimeout } from '@/utils/withTimeout';
 import { useGalaxySelectionStore } from './galaxySelectionStore';
 import { useGalaxyUIStore } from './galaxyUIStore';
 import { useFactionStore } from './factionStore';
@@ -171,14 +173,20 @@ const isOlder = (next: string, last: string) => /^\d{4}-/.test(next) && next < l
 const timeline: Target = { kind: 'timeline', id: 'current_year' };
 const history = new MapHistory();
 const deletedVersions = new Map<string, string>();
-// A create may be echoed and then deleted before its response arrives.
-// Absence before and after the request alone cannot distinguish that case.
-/** The save under way. Another one, or none, means that this one is no longer wanted. */
-let saving: object | null = null;
-let writing: { target: Target; deleted: boolean } | undefined;
+/** After this long without an answer, it is not known whether a save arrived. */
+const SAVE_MS = 15_000;
+/** One look at the shared map takes no longer, so that the next can begin. */
+const CHECK_MS = 10_000;
+/** So many items are sent side by side. One that gets no answer holds up none of the others. */
+const LANES = 6;
 
-const changeOf = (draft: Draft) => summarize(draft, history.unanswered(draft));
 const draftOf = (target: Target) => history.drafts().find((d) => matches(d, target));
+
+function changeOf(draft: Draft) {
+  const change = summarize(draft);
+  const lock = history.lock(draft);
+  return change && lock ? { ...change, lock: lock.state } : change;
+}
 
 function shared({ kind, id }: Target): Value {
   if (kind === 'system') return _systemsSnapshot.find((item) => item.id === id);
@@ -200,7 +208,10 @@ function remember(target: Target, value: Value) {
   const previous = shared(target) as StarSystem | Fleet | undefined;
   const stamp = version(previous);
   if (!value && stamp) deletedVersions.set(keyOf(target), stamp);
-  if (!value && writing && matches(writing.target, target)) writing.deleted = true;
+  // Something new may be echoed and then deleted before the answer about it arrives. Whether it is
+  // there before and after alone cannot tell that apart.
+  const lock = history.lock(target);
+  if (!value && lock) lock.deleted = true;
   if (kind === 'system') {
     loading?.systems.add(id);
     _systemsSnapshot = replace(
@@ -261,13 +272,6 @@ function audit(draft: Draft) {
   }
 }
 
-/** The shared map has what was sent. Whatever was done since goes on top of it. */
-function acknowledge(sent: Draft, value: Value) {
-  history.forget(sent, sent.sequence);
-  history.rebase(sent, value);
-  audit(sent);
-}
-
 /** Who saved last here. */
 let author: string | undefined;
 
@@ -280,6 +284,11 @@ function isShared(before: Value, value: Value, remote: Value) {
   if (before === undefined && !isPlacedHere(remote)) return false;
   return sameContent(value, remote);
 }
+
+/** Whether the shared version already has everything this work changes, whoever did it. */
+const isContained = ({ before, after }: Draft, remote: Value) =>
+  isShared(before, mergeWork(before, after, remote).value, remote) &&
+  !planetIsGone(before, after, remote);
 
 const isPlacedHere = (remote: Value) =>
   typeof remote === 'object' && author !== undefined && remote.stored?.createdBy === author;
@@ -330,50 +339,65 @@ function trouble({ before, after, ...target }: Draft): Pick<MapConflict, 'delete
   };
 }
 
-/**
- * There is another shared version than the one someone's work was done on. A save without an answer
- * was only for the version before, so whether it arrived is known by now.
- */
+/** There is another shared version than the one someone's work was done on. */
 function reconcile(target: Target, conflicts: MapConflict[]) {
   const rest = conflicts.filter((c) => !matches(c, target));
   const remote = shared(target);
-  const sent = history.unanswered(target);
-  history.release(target);
-  if (sent?.after !== undefined && isShared(sent.before, sent.after, remote)) {
-    acknowledge(sent, remote);
-    return rest;
-  }
-  if (sent?.after !== undefined && sent.before === undefined && isPlacedHere(remote)) {
-    // It arrived, and someone changed it since. What was done to it here goes by what was sent.
-    history.forget(target, sent.sequence);
-    audit(sent);
-  }
   const draft = draftOf(target);
-  const change = draft && changeOf(draft);
-  const nothingLeft = ({ before, after }: Draft) =>
-    isShared(before, mergeWork(before, after, remote).value, remote) &&
-    !planetIsGone(before, after, remote);
+  const change = draft && summarize(draft);
   // Created and removed here, put back as it was, or done by someone else as well.
-  if (!change || nothingLeft(draft)) {
-    // A save under way still has to be answered, unless it was to delete what is gone.
-    const busy = writing && matches(writing.target, target);
-    if (!busy || (change && !remote)) history.forget(target);
+  if (!change || isContained(draft, remote)) {
+    history.forget(target);
     return rest;
   }
   const { kind, id, name } = change;
-  const collision = change.change === 'created' && !!remote;
-  return [...rest, { kind, id, name, ...trouble(draft), collision }];
+  const placed = change.change === 'created' && isPlacedHere(remote);
+  // Placing it arrived after all, long after it was given up on. What is here now is newer.
+  if (placed) history.rebase(target, remote);
+  const collision = change.change === 'created' && !!remote && !placed;
+  return [...rest, { kind, id, name, ...trouble(draftOf(target) ?? draft), collision }];
 }
 
-/** The shared version is the one a save without an answer was for, so that never arrived. */
-function neverArrived({ kind, id }: Draft, conflicts: MapConflict[]) {
-  history.release({ kind, id });
-  const draft = draftOf({ kind, id });
-  const change = draft && changeOf(draft);
-  if (change?.change !== 'created') return conflicts;
-  // Or it did, and someone deleted it since. Only the person can decide to place it again,
+/** Why something is still unsaved after an attempt, by item. */
+const failures = new Map<string, string>();
+
+/** Items that can be changed again, and whether someone else changed them in the meantime. */
+let opened: Array<{ target: Target; changed: boolean }> = [];
+
+function open(lock: Lock) {
+  const { kind, id, before, after } = lock;
+  const target = { kind, id };
+  const remote = shared(target);
+  history.open(target);
+  opened.push({ target, changed: hasMoved(lock) && !isShared(before, after, remote) });
+  return target;
+}
+
+/** The shared version is no longer the one this was sent for, so it can no longer arrive either. */
+const hasMoved = (lock: Lock) => lock.deleted || !sameVersion(lock.base, shared(lock));
+
+/**
+ * What became of a save that got no answer, once the shared version is known. Either it is there,
+ * or the same work is open again as it was. If it still arrives after that, it does so like a
+ * change by anyone else, because the server takes it only for the version it was sent for.
+ */
+function settle(lock: Lock, conflicts: MapConflict[]) {
+  const target = open(lock);
+  const isNew = lock.before === undefined;
+  if (hasMoved(lock)) {
+    const arrived = isNew ? isPlacedHere(shared(target)) : isContained(lock, shared(target));
+    if (!arrived) return reconcile(target, conflicts);
+    history.forget(target);
+    // The server refused this one, so someone else did the same.
+    if (!(lock.error instanceof MapConflictError)) audit(lock);
+    return conflicts;
+  }
+  failures.set(keyOf(target), issue(lock, lock.error));
+  const change = summarize(lock);
+  if (!isNew || !change) return conflicts;
+  // Or it did arrive, and someone deleted it since. Only the person can decide to place it again,
   // because that would undo the deletion.
-  return [...conflicts, { kind, id, name: change.name, deleted: false, unsure: true }];
+  return [...conflicts, { ...target, name: change.name, deleted: false, unsure: true }];
 }
 
 const NOT_SIGNED_IN =
@@ -382,6 +406,14 @@ const NO_RIGHTS = 'You can no longer change the map. Your changes are still here
 
 class MissingFactionError extends Error {}
 
+const messageOf = (error: unknown) =>
+  error && typeof error === 'object' && 'message' in error ? String(error.message) : '';
+
+/** The database takes no changes from a page that was opened before an update. */
+export const isOutdatedPage = (error: unknown) => /page is out of date/i.test(messageOf(error));
+export const OUTDATED_PAGE =
+  'This page is out of date. Reload it to change the map. That loses what is not saved, so note it down first.';
+
 function issue({ before, after }: Draft, error: unknown) {
   const item = after ?? before;
   const name = typeof item === 'object' ? item.name : 'the year';
@@ -389,8 +421,7 @@ function issue({ before, after }: Draft, error: unknown) {
   if (error instanceof MapConflictError)
     return name + ' was not saved, because the shared map had changed. Try again.';
   if (isNoSession(error)) return NOT_SIGNED_IN;
-  const message =
-    error && typeof error === 'object' && 'message' in error ? String(error.message) : '';
+  const message = messageOf(error);
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
   if (/faction no longer exists/i.test(message))
     return name + ' references a missing faction. Choose another faction and save again.';
@@ -400,6 +431,7 @@ function issue({ before, after }: Draft, error: unknown) {
       name +
       ' has a new lead ship that cannot be saved yet: the shared map is still being updated. Your change stays here, unsaved. To save now, choose another lead ship.'
     );
+  if (isOutdatedPage(error)) return `${name} was not saved. ${OUTDATED_PAGE}`;
   if (code)
     return name + ' was rejected by the database (' + code + '). Check its details and try again.';
   return 'Could not save ' + name + '. Check your connection and try again.';
@@ -414,13 +446,16 @@ function validateFaction(item: StarSystem | Fleet) {
     throw new MissingFactionError('Faction no longer exists');
 }
 
-async function loadYear() {
-  const year = await loadSetting('current_year');
+async function loadYear(signal: AbortSignal) {
+  const year = await loadSetting('current_year', signal);
   return typeof year === 'number' ? year : null;
 }
 
-async function write(draft: Draft, uid: string, previous: Value): Promise<Value> {
-  const { id, kind, after, before } = draft;
+/** The server takes it only for the version it was sent for. */
+async function write(
+  { id, kind, after, before, base: previous }: Lock,
+  uid: string,
+): Promise<Value> {
   if (kind === 'timeline') {
     await updateSetting(id, after as number, previous as number, uid);
     return after;
@@ -448,6 +483,8 @@ interface Work<T> extends Pick<Operation, 'repeats'> {
   /** Someone else changed the same thing meanwhile, so it is a question before it is saved. */
   contested?: boolean;
   seen?: T;
+  /** It was typed, and its field keeps it for later if it is refused now. */
+  typed?: boolean;
 }
 
 /** Whether the map shows unsaved work, which it does only to someone who can save it. */
@@ -461,10 +498,12 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     const asked = extra.conflicts ?? state.conflicts;
     for (const draft of history.drafts()) {
       // Work that came to nothing would go on showing what the shared map was when it began.
-      const busy = writing && matches(writing.target, draft);
-      if (!busy && !changeOf(draft) && asked.some((c) => matches(c, draft))) history.forget(draft);
+      if (!changeOf(draft) && asked.some((c) => matches(c, draft))) history.forget(draft);
     }
     const drafts = history.drafts();
+    for (const key of failures.keys()) {
+      if (!drafts.some((d) => keyOf(d) === key)) failures.delete(key);
+    }
     const changes = drafts.map(changeOf).filter((c): c is PendingChange => !!c);
     const pendingChanges =
       JSON.stringify(changes) === JSON.stringify(state.pendingChanges)
@@ -517,7 +556,17 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       pendingChanges,
       canUndo: history.canUndo,
       hasPendingChanges: changes.length > 0,
+      isWriting: changes.some((c) => c.lock === 'saving'),
     });
+    const ready = opened;
+    opened = [];
+    ready.forEach(({ target, changed: byOthers }) => handOver(target, byOthers));
+  }
+
+  /** What went wrong with everything that is still unsaved. */
+  function problems() {
+    const left = history.drafts().filter((d) => !history.lock(d));
+    return [...new Set(left.map((d) => failures.get(keyOf(d))))].filter(Boolean).join(' ') || null;
   }
 
   /**
@@ -552,14 +601,16 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       if (next && last && ((next === last && !previous) || isOlder(next, last))) return;
     }
     remember(target, value);
-    const draft = draftOf(target);
-    const missedInsert =
-      value === undefined &&
-      (history.unanswered(target) || (writing && matches(writing.target, target)));
+    const lock = history.lock(target);
     applyTogether(() => {
       if (!together) return;
       together.targets.push(target);
-      if (draft && (missedInsert || !sameVersion(previous, shared(target)))) {
+      if (lock) {
+        // While it is being sent, the answer says what became of it.
+        if (lock.state === 'checking' && hasMoved(lock)) {
+          together.conflicts = settle(lock, together.conflicts);
+        }
+      } else if (draftOf(target) && !sameVersion(previous, shared(target))) {
         together.conflicts = reconcile(target, together.conflicts);
       }
     });
@@ -578,9 +629,16 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
   function record(
     target: Target,
     current: Value,
-    { apply, repeats, contested = false, seen }: Work<Value>,
-  ) {
+    { apply, repeats, contested = false, seen, typed }: Work<Value>,
+  ): Refused {
     const own = draftOf(target);
+    const locked = history.lock(target) && own && changeOf(own);
+    if (locked) {
+      if (!typed) useGalaxyUIStore.getState().notify(whyLocked(locked));
+      // A marker that was being dragged goes back to where it is.
+      publish(target);
+      return target;
+    }
     const now = settled(target) ?? current;
     const before = own ? now : (seen ?? now);
     const onTop = (value: Value) =>
@@ -616,39 +674,106 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     if (step) publish(step, { writeError: null });
   }
 
+  /** Its outcome is known, and it is that nothing was saved. */
+  function refused(lock: Lock, message: string) {
+    const target = open(lock);
+    failures.set(keyOf(target), message);
+    const { conflicts } = get();
+    // Others may have changed it while it was on its way.
+    const next = hasMoved(lock) ? reconcile(target, conflicts) : conflicts;
+    publish(target, { conflicts: next, writeError: problems() });
+  }
+
+  function saved(lock: Lock, value: Value) {
+    const target = open(lock);
+    history.forget(target);
+    const latest = shared(target);
+    const deleted = lock.deleted && value !== undefined;
+    // Then the shared map has moved on since.
+    if (!deleted && (!hasMoved(lock) || sameVersion(latest, value))) remember(target, value);
+    audit(lock);
+    let { conflicts } = get();
+    if (deleted && !latest && typeof value === 'object') {
+      const { name } = value;
+      conflicts = [...conflicts, { ...target, name, deleted: true, savedCopy: value }];
+    }
+    publish(target, { conflicts, writeError: problems() });
+  }
+
+  const looking = new Set<Lock>();
+
   /**
-   * Asks what became of a save that got no answer. If that gets none either, nothing is known, and
-   * what was sent goes on waiting.
+   * Looks what became of a save that got no answer, once at a time. If that gets none either,
+   * nothing is known, and it stays locked until the next look.
    */
-  async function ask(sent: Draft) {
-    const { kind, id } = sent;
-    const target: Target = { kind, id };
-    const known = () => history.unanswered(target) !== sent;
+  async function check(lock: Lock) {
+    if (looking.has(lock)) return;
+    looking.add(lock);
+    const { kind, id } = lock;
     try {
-      const now = await (kind === 'timeline' ? loadYear() : loadMapRow(kind, id));
+      const now = await askWithin<Value | null>(CHECK_MS, (signal) =>
+        kind === 'timeline' ? loadYear(signal) : loadMapRow(kind, id, signal),
+      );
       // A live message can have told meanwhile.
-      if (known()) return;
-      const missing = now === null && (kind === 'timeline' || !sent.before);
-      if (!missing) remote(target, now ?? undefined);
-      if (!known()) publish(target, { conflicts: neverArrived(sent, get().conflicts) });
+      const isKnown = () => history.lock(lock) !== lock;
+      if (isKnown()) return;
+      const missing = now === null && (kind === 'timeline' || !lock.before);
+      if (!missing) remote({ kind, id }, now ?? undefined);
+      if (isKnown()) return;
+      publish(lock, { conflicts: settle(lock, get().conflicts), writeError: problems() });
     } catch (error) {
       logger.warn('Could not find out whether a change was saved:', error);
+    } finally {
+      looking.delete(lock);
     }
   }
 
-  const askAll = () => Promise.all(history.allUnanswered().map(ask));
+  async function send(lock: Lock, uid: string) {
+    // Whoever sent it can have signed out since.
+    const isForgotten = () => history.lock(lock) !== lock;
+    if (isForgotten()) return;
+    // The server would not take it any more, and it has not been sent yet.
+    if (hasMoved(lock)) return refused(lock, '');
+    try {
+      const value = await withTimeout(write(lock, uid), SAVE_MS, 'There was no answer in time.');
+      if (!isForgotten()) saved(lock, value);
+    } catch (error) {
+      logger.error('Map write failed', error);
+      if (isForgotten()) return;
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
+      const outrun = error instanceof MapConflictError;
+      if (outrun || code === '42501') {
+        // Row security leaves out what may not be written, as if someone had changed it.
+        const allowed = await withTimeout(mayEditMap(), CHECK_MS, 'No answer').catch(() => true);
+        if (isForgotten()) return;
+        if (!allowed) return refused(lock, NO_RIGHTS);
+      }
+      const known =
+        code || error instanceof UnreadableListError || error instanceof MissingFactionError;
+      if (known && !outrun) return refused(lock, issue(lock, error));
+      Object.assign(lock, { state: 'checking', error });
+      // What live messages said meanwhile can tell already.
+      if (hasMoved(lock)) publish(lock, { conflicts: settle(lock, get().conflicts) });
+      else publish(lock);
+      // The server knows a newer version, so there is nothing to wait for.
+      if (outrun) await check(lock);
+    }
+  }
 
-  function editSystem(id: string, work: Work<StarSystem>) {
+  const checkAll = () =>
+    Promise.all(history.allLocks.filter(({ state }) => state === 'checking').map(check));
+
+  function editSystem(id: string, work: Work<StarSystem>): Refused {
     const current = get().systems.find((s) => s.id === id);
     if (!current) return;
     const apply = (value: Value) => work.apply(value as StarSystem);
-    record({ kind: 'system', id }, current, { ...work, apply });
+    return record({ kind: 'system', id }, current, { ...work, apply });
   }
-  function editFleet(id: string, work: Work<Fleet>) {
+  function editFleet(id: string, work: Work<Fleet>): Refused {
     const current = get().fleets.find((f) => f.id === id);
     if (!current) return;
     const apply = (value: Value) => work.apply(value as Fleet);
-    record({ kind: 'fleet', id }, current, { ...work, apply });
+    return record({ kind: 'fleet', id }, current, { ...work, apply });
   }
   function add(kind: 'system' | 'fleet', item: StarSystem | Fleet) {
     const target = { kind, id: item.id };
@@ -663,20 +788,18 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     }
     record(target, undefined, { apply: () => item });
   }
-  function remove(kind: 'system' | 'fleet', id: string, seen?: StarSystem | Fleet) {
+  function remove(kind: 'system' | 'fleet', id: string, seen?: StarSystem | Fleet): Refused {
     const target = { kind, id };
     const current = (kind === 'system' ? get().systems : get().fleets).find((s) => s.id === id);
     if (!current?.isCustom || (kind === 'system' ? _baseSystemsById : _baseFleetsById).has(id))
       return;
     const conflict = get().conflicts.find((c) => matches(c, target));
-    // During a save, something new clashes with its own echo until the answer comes. The deletion
-    // then waits like any other change made meanwhile.
-    if (!get().isWriting && (conflict?.deleted || conflict?.collision || conflict?.unsure)) {
+    if (conflict?.deleted || conflict?.collision || conflict?.unsure) {
       get().revertChange(kind, id);
       return;
     }
     const contested = seen !== undefined && !sameContent(seen, current);
-    record(target, current, { apply: () => undefined, contested });
+    return record(target, current, { apply: () => undefined, contested });
   }
 
   return {
@@ -697,7 +820,12 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     conflicts: [],
     currentYear: DEFAULT_TIMELINE_YEAR,
     setCurrentYear: (year, contested) =>
-      record(timeline, get().currentYear, { repeats: 'year', apply: () => year, contested }),
+      record(timeline, get().currentYear, {
+        repeats: 'year',
+        apply: () => year,
+        contested,
+        typed: contested !== undefined,
+      }),
 
     getFilteredSystems: () => {
       const state = get();
@@ -744,7 +872,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
 
     initializeData: async () => {
       const request = { systems: new Set<string>(), fleets: new Set<string>(), year: false };
-      const unanswered = history.allUnanswered();
+      const unknown = history.allLocks.filter(({ state }) => state === 'checking');
       loading = request;
       set({ isLoading: true, loadError: null });
       try {
@@ -771,11 +899,13 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
         if (!request.year) _yearSnapshot = typeof year === 'number' ? year : DEFAULT_TIMELINE_YEAR;
         let conflicts = get().conflicts;
         for (const { draft, previous } of drafts) {
-          const sent = history.unanswered(draft);
-          if (!sameVersion(previous, shared(draft))) conflicts = reconcile(draft, conflicts);
-          else if (sent && unanswered.includes(sent)) conflicts = neverArrived(sent, conflicts);
+          const lock = history.lock(draft);
+          if (lock) {
+            const isKnown = unknown.includes(lock) || (lock.state === 'checking' && hasMoved(lock));
+            if (isKnown) conflicts = settle(lock, conflicts);
+          } else if (!sameVersion(previous, shared(draft))) conflicts = reconcile(draft, conflicts);
         }
-        publish(undefined, { isLoading: false, conflicts });
+        publish(undefined, { isLoading: false, conflicts, writeError: problems() });
       } catch (error) {
         if (loading !== request) return;
         loading = undefined;
@@ -808,8 +938,8 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       add('system', cloneSystem({ ...system, isCustom: true, stored: undefined })),
     addCustomFleet: async (fleet) =>
       add('fleet', cloneFleet({ ...fleet, isCustom: true, stored: undefined })),
-    removeCustomSystem: async (id, seen) => remove('system', id, seen),
-    removeCustomFleet: async (id, seen) => remove('fleet', id, seen),
+    removeCustomSystem: (id, seen) => remove('system', id, seen),
+    removeCustomFleet: (id, seen) => remove('fleet', id, seen),
 
     updatePlanetStats: (id, planetId, updates, contested, seen) => {
       const system = get().systems.find((s) => s.id === id);
@@ -823,7 +953,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       // A choice, or a tag put in or taken out, is a step of its own.
       const single = ['faction', 'hyperlanes', 'notable'];
       const alone = fields.every((field) => single.includes(field));
-      editSystem(id, {
+      return editSystem(id, {
         apply: (s) =>
           withPlanet({ ...s, name: name && linked ? name : s.name }, planetId, (p) => ({
             ...applyPlanetStatsPatch(p, stats),
@@ -832,6 +962,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
         repeats: alone ? undefined : [planetId, ...fields].join(),
         contested,
         seen,
+        typed: contested !== undefined,
       });
     },
     updatePlanetShare: (id, planetId, faction, share) => {
@@ -851,10 +982,12 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       } else editSystem(id, { apply: (s) => ({ ...s, name }), repeats: 'name' });
     },
     previewCustomSystemPosition: (id, position) =>
+      !history.lock({ kind: 'system', id }) &&
       set((state) => ({
         systems: state.systems.map((s) => (s.id === id ? { ...s, position: position.clone() } : s)),
       })),
     previewCustomFleetPosition: (id, position) =>
+      !history.lock({ kind: 'fleet', id }) &&
       set((state) => ({
         fleets: state.fleets.map((f) => (f.id === id ? { ...f, position: position.clone() } : f)),
       })),
@@ -891,8 +1024,8 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
         patch.composition = ships.length ? ships : undefined;
       }
       const fields = Object.keys(patch);
-      const typed = fields.length === 1 && ['name', 'commander', 'shipCount'].includes(fields[0]);
-      editFleet(id, {
+      const single = fields.length === 1 && ['name', 'commander', 'shipCount'].includes(fields[0]);
+      return editFleet(id, {
         apply: (fleet) => {
           const next = { ...fleet, ...patch };
           next.shipCount =
@@ -901,23 +1034,19 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
               : shipTotal(next.composition, next.shipCount);
           return next;
         },
-        repeats: typed ? fields[0] : undefined,
+        repeats: single ? fields[0] : undefined,
         contested,
         seen,
+        typed: contested !== undefined,
       });
     },
 
-    undo: () => {
-      if (!get().isWriting) takenBack(history.undo());
-    },
-    canUndoDeletion: (deletion) => !get().isWriting && history.deleted(deletion),
-    undoDeletion: (deletion) => {
-      if (!get().isWriting) takenBack(history.undoDeletion(deletion));
-    },
+    undo: () => takenBack(history.undo()),
+    canUndoDeletion: (deletion) => history.deleted(deletion),
+    undoDeletion: (deletion) => takenBack(history.undoDeletion(deletion)),
     revertChange: (kind, id) => {
-      if (get().isWriting) return;
       const target = { kind, id };
-      history.discard(target);
+      history.discard((item) => matches(item, target));
       publish(target, {
         writeError: null,
         conflicts: get().conflicts.filter((c) => !matches(c, target)),
@@ -925,7 +1054,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     },
     resolveConflict: (conflict, choice) => {
       const state = get();
-      if (state.isWriting || !state.conflicts.includes(conflict)) return;
+      if (!state.conflicts.includes(conflict)) return;
       const { kind, id } = conflict;
       if (choice === 'remote') {
         state.revertChange(kind, id);
@@ -940,112 +1069,31 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     },
 
     saveAllChanges: async () => {
-      const state = get();
-      if (state.isWriting || state.isLoading || state.loadError || state.conflicts.length) return;
-      const batch = history.checkpoint();
-      const run = (saving = {});
-      const forgotten = () => saving !== run;
-      set({ isWriting: true, writeError: null });
-      try {
-        const uid = await getAuthenticatedUserId();
-        if (!uid) {
-          set({ writeError: NOT_SIGNED_IN });
-          return;
-        }
-        author = uid;
-        await askAll();
-        const failures = new Map<string, string>();
-        let refresh = false;
-        for (const { kind, id, sequence } of batch) {
-          if (forgotten()) return;
-          const target: Target = { kind, id };
-          const pending = () => history.drafts(sequence).find((d) => matches(d, target));
-          const blocked = () => get().loadError || get().conflicts.some((c) => matches(c, target));
-          if (blocked()) continue;
-          // It can be settled by now, by an answer or while another one was being saved.
-          const draft = pending();
-          if (!draft) continue;
-          if (history.unanswered(target)) {
-            failures.set(keyOf(target), issue(draft, null));
-            continue;
-          }
-          if (!changeOf(draft)) {
-            history.forget(target, sequence);
-            publish(target);
-            continue;
-          }
-          const previous = shared(target);
-          const state = (writing = { target, deleted: false });
-          try {
-            const value = await write(draft, uid, previous);
-            if (!pending()) {
-              // Realtime already settled this deletion. Any later actions
-              // under the same ID belong to a separate replacement row.
-              audit(draft);
-              continue;
-            }
-            const latest = shared(target);
-            const superseded =
-              (state.deleted && value !== undefined) ||
-              (!sameVersion(previous, latest) && !sameVersion(latest, value));
-            let conflicts = get().conflicts.filter((c) => !matches(c, target));
-            if (!superseded) remember(target, value);
-            // A successful receipt always retires the submitted steps, even
-            // if the shared map has since moved on. Keep just later work.
-            acknowledge(draft, value);
-            if (superseded) {
-              if (draftOf(target)) conflicts = reconcile(target, conflicts);
-              else if (state.deleted && value && typeof value === 'object' && !latest) {
-                const { name } = value;
-                conflicts.push({ kind, id, name, deleted: true, savedCopy: value });
-              }
-            }
-            publish(target, { conflicts });
-          } catch (error) {
-            logger.error('Map write failed', error);
-            if (forgotten()) return;
-            const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
-            if (error instanceof MapConflictError || code === '42501') {
-              // Row security leaves out what may not be written, as if someone had changed it.
-              const allowed = await mayEditMap().catch(() => true);
-              if (forgotten()) return;
-              if (!allowed) {
-                set({ writeError: NO_RIGHTS });
-                return;
-              }
-            }
-            if (error instanceof MapConflictError) refresh = true;
-            writing = undefined;
-            const refused =
-              code ||
-              (error instanceof MapConflictError && draft.before !== undefined) ||
-              error instanceof UnreadableListError ||
-              error instanceof MissingFactionError;
-            if (!refused) {
-              history.hold(draft);
-              // What live messages said meanwhile can tell whether it arrived. Else it is asked.
-              const told = state.deleted || !sameVersion(previous, shared(target));
-              publish(target, told ? { conflicts: reconcile(target, get().conflicts) } : {});
-            }
-            // What is left can be work that came after what was sent.
-            if (pending()) failures.set(keyOf(target), issue(draft, error));
-          } finally {
-            writing = undefined;
-          }
-        }
-        if (forgotten()) return;
-        if (refresh) await get().initializeData();
-        const errors = get()
-          .pendingChanges.map((c) => failures.get(keyOf(c)))
-          .filter(Boolean);
-        if (errors.length) set({ writeError: errors.join(' ') });
-      } catch (error) {
-        logger.error('Failed to save changes', error);
-        if (forgotten()) return;
-        set({ writeError: 'Could not save changes. Check your connection and try again.' });
-      } finally {
-        set({ isWriting: false });
+      const { isLoading, loadError, conflicts } = get();
+      if (isLoading || loadError || conflicts.length) return;
+      // Whoever presses this does not want to wait for the next look either.
+      void checkAll();
+      const locks = history.drafts().flatMap((draft) => {
+        if (history.lock(draft)) return [];
+        if (summarize(draft)) return history.close(draft, shared(draft));
+        history.forget(draft);
+        return [];
+      });
+      if (!locks.length) return publish([]);
+      failures.clear();
+      publish(locks, { writeError: null });
+      const uid = await getAuthenticatedUserId();
+      const waiting = locks.filter((lock) => history.lock(lock) === lock);
+      if (!uid) {
+        waiting.forEach(open);
+        publish(waiting, { writeError: NOT_SIGNED_IN });
+        return;
       }
+      author = uid;
+      const lane = async () => {
+        for (let lock = waiting.shift(); lock; lock = waiting.shift()) await send(lock, uid);
+      };
+      await Promise.all(Array.from({ length: LANES }, lane));
     },
     showUnsaved: (show) => {
       if (show === showsUnsaved) return;
@@ -1053,17 +1101,17 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       publish();
     },
     settleSaves: async () => {
-      // A save asks by itself.
-      if (!get().isWriting && !get().isLoading) await askAll();
+      // Loading the map tells as well.
+      if (!get().isLoading) await checkAll();
     },
-    discardAllChanges: async () => {
-      if (get().isWriting) return;
-      history.discard();
-      publish(undefined, { writeError: null, conflicts: [] });
+    discardAllChanges: (staying = []) => {
+      const stays = (item: Target) => staying.some((s) => matches(s, item));
+      history.discard((item) => !stays(item));
+      publish(undefined, { writeError: null, conflicts: get().conflicts.filter(stays) });
     },
     forgetChanges: () => {
-      saving = null;
       history.clear();
+      forgetWaiting();
       publish(undefined, { writeError: null, conflicts: [] });
     },
   };

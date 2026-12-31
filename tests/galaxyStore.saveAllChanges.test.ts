@@ -132,7 +132,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     });
   });
 
-  it('retains edits during a save and discards to only what was submitted', async () => {
+  it('refuses to change what is being saved, and leaves everything else open', async () => {
     const get = useGalaxyDataStore.getState;
     useGalaxyDataStore.setState({
       dirtySystemIds: new Set(),
@@ -153,9 +153,9 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     get().updateFleetMarkerSize('beta', 3);
     get().setCurrentYear(201);
     await saving;
-    expect(get().dirtySystemIds).toEqual(new Set(['one', 'two']));
-    expect(get().dirtyFleetIds).toEqual(new Set(['alpha', 'beta']));
-    expect(get().dirtyTimeline).toBe(true);
+    expect(get().dirtySystemIds).toEqual(new Set(['two']));
+    expect(get().dirtyFleetIds).toEqual(new Set(['beta']));
+    expect(get().dirtyTimeline).toBe(false);
     expect(mocks.logAction).toHaveBeenCalledWith(
       'planet_stats_updated',
       'system',
@@ -408,7 +408,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     });
   });
 
-  it('retains only failed work and edits made during save, with undo stopping at saved values', async () => {
+  it('retains only failed work, with its steps as they were', async () => {
     await load();
     await get().addCustomFleet(newFleet);
     await get().removeCustomSystem(world.id);
@@ -418,21 +418,16 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     expect(get().pendingChanges).toHaveLength(3);
     mocks.deleteCustomSystem.mockRejectedValueOnce(new Error('offline'));
     mocks.loadMapRow.mockResolvedValueOnce(world);
-    const saving = get().saveAllChanges();
-    get().updateFleetStats(newFleet.id, { name: 'Later' });
-    get().updateFleetStats(armada.id, { commander: 'AB' });
-    await saving;
-    expect(
-      get()
-        .pendingChanges.map((c) => c.change)
-        .sort(),
-    ).toEqual(['deleted', 'edited', 'edited']);
+    await get().saveAllChanges();
+    // The offline one is looked for, and it is still there.
+    await get().settleSaves();
+    expect(get().pendingChanges).toMatchObject([{ id: world.id, change: 'deleted' }]);
     expect(get().writeError).toBeTruthy();
     expect(mocks.logAction).toHaveBeenCalledTimes(2);
     get().undo();
-    expect(fleet()?.commander).toBe('A');
-    get().undo();
-    expect(fleet(newFleet.id)?.name).toBe(newFleet.name);
+    expect(system()).toBeDefined();
+    expect(get().canUndo).toBe(false);
+    get().removeCustomSystem(world.id);
     await get().saveAllChanges();
     expect(mocks.insertCustomFleet).toHaveBeenCalledTimes(1);
     expect(mocks.deleteCustomSystem).toHaveBeenCalledTimes(2);
@@ -532,7 +527,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
   });
 
   it.each(['before', 'after', 'retry'])(
-    'recognises its own insert %s a lost response and retains later edits',
+    'recognises its own insert %s a lost response',
     async (order) => {
       await load();
       await get().addCustomFleet(newFleet);
@@ -541,11 +536,14 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
         if (order === 'before') get().applyRemoteFleetUpsert(saved);
         throw new Error('response lost');
       });
-      const saving = get().saveAllChanges();
-      get().updateFleetStats(newFleet.id, { commander: 'Later' });
-      await saving;
+      await get().saveAllChanges();
       if (order === 'after') get().applyRemoteFleetUpsert(saved);
-      if (order === 'retry') mocks.loadMapRow.mockResolvedValueOnce(saved);
+      if (order === 'retry') {
+        mocks.loadMapRow.mockResolvedValueOnce(saved);
+        await get().settleSaves();
+      }
+      expect(get().pendingChanges).toEqual([]);
+      get().updateFleetStats(newFleet.id, { commander: 'Later' });
       await get().saveAllChanges();
       expect(mocks.insertCustomFleet).toHaveBeenCalledTimes(1);
       expect(mocks.saveFleet).toHaveBeenCalledWith(
@@ -591,7 +589,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     expect(get().pendingChanges).toEqual([]);
   });
 
-  it('retains only later local actions if an insert receipt arrives after a newer shared edit', async () => {
+  it('keeps a newer shared edit when an insert receipt arrives after it', async () => {
     await load();
     await get().addCustomFleet(newFleet);
     const receipt = {
@@ -605,15 +603,13 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     };
     mocks.insertCustomFleet.mockImplementationOnce(async () => {
       get().applyRemoteFleetUpsert(receipt);
-      get().updateFleetStats(newFleet.id, { commander: 'Later' });
       get().applyRemoteFleetUpsert(newer);
       return receipt;
     });
     await get().saveAllChanges();
     get().applyRemoteFleetUpsert(receipt);
-    expect(get().pendingChanges[0]).toMatchObject({ change: 'edited', fields: ['commander'] });
-    expect(get().conflicts[0]?.collision).toBeFalsy();
-    get().undo();
+    expect(get().pendingChanges).toEqual([]);
+    expect(get().conflicts).toEqual([]);
     expect(fleet(newFleet.id)).toEqual(newer);
     expect(get().canUndo).toBe(false);
     expect(mocks.logAction).toHaveBeenCalledTimes(1);
@@ -649,16 +645,19 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     expect(get().canUndo).toBe(false);
   });
 
-  it('honours a local removal made while the insert is being confirmed', async () => {
+  it('refuses a local removal while the insert is being confirmed, and takes it afterwards', async () => {
     await load();
     await get().addCustomFleet(newFleet);
     const saved = { ...newFleet, stored: { updatedAt: 'v6', createdBy: 'user-1' } };
     mocks.insertCustomFleet.mockImplementationOnce(async () => {
-      await get().removeCustomFleet(newFleet.id);
+      expect(get().removeCustomFleet(newFleet.id)).toMatchObject({ id: newFleet.id });
       get().applyRemoteFleetUpsert(saved);
       return saved;
     });
     await get().saveAllChanges();
+    expect(get().pendingChanges).toEqual([]);
+    expect(fleet(newFleet.id)).toEqual(saved);
+    get().removeCustomFleet(newFleet.id);
     expect(get().pendingChanges[0]?.change).toBe('deleted');
     get().undo();
     expect(fleet(newFleet.id)).toEqual(saved);
@@ -688,7 +687,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     await get().addCustomSystem(item);
     mocks.insertCustomSystem.mockRejectedValueOnce(new Error('offline'));
     await get().saveAllChanges();
-    expect(get().writeError).toBeTruthy();
+    expect(get().pendingChanges).toMatchObject([{ lock: 'checking' }]);
     get().applyRemoteSystemUpsert({
       ...item,
       planets: [{ ...item.planets[0], hyperlanes: undefined }],
@@ -814,20 +813,18 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     expect(mocks.logAction).toHaveBeenCalledTimes(1);
   });
 
-  it('does not undo a replacement row edited before the old delete receipt', async () => {
+  it('leaves a replacement row alone when the old delete receipt comes after it', async () => {
     await load();
     await get().removeCustomFleet(armada.id);
     const replacement = { ...armada, name: 'Replacement', stored: { updatedAt: 'v10' } };
     mocks.deleteCustomFleet.mockImplementationOnce(async () => {
       get().applyRemoteFleetDelete(armada.id);
       get().applyRemoteFleetUpsert(replacement);
-      get().updateFleetStats(armada.id, { commander: 'New' });
     });
     await get().saveAllChanges();
-    expect(get().pendingChanges[0]?.change).toBe('edited');
-    expect(fleet()).toMatchObject({ name: 'Replacement', commander: 'New' });
+    expect(get().pendingChanges).toEqual([]);
     expect(get().conflicts).toEqual([]);
-    get().undo();
+    expect(get().canUndo).toBe(false);
     expect(fleet()).toEqual(replacement);
   });
 
@@ -920,12 +917,12 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     mocks.saveFleet.mockImplementationOnce(async (fleet) => {
       const saved = { ...fleet, stored: { updatedAt: 'v2' } };
       get().applyRemoteFleetUpsert(saved);
-      get().updateFleetMarkerSize('alpha', 3);
       return saved;
     });
     await get().saveAllChanges();
     expect(get().conflicts).toHaveLength(0);
-    expect(get().hasPendingChanges).toBe(true);
+    expect(get().hasPendingChanges).toBe(false);
+    get().updateFleetMarkerSize('alpha', 3);
     mocks.saveFleet.mockImplementationOnce(async (fleet) => {
       get().applyRemoteFleetDelete('alpha');
       return { ...fleet, stored: { updatedAt: 'v3' } };

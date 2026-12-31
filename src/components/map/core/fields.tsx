@@ -5,7 +5,7 @@ import { TOPDOWN_MARKER_MAX_SIZE, TOPDOWN_MARKER_MIN_SIZE } from '@/config/topDo
 import { FactionIcon } from './FactionIcon';
 import { useFaction } from './hooks';
 import { unknownFaction } from './text';
-import { useDraft, type Commit } from './useDraft';
+import { useDraft, useHandOver, type Commit } from './useDraft';
 
 /* Small controls both looks and both builders use. They carry no layout of their own. */
 
@@ -208,7 +208,7 @@ export function Stepper({
     known ? String(value) : '',
     (text, contested) => {
       const parsed = parseInt(text, 10);
-      if (!Number.isNaN(parsed)) onChange(bounded(parsed), contested);
+      if (!Number.isNaN(parsed)) return onChange(bounded(parsed), contested);
     },
     (a, b) => parseInt(a, 10) === parseInt(b, 10),
   );
@@ -256,18 +256,19 @@ export function ListField({
 }: {
   label: string;
   items: string[];
-  onChange: (items: string[]) => void;
+  onChange: Commit<string[]>;
   placeholder: string;
 }) {
   const [draft, setDraft] = useState('');
-  const add = () => {
+  const { now: add, wait } = useHandOver((changed) => {
     const next = draft
       .split(',')
       .map((t) => t.trim())
       .filter((t) => t && !items.includes(t));
-    if (next.length) onChange([...items, ...next]);
+    const refused = next.length > 0 && onChange([...items, ...next], changed);
+    if (refused) return refused;
     setDraft('');
-  };
+  });
   return (
     <Field label={label}>
       {(id) => (
@@ -288,7 +289,10 @@ export function ListField({
             id={id}
             value={draft}
             placeholder={items.length ? 'Add another' : placeholder}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              wait();
+              setDraft(e.target.value);
+            }}
             onBlur={add}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && draft.trim()) {

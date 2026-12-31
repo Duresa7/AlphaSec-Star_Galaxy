@@ -44,14 +44,15 @@ import {
   buildPlaced,
   cancelPlacing,
   canPlace,
-  moveLabel,
   isWorkedOn,
+  moveLabel,
   newThing,
   remove,
   setDown,
   startMoving,
   startPlacing,
   switchLook,
+  targetOf,
   undo,
   wholeSystem,
 } from '../core/actions';
@@ -95,6 +96,7 @@ import {
   type LoadState,
 } from '../core/hooks';
 import { otherLook, type LookProps } from '../core/look';
+import { LockNote } from '../core/LockNote';
 import { ArrivalTitle, LookPicker } from '../core/overlays';
 import {
   changeName,
@@ -1338,7 +1340,7 @@ function Changes({ phone }: { phone: boolean }) {
                     type="button"
                     className="p-link"
                     aria-label={`Revert ${changeName(c)}`}
-                    disabled={busy || c.unanswered}
+                    disabled={busy || Boolean(c.lock)}
                     onClick={() => revertChange(c.kind, c.id)}
                   >
                     Revert
@@ -1465,6 +1467,7 @@ function Inspector({
         {admin && <span className="mod-tip">Click text to edit it</span>}
       </PanelTop>
       <div className="mod-body" ref={body} key={id}>
+        <LockNote target={targetOf(resolved)} />
         {resolved.kind === 'fleet' ? (
           <FleetPanel fleet={resolved.fleet} admin={admin && Boolean(resolved.fleet.isCustom)} />
         ) : resolved.kind === 'planet' ? (
@@ -1517,7 +1520,9 @@ function PlanetPanel({
           placeholder="Unnamed"
           maxLength={30}
           editable={admin && Boolean(system.isCustom)}
-          onChange={(name, contested) => name && editPlanet(planet, { name }, contested)}
+          onChange={(name, contested) =>
+            name ? editPlanet(planet, { name }, contested) : undefined
+          }
         />
         <div className="mod-by">
           <span className="mod-faction">
@@ -1595,7 +1600,7 @@ function FleetPanel({ fleet, admin }: { fleet: Fleet; admin: boolean }) {
           placeholder="Unnamed"
           maxLength={30}
           editable={admin}
-          onChange={(name, contested) => name && editFleet(fleet, { name }, contested)}
+          onChange={(name, contested) => (name ? editFleet(fleet, { name }, contested) : undefined)}
         />
         <div className="mod-by">
           <span className="mod-faction">
