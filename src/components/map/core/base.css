@@ -718,7 +718,7 @@ select.p-input {
   width: 28px;
   height: 28px;
   overflow: hidden;
-  border-radius: var(--p-radius);
+  border-radius: 50%;
   font-size: 12px;
   font-weight: 600;
   color: var(--p-on-accent);
