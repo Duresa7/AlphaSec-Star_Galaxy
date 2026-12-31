@@ -743,6 +743,71 @@ describe('more than one page of planets and fleets', () => {
         expect(data().fleets.filter((f) => f.shipCount === 42)).toHaveLength(60);
       },
     );
+
+    // Every row changed, which is read by page, and all but one, which is read by ID.
+    describe.each([
+      ['page', 60],
+      ['ID', 59],
+    ])('by %s', (_, changed) => {
+      /** Does something once the versions are known, right before the first rows are read. */
+      const beforeRows = (act: () => void) => {
+        let done = false;
+        server.intercept = (request, answer) => {
+          if (!done && request.table === 'custom_fleets' && request.params.get('select') === '*') {
+            done = true;
+            act();
+          }
+          return answer();
+        };
+      };
+      beforeEach(async () => {
+        server.tables.custom_fleets = many(60, FLEET);
+        await load();
+        for (let n = 0; n < changed; n++) server.edit('custom_fleets', id(n), { ship_count: 42 });
+      });
+
+      it('does not take a row that is missing for a deletion until the list says so', async () => {
+        beforeRows(() => server.remove('custom_fleets', id(5)));
+        await expect(catchUp()).rejects.toThrow('Not every fleet that changed has come.');
+        expect(fleet(id(5))?.shipCount).toBe(12);
+        expect(data().fleets.filter((f) => f.shipCount === 42)).toHaveLength(changed - 1);
+        await catchUp();
+        expect(fleet(id(5))).toBeUndefined();
+        expect(data().fleets).toHaveLength(59);
+      });
+
+      it('deletes nothing when the role is lost after the version list', async () => {
+        beforeRows(() => (server.tables.profiles[0].role = 'user'));
+        await expect(catchUp()).rejects.toThrow();
+        expect(data().fleets.filter((f) => f.shipCount === 12)).toHaveLength(60);
+        server.tables.profiles[0].role = 'admin';
+        await catchUp();
+        expect(data().fleets.filter((f) => f.shipCount === 42)).toHaveLength(changed);
+      });
+    });
+
+    it.each([
+      [1000, 1000, 1],
+      [2500, 2500, 3],
+      [2500, 120, 3],
+    ])('of %i fleets reads %i in %i requests, each once', async (total, changed, requests) => {
+      server.tables.custom_fleets = many(total, FLEET);
+      await load();
+      for (let n = 0; n < changed; n++) server.edit('custom_fleets', id(n), { ship_count: 42 });
+      server.requests = [];
+      const sent: unknown[] = [];
+      server.intercept = (request, answer) => {
+        const reply = answer();
+        if (request.params.get('select') === '*') {
+          sent.push(...(reply.body as Array<{ id: string }>).map((row) => row.id));
+        }
+        return reply;
+      };
+      await catchUp();
+      expect(reads()).toHaveLength(requests);
+      expect(sent).toEqual(Array.from({ length: changed }, (_, n) => id(n)));
+      expect(data().fleets.filter((f) => f.shipCount === 42)).toHaveLength(changed);
+    });
   });
 
   it('catches up even when the server sends fewer at a time than were asked for', async () => {
