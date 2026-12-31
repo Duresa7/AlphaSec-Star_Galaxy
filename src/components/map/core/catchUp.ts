@@ -1,4 +1,10 @@
-import { loadMapRows, loadVersions } from '@/data/supabaseStorage';
+import {
+  IDS_AT_ONCE,
+  loadCustomFleets,
+  loadCustomSystems,
+  loadMapRows,
+  loadVersions,
+} from '@/data/supabaseStorage';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import type { MarkerKind } from './refetch';
 
@@ -24,12 +30,18 @@ export async function catchUpWith(
   const before = store.versions(kind);
   const now = await loadVersions(kind);
   const changed = [...now].filter(([id, version]) => !store.holdsVersion(kind, id, version));
-  const rows = changed.length
-    ? await loadMapRows(
-        kind,
-        changed.map(([id]) => id),
-      )
-    : [];
+  let rows;
+  if (changed.length === now.size && changed.length > IDS_AT_ONCE) {
+    // Paging saves round trips when every row is needed. Ignore additions since the version list.
+    const all =
+      kind === 'system' ? await loadCustomSystems(signal) : await loadCustomFleets(signal);
+    rows = all.filter((row) => now.has(row.id));
+  } else {
+    rows = await loadMapRows(
+      kind,
+      changed.map(([id]) => id),
+    );
+  }
   if (signal.aborted) return;
   store.applyTogether(() => {
     for (const item of rows) {

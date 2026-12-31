@@ -473,7 +473,7 @@ export async function loadVersions(kind: 'system' | 'fleet') {
 }
 
 /** An address can hold only so many IDs. */
-const IDS_AT_ONCE = 50;
+export const IDS_AT_ONCE = 50;
 
 /** These rows as they are stored now. The ones that are no longer there are left out. */
 export async function loadMapRows(kind: 'system' | 'fleet', ids: string[]) {
