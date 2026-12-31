@@ -306,7 +306,7 @@ export function CreditsPage() {
                   </a>
                 </li>
                 <li>
-                  <strong>Changes:</strong> None
+                  <strong>Changes:</strong> One texture reduced to half size
                 </li>
               </ul>
             </div>
