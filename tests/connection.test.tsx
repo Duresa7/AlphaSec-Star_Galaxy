@@ -898,6 +898,19 @@ describe('when the answer to a save gets lost', () => {
       throw new TypeError('Failed to fetch');
     };
   };
+  /** The next change gets no answer, and nothing else does until the connection is back. */
+  const goOffline = (arrives = true) => {
+    let sent = false;
+    server.live = false;
+    server.drop();
+    server.intercept = (request, answer) => {
+      if (request.method !== 'GET' && !sent) {
+        sent = true;
+        if (arrives) answer();
+      }
+      throw new TypeError('Failed to fetch');
+    };
+  };
   const save = async () => {
     void data().saveAllChanges();
     await wait(500);
@@ -928,13 +941,12 @@ describe('when the answer to a save gets lost', () => {
   ])('recognises it when it only looks for it on the next try (%s)', async (_, change) => {
     await openMap();
     await wait(15_000);
-    server.live = false;
-    server.drop();
     act(change);
-    loseAnswer();
+    goOffline();
     await save();
     expect(data().pendingChanges).toHaveLength(1);
     expect(page()).toMatch(/Check your connection/);
+    server.intercept = null;
     await save();
     expect(data().conflicts).toEqual([]);
     expect(data().pendingChanges).toEqual([]);
@@ -971,17 +983,8 @@ describe('when the answer to a save gets lost', () => {
   const placeUnanswered = async (arrives = true) => {
     await openMap();
     await wait(15_000);
-    server.live = false;
-    server.drop();
     act(() => void data().addCustomFleet({ ...fleet()!, id: 'new', name: 'New' }));
-    if (arrives) loseAnswer();
-    else {
-      server.intercept = (request, answer) => {
-        if (request.method === 'GET') return answer();
-        server.intercept = null;
-        throw new TypeError('Failed to fetch');
-      };
-    }
+    goOffline(arrives);
     await save();
     expect(server.tables.custom_fleets).toHaveLength(arrives ? 3 : 2);
   };
@@ -997,6 +1000,7 @@ describe('when the answer to a save gets lost', () => {
   ])('asks before it sends something new again that %s', async (_, arrives, answer, left) => {
     await placeUnanswered(arrives);
     if (arrives) server.remove('custom_fleets', 'new');
+    server.intercept = null;
     await save();
     expect(page()).toContain('New may have been saved already');
     expect(server.tables.custom_fleets).toHaveLength(2);
@@ -1015,12 +1019,150 @@ describe('when the answer to a save gets lost', () => {
       act(() => remove({ kind: 'fleet', fleet: fleet('new')! }));
       expect(fleet('new')).toBeUndefined();
       expect(data().pendingChanges).toMatchObject([{ id: 'new', change: 'deleted' }]);
+      server.intercept = null;
       await save();
       expect(server.tables.custom_fleets).toHaveLength(2);
       expect(data().conflicts).toEqual([]);
       expect(data().pendingChanges).toEqual([]);
     },
   );
+
+  describe('and nothing else gets through either', () => {
+    const stored = (id = 'dawn') => server.tables.custom_fleets.find((f) => f.id === id);
+    const undoButton = () => screen.queryByRole('button', { name: 'Undo the last change' });
+    const WAITS = /not known yet whether the last save of D.* arrived.*cannot be undone/;
+    const start = async (change: () => void, arrives = true) => {
+      await openMap();
+      await wait(15_000);
+      act(change);
+      goOffline(arrives);
+      await save();
+      expect(data().pendingChanges).toMatchObject([{ unanswered: true }]);
+    };
+    const rename = () => data().updateFleetStats('dawn', { name: 'Dawn Two' });
+    const CHANGES: Array<[string, () => void]> = [
+      ['a deletion', () => void data().removeCustomFleet('dawn')],
+      ['a new commander', () => data().updateFleetStats('dawn', { commander: 'Mine' })],
+    ];
+
+    it.each(CHANGES)('nothing takes back %s that may have arrived', async (_, change) => {
+      await start(change);
+      const shown = fleet()?.commander;
+      expect(page()).toMatch(WAITS);
+      expect(undoButton()).toBeNull();
+      act(() => {
+        data().undo();
+        data().undoDeletion({ kind: 'fleet', id: 'dawn' });
+        data().revertChange('fleet', 'dawn');
+        void data().discardAllChanges();
+      });
+      expect(fleet()?.commander).toBe(shown);
+      expect(data().pendingChanges).toHaveLength(1);
+      // The connection is back, and the tab finds out by itself.
+      server.intercept = null;
+      await wait(11_000);
+      expect(data().pendingChanges).toEqual([]);
+      expect(fleet()?.commander).toBe(stored()?.commander);
+      expect(page()).not.toMatch(WAITS);
+    });
+
+    it.each(CHANGES)('%s that never arrived can be taken back afterwards', async (_, change) => {
+      await start(change, false);
+      server.intercept = null;
+      await wait(11_000);
+      expect(page()).not.toMatch(WAITS);
+      expect(data().pendingChanges).toHaveLength(1);
+      fireEvent.click(undoButton()!);
+      expect(data().pendingChanges).toEqual([]);
+      expect(fleet()?.commander).toBe('Old');
+      expect(stored()?.commander).toBe('Old');
+    });
+
+    it('a correction afterwards is saved, however often looking for it fails', async () => {
+      await start(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+      act(() => data().updateFleetStats('dawn', { commander: 'Old' }));
+      // The correction itself can be taken back.
+      act(() => data().undo());
+      expect(fleet()?.commander).toBe('Mine');
+      act(() => data().updateFleetStats('dawn', { commander: 'Old' }));
+      for (let n = 0; n < 3; n++) {
+        await save();
+        // The client tries a read again by itself for a while.
+        await wait(20_000);
+        expect(data().pendingChanges).toMatchObject([{ id: 'dawn', unanswered: true }]);
+        expect(page()).toMatch(WAITS);
+      }
+      server.intercept = null;
+      act(() => data().updateFleetStats('dusk', { commander: 'Second' }));
+      await save();
+      expect(stored('dusk')?.commander).toBe('Second');
+      expect(stored()?.commander).toBe('Old');
+      expect(data().pendingChanges).toEqual([]);
+    });
+
+    it('discarding keeps only what may have arrived', async () => {
+      await start(rename);
+      act(() => {
+        data().updateFleetStats('dawn', { commander: 'Later' });
+        data().updateFleetStats('dusk', { commander: 'Mine' });
+        void data().discardAllChanges();
+      });
+      expect(data().pendingChanges).toMatchObject([{ id: 'dawn', fields: ['name'] }]);
+      expect(fleet('dusk')?.commander).toBe('Old');
+    });
+
+    it('a new fleet does not come back after it was taken away', async () => {
+      await placeUnanswered();
+      act(() => data().undo());
+      expect(fleet('new')).toBeDefined();
+      server.intercept = null;
+      await wait(11_000);
+      expect(data().pendingChanges).toEqual([]);
+      expect(fleet('new')).toBeDefined();
+      expect(stored('new')).toBeDefined();
+    });
+
+    it('taking away a new fleet that someone changed since is a question', async () => {
+      await placeUnanswered();
+      act(() => void data().removeCustomFleet('new'));
+      // Someone who saw it on the shared map gives it a name, and this tab does not hear of it.
+      const { tell } = server;
+      server.tell = () => {};
+      server.edit('custom_fleets', 'new', { name: 'Theirs' });
+      server.tell = tell;
+      server.intercept = null;
+      await wait(11_000);
+      expect(data().pendingChanges).toMatchObject([{ id: 'new', change: 'deleted' }]);
+      expect(data().conflicts).toMatchObject([{ id: 'new', deleted: false }]);
+      act(() => data().resolveConflict(data().conflicts[0], 'local'));
+      await save();
+      expect(stored('new')).toBeUndefined();
+      expect(fleet('new')).toBeUndefined();
+      expect(data().pendingChanges).toEqual([]);
+    });
+
+    it('later work on a new fleet joins what someone changed on it since', async () => {
+      await placeUnanswered();
+      act(() => data().updateFleetStats('new', { commander: 'Mine' }));
+      server.edit('custom_fleets', 'new', { name: 'Theirs' });
+      server.intercept = null;
+      await wait(11_000);
+      act(() => data().resolveConflict(data().conflicts[0], 'local'));
+      await save();
+      expect(stored('new')).toMatchObject({ name: 'Theirs', commander: 'Mine' });
+      expect(data().pendingChanges).toEqual([]);
+    });
+
+    it('opening the map again tells as well', async () => {
+      await start(rename);
+      await visit('/');
+      server.intercept = null;
+      await visit('/map');
+      await wait(500);
+      expect(data().pendingChanges).toEqual([]);
+      expect(fleet()?.name).toBe('Dawn Two');
+    });
+  });
 
   it.each([
     ['New', { bar_color: '#333333' }, true, { label: 'New', bar_color: '#333333' }],

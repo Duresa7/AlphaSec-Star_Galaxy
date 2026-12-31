@@ -98,8 +98,8 @@ const buildFleet = (id: string): Fleet => ({
 });
 
 describe('useGalaxyDataStore.saveAllChanges', () => {
-  beforeEach(async () => {
-    await useGalaxyDataStore.getState().discardAllChanges();
+  beforeEach(() => {
+    useGalaxyDataStore.getState().forgetChanges();
     vi.clearAllMocks();
     useFactionStore.setState(useFactionStore.getInitialState());
     mocks.loadMapRow.mockReset();
@@ -417,6 +417,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     await get().saveAllChanges();
     expect(get().pendingChanges).toHaveLength(3);
     mocks.deleteCustomSystem.mockRejectedValueOnce(new Error('offline'));
+    mocks.loadMapRow.mockResolvedValueOnce(world);
     const saving = get().saveAllChanges();
     get().updateFleetStats(newFleet.id, { name: 'Later' });
     get().updateFleetStats(armada.id, { commander: 'AB' });
@@ -582,10 +583,12 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     get().updateFleetMarkerSize(armada.id, 3);
     get().applyRemoteFleetUpsert({ ...armada, name: 'Latest', stored: { updatedAt: 'v2' } });
     get().resolveConflict(get().conflicts[0], 'local');
+    expect(fleet()).toMatchObject({ name: 'Latest', commander: 'Local', markerSize: 3 });
+    // Merging ends the history: what is left is one step back to what is shared.
     get().undo();
-    expect(fleet()).toMatchObject({ name: 'Latest', commander: 'Local' });
-    await get().saveAllChanges();
-    expect(fleet()?.name).toBe('Latest');
+    expect(fleet()).toEqual({ ...armada, name: 'Latest', stored: { updatedAt: 'v2' } });
+    expect(get().canUndo).toBe(false);
+    expect(get().pendingChanges).toEqual([]);
   });
 
   it('retains only later local actions if an insert receipt arrives after a newer shared edit', async () => {
@@ -668,7 +671,8 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     await get().removeCustomFleet(armada.id);
     get().applyRemoteFleetUpsert({ ...armada, name: 'Remote', stored: { updatedAt: 'v6' } });
     get().undo();
-    expect(fleet()).toMatchObject({ name: 'Remote', markerSize: 4 });
+    // The question is still open, so this is what it was before the deletion.
+    expect(fleet()).toMatchObject({ name: 'armada', markerSize: 4 });
     expect(get().conflicts).toHaveLength(1);
     get().undo();
     expect(fleet()?.name).toBe('Remote');
@@ -795,8 +799,8 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     await load();
     await get().addCustomSystem(newWorld);
     mocks.insertCustomSystem.mockRejectedValueOnce(new Error('lost'));
+    mocks.loadMapRow.mockRejectedValue(new Error('read failed'));
     await get().saveAllChanges();
-    mocks.loadMapRow.mockRejectedValueOnce(new Error('read failed'));
     await get().saveAllChanges();
     expect(mocks.insertCustomSystem).toHaveBeenCalledTimes(1);
     expect(get().pendingChanges[0].change).toBe('created');
@@ -1132,6 +1136,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
 
     mocks.loadCustomSystems.mockResolvedValue([customSystem]);
     mocks.loadCustomFleets.mockResolvedValue([customFleet]);
+    mocks.loadMapRow.mockResolvedValue(customSystem);
 
     await useGalaxyDataStore.getState().initializeData();
 
@@ -1151,6 +1156,12 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
       .getState()
       .updateCustomFleetPosition('fleet-ok', new THREE.Vector3(40, 0, 40));
 
+    // A failure without an answer can still have been stored, until a look at the map says no.
+    await useGalaxyDataStore.getState().discardAllChanges();
+    expect(
+      useGalaxyDataStore.getState().systems.find((s) => s.id === 'system-fail')?.position.x,
+    ).toBe(10);
+    await useGalaxyDataStore.getState().settleSaves();
     await useGalaxyDataStore.getState().discardAllChanges();
 
     const state = useGalaxyDataStore.getState();

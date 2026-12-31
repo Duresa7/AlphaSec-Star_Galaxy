@@ -22,6 +22,8 @@ import { refetch, stopFetching, type MarkerKind } from './refetch';
 const FACTION_REFRESH_MS = 300;
 /** Live messages that come faster than this are shown together. */
 const TOGETHER_MS = 100;
+/** How often to ask what became of a save that got no answer. Not at once: it can still arrive. */
+const SETTLE_MS = 5000;
 
 // The changed row is applied straight from the realtime payload rather than refetched. A full
 // reload costs ~247kB per save per connected client, the pattern most likely to burn through the
@@ -205,8 +207,13 @@ export function useSharedMap() {
           }),
       catchUp,
     );
+    const settling = window.setInterval(
+      () => void useGalaxyDataStore.getState().settleSaves(),
+      SETTLE_MS,
+    );
     return () => {
       window.clearTimeout(refresh);
+      window.clearInterval(settling);
       stopFetching();
       yearMessages++;
       stop();

@@ -233,6 +233,40 @@ export function mergeWork<T>(
   return { value, clashes };
 }
 
+/** What was changed about an item itself, or about one of its planets. */
+export interface ChangedPart {
+  planetId?: string;
+  fields: string[];
+}
+
+function changedFields(before: object, after: object, follows: string[]) {
+  const [was, now] = [before, after].map((item) => new Map<string, unknown>(Object.entries(item)));
+  return [...new Set([...was.keys(), ...now.keys()])].filter(
+    (key) => !follows.includes(key) && !equalJSON(was.get(key), now.get(key)),
+  );
+}
+
+/** What is different between where someone began and where they ended. */
+export function changedParts(before: unknown, after: unknown): ChangedPart[] {
+  if (isSystem(before) && isSystem(after)) {
+    // Its faction and record are those of its first planet.
+    const own = changedFields(before, after, ['stored', 'planets', 'faction', 'description']);
+    const planets = after.planets.flatMap((planet): ChangedPart[] => {
+      const was = before.planets.find(({ id }) => id === planet.id);
+      return was ? [{ planetId: planet.id, fields: changedFields(was, planet, []) }] : [];
+    });
+    return [{ fields: own }, ...planets].filter(({ fields }) => fields.length > 0);
+  }
+  if (isFleet(before) && isFleet(after)) {
+    const refitted = !equalJSON(fitting(before.composition), fitting(after.composition));
+    const fields = changedFields(before, after, ['stored', 'composition']);
+    // The total follows from the list.
+    const rest = refitted ? fields.filter((key) => key !== 'shipCount') : fields;
+    return [{ fields: refitted ? [...rest, 'composition'] : rest }];
+  }
+  return [{ fields: ['currentYear'] }];
+}
+
 /** Whether there is work on a planet that the shared system no longer has. */
 export function planetIsGone(base: unknown, mine: unknown, theirs: unknown) {
   if (!isSystem(base) || !isSystem(mine) || !isSystem(theirs)) return false;

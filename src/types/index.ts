@@ -418,6 +418,8 @@ export interface PendingChange {
   name: string;
   change: 'created' | 'edited' | 'deleted';
   fields: string[];
+  /** Its last save got no answer. It may have arrived, so it cannot be taken back for now. */
+  unanswered?: boolean;
 }
 
 /** Something on the map that was deleted here and not saved yet. */
@@ -504,6 +506,9 @@ export interface GalaxyDataStore {
   /** Unsaved work can wait out of sight, so that the map shows only what is shared. */
   showUnsaved: (show: boolean) => void;
   saveAllChanges: () => Promise<void>;
+  /** Finds out whether saves that got no answer arrived. */
+  settleSaves: () => Promise<void>;
+  /** Everything goes back to the shared map, except what may have become part of it. */
   discardAllChanges: () => Promise<void>;
   /** Drops every unsaved change at once, even in the middle of saving them. */
   forgetChanges: () => void;
