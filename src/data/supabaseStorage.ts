@@ -156,12 +156,22 @@ export interface DbFleet {
   created_by: string | null;
 }
 
+/**
+ * A share written as text counts if it is a plain number, and nothing else does. The database goes
+ * by the same rule in `app_private.share_of`.
+ */
+const PLAIN_NUMBER = /^[ \t\n\r]*[+]?([0-9]+[.]?[0-9]*|[.][0-9]+)[ \t\n\r]*$/;
+const readShare = (share: unknown) => {
+  if (typeof share === 'number') return share;
+  return typeof share === 'string' && PLAIN_NUMBER.test(share) ? Number(share) : NaN;
+};
+
 /** Old rows can hold a share as text, or one that is no share at all. */
 const readShares = ({ factionControl }: Partial<DbPlanet>): Planet['factionControl'] =>
   factionControl && typeof factionControl === 'object'
     ? Object.fromEntries(
         Object.entries(factionControl)
-          .map(([id, share]): [string, number] => [id, Number(share)])
+          .map(([id, share]): [string, number] => [id, readShare(share)])
           .filter(([, share]) => Number.isFinite(share) && share > 0),
       )
     : undefined;
