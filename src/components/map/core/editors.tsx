@@ -489,7 +489,7 @@ const nameOfShip = ({ name, catalogId }: FleetShipEntry) =>
  * It keeps that when someone else adds or removes another ship, so a number being typed stays with
  * the right one.
  */
-function shipKeys(entries: FleetShipEntry[]) {
+export function shipKeys(entries: FleetShipEntry[]) {
   const seen = new Map<string, number>();
   return entries.map((entry) => {
     const ship = JSON.stringify({ ...entry, quantity: undefined });

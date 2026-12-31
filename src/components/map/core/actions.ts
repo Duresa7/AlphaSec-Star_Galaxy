@@ -17,7 +17,7 @@ import { shipCatalog } from '@/data/shipCatalog';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
-import { addCatalogShip, fitting, shipTotal } from '@/utils/fleetComposition';
+import { addCatalogShip, fitting, shipTotal, shipTotalAfter } from '@/utils/fleetComposition';
 import { getSolePlanet } from '@/utils/places';
 import { landing, middleSpot } from '../scene/mapView';
 import { choose, clearSelection, isCustom, markerIdOf, type Resolved } from './selection';
@@ -319,9 +319,25 @@ export const fleetNow = (
 ) => fleets.find((f) => f.id === fleetId);
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-/** A part of a design by what someone can change about it. */
-const plain = (part: unknown) =>
-  typeof part === 'string' ? part.trim() : Array.isArray(part) ? fitting(part) : part;
+const plain = (part: unknown) => (typeof part === 'string' ? part.trim() : part);
+
+/** A fleet in the builder, with its list of ships and their total as one part. */
+const fit = (draft: FleetDraft, total: number) => ({
+  ...draft,
+  composition: [fitting(draft.composition), total],
+});
+
+/** Which parts of a fleet were changed in the builder, and which on the map since it was opened. */
+const compareFit = (
+  draft: FleetDraft,
+  { start, total }: { start: FleetDraft; total: number },
+  live: Fleet,
+) =>
+  compareParts(
+    fit(draft, shipTotalAfter(total, start.composition, draft.composition)),
+    fit(start, total),
+    fit(draftOfFleet(live), live.shipCount),
+  );
 
 /**
  * Compares a draft with what it was copied from and with the map as it is now. `mine` is what was
@@ -337,13 +353,17 @@ function compareParts<T extends object>(draft: T, start: T, live: T) {
 }
 
 /** Takes over what someone else changed, except where it was changed in the builder too. */
-function follow<T extends object, E extends { start: T }>(draft: T, editing: E, live: T) {
-  const { start } = editing;
-  const { mine, theirs } = compareParts(draft, start, live);
+function follow<T extends object, E extends { start: T }>(
+  draft: T,
+  editing: E,
+  live: T,
+  { mine, theirs }: { mine: Array<keyof T>; theirs: Array<keyof T> },
+) {
   const parts = theirs.filter((key) => !mine.includes(key));
   if (!parts.length) return null;
   const news = Object.fromEntries(parts.map((key) => [key, live[key]]));
-  return { draft: { ...draft, ...news }, editing: { ...editing, start: { ...start, ...news } } };
+  const start = { ...editing.start, ...news };
+  return { parts, draft: { ...draft, ...news }, editing: { ...editing, start } };
 }
 
 /** While a builder is open, whatever was not changed in it follows the shared map. */
@@ -352,20 +372,19 @@ export function followMap() {
   if (!builder?.editing) return;
   if (builder.kind === 'planet') {
     const planet = planetNow(builder.editing);
-    const next = planet && follow(builder.draft, builder.editing, draftOfPlanet(planet));
-    if (next) setBuilder({ kind: 'planet', ...next });
+    if (!planet) return;
+    const { draft, editing } = builder;
+    const live = draftOfPlanet(planet);
+    const next = follow(draft, editing, live, compareParts(draft, editing.start, live));
+    if (next) setBuilder({ kind: 'planet', draft: next.draft, editing: next.editing });
   } else {
     const fleet = fleetNow(builder.editing);
     if (!fleet) return;
-    const { draft, editing } =
-      follow(builder.draft, builder.editing, draftOfFleet(fleet)) ?? builder;
-    if (!editing) return;
-    // The total goes with the list of ships.
-    const listed = same(editing.start.composition, fleet.composition ?? []);
-    const total = listed ? fleet.shipCount : editing.total;
-    if (editing !== builder.editing || total !== editing.total) {
-      setBuilder({ kind: 'fleet', draft, editing: { ...editing, total } });
-    }
+    const { draft, editing } = builder;
+    const next = follow(draft, editing, draftOfFleet(fleet), compareFit(draft, editing, fleet));
+    if (!next) return;
+    const total = next.parts.includes('composition') ? fleet.shipCount : editing.total;
+    setBuilder({ kind: 'fleet', draft: next.draft, editing: { ...next.editing, total } });
   }
 }
 
@@ -448,7 +467,7 @@ function applyFit(
   { start, total, contested = [] }: Editing<FleetDraft> & { total: number },
 ) {
   ui().setBuilder(null);
-  const { mine, theirs } = compareParts(draft, start, draftOfFleet(fleet));
+  const { mine, theirs } = compareFit(draft, { start, total }, fleet);
   if (!mine.length) return;
   const fields = ({ name, commander, ...rest }: FleetDraft) => ({
     ...rest,

@@ -30,7 +30,7 @@ import {
   planetNow,
 } from '../core/actions';
 import { Dialog } from '../core/Dialog';
-import { OwnShipForm, PresetPicker, ShipRows, UnlistedShips } from '../core/editors';
+import { OwnShipForm, PresetPicker, shipKeys, ShipRows, UnlistedShips } from '../core/editors';
 import { presetOf } from '../core/edits';
 import {
   ColorField,
@@ -420,6 +420,7 @@ function FleetBuilder({
   // An older list can hold the same ship twice. The second one is listed below, not left out.
   const inCatalog = shipCatalog.map((ship) => composition.find((e) => e.catalogId === ship.id));
   const own = composition.filter((e) => !inCatalog.includes(e));
+  const keys = shipKeys(composition);
   const total = shipTotal(composition, unlisted);
   return (
     <Frame
@@ -488,6 +489,7 @@ function FleetBuilder({
                   </div>
                   {entry ? (
                     <Stepper
+                      key={keys[composition.indexOf(entry)]}
                       label={`${ship.name} count`}
                       value={entry.quantity}
                       onChange={(quantity, contested) => {
@@ -594,7 +596,7 @@ export default function Builder({ builder }: { builder: OpenBuilder }) {
       {...props}
       draft={builder.draft}
       unlisted={shipTotalAfter(
-        fleet?.shipCount ?? 0,
+        builder.editing?.total ?? 0,
         builder.editing?.start.composition,
         builder.draft.composition,
       )}
