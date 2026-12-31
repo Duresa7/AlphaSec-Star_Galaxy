@@ -1,3 +1,6 @@
+/** Time ran out, which says nothing about whether an answer was still on its way. */
+export class NoAnswerError extends Error {}
+
 export const withTimeout = <T>(
   promise: Promise<T>,
   timeoutMs: number,
@@ -5,7 +8,7 @@ export const withTimeout = <T>(
 ): Promise<T> =>
   new Promise<T>((resolve, reject) => {
     const timeoutId = globalThis.setTimeout(() => {
-      reject(new Error(timeoutMessage));
+      reject(new NoAnswerError(timeoutMessage));
     }, timeoutMs);
 
     promise.then(
@@ -21,11 +24,22 @@ export const withTimeout = <T>(
   });
 
 /** Asks for something and gives up after a while, which also ends the request. */
-export async function askWithin<T>(limitMs: number, ask: (signal: AbortSignal) => Promise<T>) {
+export async function askWithin<T>(
+  limitMs: number,
+  ask: (signal: AbortSignal) => Promise<T>,
+  parent?: AbortSignal,
+) {
+  parent?.throwIfAborted();
   const giveUp = new AbortController();
+  const stop = () => giveUp.abort();
+  parent?.addEventListener('abort', stop);
   try {
-    return await withTimeout(ask(giveUp.signal), limitMs, 'There was no answer in time.');
+    const answer = await withTimeout(ask(giveUp.signal), limitMs, 'There was no answer in time.');
+    // A transport that ignored cancellation may still have delivered an old answer.
+    parent?.throwIfAborted();
+    return answer;
   } finally {
-    giveUp.abort();
+    parent?.removeEventListener('abort', stop);
+    stop();
   }
 }

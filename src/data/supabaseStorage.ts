@@ -6,7 +6,7 @@ import { starSystems } from './galaxyData';
 import * as THREE from 'three';
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
-import { withTimeout } from '@/utils/withTimeout';
+import { askWithin, withTimeout } from '@/utils/withTimeout';
 import { logger } from '@/utils/logger';
 import type {
   StarSystem,
@@ -399,14 +399,12 @@ export async function loadMapRow(kind: 'system' | 'fleet', id: string, signal?: 
 
 const MAP_ROLES = ['galaxy_user', 'admin', 'bossman'];
 
-async function ownRole() {
+async function ownRole(signal?: AbortSignal) {
   const { data: auth } = await supabase.auth.getSession();
   if (!auth.session) return null;
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', auth.session.user.id)
-    .maybeSingle();
+  signal?.throwIfAborted();
+  const query = supabase.from('profiles').select('role').eq('id', auth.session.user.id);
+  const { data, error } = await (signal ? query.abortSignal(signal) : query).maybeSingle();
   if (error) throw error;
   return String(data?.role);
 }
@@ -415,8 +413,8 @@ async function ownRole() {
  * Row security also shows nothing to someone who may no longer see the map. Before something
  * counts as gone, make sure that this is not the reason.
  */
-async function believeNothing() {
-  if (!MAP_ROLES.includes((await ownRole()) ?? '')) {
+async function believeNothing(signal?: AbortSignal, limitMs?: number) {
+  if (!MAP_ROLES.includes((await readPage(signal, limitMs, ownRole)) ?? '')) {
     throw new Error('This account may not see the map, so an empty answer says nothing.');
   }
 }
@@ -432,13 +430,26 @@ type MapTable = 'custom_systems' | 'custom_fleets' | 'custom_factions';
 /** The server cuts a longer answer off at this many rows, without saying so. */
 const PAGE = 1000;
 
+/** One request, given up after this long. The limit is not for all pages of a table together. */
+function readPage<T>(
+  signal: AbortSignal | undefined,
+  limitMs: number | undefined,
+  read: (signal?: AbortSignal) => Promise<T>,
+) {
+  return limitMs === undefined ? read(signal) : askWithin(limitMs, read, signal);
+}
+
 /**
  * Every row of a table, page by page. A page starts after the last ID of the one before, so rows
  * that come or go in the meantime shift nothing. It is all of them or an error, never a part.
  */
 async function loadAll<T extends { id: string }>(
   table: MapTable,
-  { columns = '*', signal }: { columns?: string; signal?: AbortSignal } = {},
+  {
+    columns = '*',
+    signal,
+    limitMs,
+  }: { columns?: string; signal?: AbortSignal; limitMs?: number } = {},
 ): Promise<T[]> {
   const rows = new Map<string, T>();
   let last: string | undefined;
@@ -446,15 +457,16 @@ async function loadAll<T extends { id: string }>(
   for (;;) {
     let query = supabase.from(table).select(columns, { count: 'exact' });
     if (last !== undefined) query = query.gt('id', last);
-    if (signal) query = query.abortSignal(signal);
-    const { data, error, count } = await query.order('id').limit(PAGE).returns<T[]>();
+    const { data, error, count } = await readPage(signal, limitMs, async (page) =>
+      (page ? query.abortSignal(page) : query).order('id').limit(PAGE).returns<T[]>(),
+    );
     if (error) throw error;
     for (const row of data) {
       if (rows.has(row.id)) throw new Error(`${table} came back out of order.`);
       rows.set(row.id, row);
       last = row.id;
     }
-    if (!data.length && (!rows.size || left)) await believeNothing();
+    if (!data.length && (!rows.size || left)) await believeNothing(signal, limitMs);
     // The count is of what was left to send, so it also shows a server with shorter pages.
     left = Math.max(0, (count ?? 0) - data.length);
     if (!data.length || (count !== null && !left)) return [...rows.values()];
@@ -465,9 +477,15 @@ const tableOf = (kind: 'system' | 'fleet') =>
   kind === 'system' ? 'custom_systems' : 'custom_fleets';
 
 /** The version of every planet or fleet, which is a small part of what they weigh themselves. */
-export async function loadVersions(kind: 'system' | 'fleet') {
+export async function loadVersions(
+  kind: 'system' | 'fleet',
+  signal: AbortSignal,
+  limitMs?: number,
+) {
   const rows = await loadAll<{ id: string; updated_at: string }>(tableOf(kind), {
     columns: 'id, updated_at',
+    signal,
+    limitMs,
   });
   return new Map(rows.map((row) => [row.id, row.updated_at]));
 }
@@ -484,11 +502,14 @@ export async function loadMapRows(
   ids: string[],
   versions?: ReadonlyMap<string, string>,
   signal?: AbortSignal,
+  limitMs?: number,
 ) {
   if (versions && ids.length === versions.size && ids.length > IDS_AT_ONCE) {
     // Paging saves round trips when every row is needed. Ignore additions since the version list.
     const all =
-      kind === 'system' ? await loadCustomSystems(signal) : await loadCustomFleets(signal);
+      kind === 'system'
+        ? await loadCustomSystems(signal, limitMs)
+        : await loadCustomFleets(signal, limitMs);
     return all.filter((row) => versions.has(row.id));
   }
   const items: Array<StarSystem | Fleet> = [];
@@ -496,7 +517,10 @@ export async function loadMapRows(
     let left = ids.slice(at, at + IDS_AT_ONCE);
     // A server can send fewer rows at once than were asked for.
     while (left.length) {
-      const { data, error } = await supabase.from(tableOf(kind)).select('*').in('id', left);
+      const query = supabase.from(tableOf(kind)).select('*').in('id', left);
+      const { data, error } = await readPage(signal, limitMs, async (page) =>
+        page ? query.abortSignal(page) : query,
+      );
       if (error) throw error;
       if (!data.length) break;
       for (const row of data) {
@@ -508,9 +532,12 @@ export async function loadMapRows(
   return items;
 }
 
-export async function loadCustomSystems(signal?: AbortSignal): Promise<StarSystem[]> {
+export async function loadCustomSystems(
+  signal?: AbortSignal,
+  limitMs?: number,
+): Promise<StarSystem[]> {
   if (!supabaseConfigured) return [];
-  return (await loadAll<DbSystem>('custom_systems', { signal })).map(dbToSystem);
+  return (await loadAll<DbSystem>('custom_systems', { signal, limitMs })).map(dbToSystem);
 }
 
 // Preserve unrecognised legacy JSON and avoid rewriting defaults introduced by
@@ -618,9 +645,9 @@ export async function deleteCustomSystem(id: string, updatedAt: string | undefin
   );
 }
 
-export async function loadCustomFleets(signal?: AbortSignal): Promise<Fleet[]> {
+export async function loadCustomFleets(signal?: AbortSignal, limitMs?: number): Promise<Fleet[]> {
   if (!supabaseConfigured) return [];
-  return (await loadAll<DbFleet>('custom_fleets', { signal })).map(dbToFleet);
+  return (await loadAll<DbFleet>('custom_fleets', { signal, limitMs })).map(dbToFleet);
 }
 
 export async function insertCustomFleet(fleet: Fleet, userId: string) {
@@ -676,10 +703,16 @@ export async function deleteCustomFleet(id: string, updatedAt: string | undefine
   );
 }
 
-export async function loadSetting(key: string, signal?: AbortSignal): Promise<unknown> {
+export async function loadSetting(
+  key: string,
+  signal?: AbortSignal,
+  limitMs?: number,
+): Promise<unknown> {
   if (!supabaseConfigured) return null;
   const query = supabase.from('app_settings').select('value').eq('key', key);
-  const { data, error } = await (signal ? query.abortSignal(signal) : query).maybeSingle();
+  const { data, error } = await readPage(signal, limitMs, async (page) =>
+    (page ? query.abortSignal(page) : query).maybeSingle(),
+  );
   if (error) {
     throw error;
   }
@@ -926,9 +959,14 @@ function factionError(error: { code?: string; message: string }) {
   return missing && /\bicon\b/.test(error.message) ? new IconsNotStoredError(error.message) : error;
 }
 
-export async function loadFactions(signal?: AbortSignal): Promise<FactionConfig[]> {
+export async function loadFactions(
+  signal?: AbortSignal,
+  limitMs?: number,
+): Promise<FactionConfig[]> {
   if (!supabaseConfigured) return [];
-  const factions = (await loadAll<DbFaction>('custom_factions', { signal })).map(dbToFactionConfig);
+  const factions = (await loadAll<DbFaction>('custom_factions', { signal, limitMs })).map(
+    dbToFactionConfig,
+  );
   return factions.sort((a, b) => a.sortOrder - b.sortOrder);
 }
 

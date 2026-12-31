@@ -512,6 +512,269 @@ describe('the live channel', () => {
     expect(fleet()?.commander).toBe('Unheard');
   });
 
+  it('recovers when the first list of versions never arrives, even after reconnecting twice', async () => {
+    const start = Date.now();
+    const attempts: number[] = [];
+    server.intercept = ({ table, params }, answer) => {
+      if (table === 'custom_systems' && params.get('select')?.includes('updated_at')) {
+        attempts.push(Date.now() - start);
+        if (attempts.length === 1) return new Promise(() => {});
+      }
+      return answer();
+    };
+    await openMap();
+    await wait(500);
+    expect(attempts).toHaveLength(1);
+    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+    const missed = Date.now();
+    let recovered: number | undefined;
+    const unsubscribe = useGalaxyDataStore.subscribe((state) => {
+      if (!state.outOfDate && fleet('dusk')?.commander === 'Unheard')
+        recovered ??= Date.now() - missed;
+    });
+    server.drop();
+    server.edit('custom_fleets', 'dusk', { commander: 'Unheard' });
+    await wait(12_000);
+    expect(data().outOfDate).toBe(true);
+    expect(fleet('dusk')?.commander).toBe('Old');
+    expect(server.channels().some((channel) => channel.listening)).toBe(true);
+    server.drop();
+    await wait(168_000);
+    unsubscribe();
+    expect(attempts).toHaveLength(2);
+    expect(recovered).toBeLessThanOrEqual(35_000);
+    expect(fleet('dusk')?.commander).toBe('Unheard');
+    expect(data().outOfDate).toBe(false);
+    expect(fleet()?.commander).toBe('Mine');
+    expect(data().pendingChanges).toHaveLength(1);
+    expect(server.requests.filter((r) => r.method !== 'GET')).toEqual([]);
+  });
+
+  it.each(['custom_fleets', 'app_settings', 'custom_factions'])(
+    'retries a stalled %s read and ignores its late reply',
+    async (stalled) => {
+      await openMap();
+      await wait(15_000);
+      let release: (() => void) | undefined;
+      server.intercept = ({ table, params }, answer) => {
+        if (table !== stalled || params.get('select')?.includes('updated_at')) return answer();
+        server.intercept = null;
+        const old = answer();
+        return new Promise((resolve) => (release = () => resolve(old)));
+      };
+      server.drop();
+      server.edit('custom_fleets', 'dusk', { commander: 'Missed' });
+      server.edit('app_settings', 'current_year', { value: 201 });
+      server.edit('custom_factions', 'clan', { label: 'Missed' });
+      await wait(8000);
+      expect(release).toBeDefined();
+      expect(data().outOfDate).toBe(true);
+      server.remove('custom_fleets', 'dusk');
+      server.edit('app_settings', 'current_year', { value: 202 });
+      server.edit('custom_factions', 'clan', { label: 'Later' });
+      await wait(32_000);
+      expect(data().outOfDate).toBe(false);
+      release!();
+      await wait(500);
+      expect(fleet('dusk')).toBeUndefined();
+      expect(data().currentYear).toBe(202);
+      expect(useFactionStore.getState().getFactionLabel('clan')).toBe('Later');
+    },
+  );
+
+  it('ignores an answer that still comes after the read was given up', async () => {
+    await openMap();
+    await wait(15_000);
+    // The transport can still return an answer even after cancellation.
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation((url, init) => server.fetch(url, { ...init, signal: undefined }));
+    let release: (() => void) | undefined;
+    server.intercept = ({ table }, answer) => {
+      if (table !== 'app_settings') return answer();
+      const old = answer();
+      return new Promise((resolve) => (release ??= () => resolve(old)));
+    };
+    server.drop();
+    server.edit('app_settings', 'current_year', { value: 201 });
+    await wait(34_000);
+    expect(data().outOfDate).toBe(true);
+    const signal = fetch.mock.calls.find(([url]) => String(url).includes('/app_settings?'))?.[1]
+      ?.signal;
+    expect(signal?.aborted).toBe(true);
+    release!();
+    await wait(200);
+    expect(data().currentYear).toBe(190);
+    server.intercept = null;
+    await wait(10_000);
+    expect(data().currentYear).toBe(201);
+    expect(data().outOfDate).toBe(false);
+  });
+
+  it('never has two attempts under way, though one of its reads has failed', async () => {
+    await openMap();
+    await wait(15_000);
+    let reads = 0;
+    server.intercept = ({ table }, answer) => {
+      if (table === 'custom_systems') return { status: 400, body: { message: 'down' } };
+      if (table !== 'custom_factions') return answer();
+      reads++;
+      return new Promise((resolve) => setTimeout(() => resolve(answer()), 25_000));
+    };
+    server.drop();
+    await wait(26_000);
+    expect(reads).toBe(1);
+    server.intercept = null;
+    await wait(10_000);
+    expect(data().outOfDate).toBe(false);
+  });
+
+  it('waits for the role check before believing an empty list after a timeout', async () => {
+    await openMap();
+    await wait(15_000);
+    server.drop();
+    server.remove('custom_systems', 'vhal');
+    let checks = 0;
+    server.intercept = ({ table }, answer) => {
+      if (table === 'profiles' && ++checks === 1) return new Promise(() => {});
+      return answer();
+    };
+    await wait(5000);
+    expect(checks).toBe(1);
+    server.tables.profiles[0].role = 'user';
+    await wait(35_000);
+    expect(checks).toBeGreaterThan(1);
+    expect(data().outOfDate).toBe(true);
+    expect(system()).toBeDefined();
+    expect(fleet()).toBeDefined();
+    server.tables.profiles[0].role = 'admin';
+    await wait(70_000);
+    expect(data().outOfDate).toBe(false);
+    expect(system()).toBeUndefined();
+  });
+
+  it('cancels a pending read when the map closes', async () => {
+    await openMap();
+    await wait(15_000);
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    server.intercept = ({ table }, answer) =>
+      table === 'custom_factions' ? new Promise(() => {}) : answer();
+    server.drop();
+    await wait(5000);
+    const signal = fetch.mock.calls.find(([url]) => String(url).includes('/custom_factions?'))?.[1]
+      ?.signal;
+    expect(signal?.aborted).toBe(false);
+    await visit('/');
+    expect(signal?.aborted).toBe(true);
+    server.requests = [];
+    await wait(60_000);
+    expect(wholeReads()).toEqual([]);
+  });
+
+  /** When each list of planet versions was asked for, in seconds since now, and how it is answered. */
+  function planetLists(answered: (nth: number) => number | 'never' | 'refused') {
+    const start = Date.now();
+    const asked: number[] = [];
+    server.intercept = ({ table, params }, answer) => {
+      if (table !== 'custom_systems' || params.get('select') === '*') return answer();
+      asked.push(Math.floor((Date.now() - start) / 1000));
+      const how = answered(asked.length);
+      if (how === 'refused') return { status: 400, body: { message: 'down' } };
+      if (how === 'never') return new Promise(() => {});
+      return new Promise((resolve) => setTimeout(() => resolve(answer()), how));
+    };
+    return asked;
+  }
+
+  it.each([
+    [31_000, [1, 36], 70],
+    [100_000, [1, 36, 111], 215],
+  ])('gives a connection that takes %i ms to answer longer and longer', async (ms, tries, by) => {
+    await openMap();
+    await wait(15_000);
+    const asked = planetLists(() => ms);
+    server.drop();
+    server.edit('custom_systems', 'vhal', { name: 'Renamed' });
+    await wait(by * 1000);
+    expect(asked).toEqual(tries);
+    expect(system()?.name).toBe('Renamed');
+    expect(data().outOfDate).toBe(false);
+  });
+
+  it('gives up a read that never answers every time, and is quick again once it caught up', async () => {
+    await openMap();
+    await wait(15_000);
+    const asked = planetLists((nth) => (nth === 7 || nth === 9 ? 0 : 'never'));
+    server.drop();
+    server.edit('custom_systems', 'vhal', { name: 'Renamed' });
+    // 30, 60, 120 and then 240 seconds at most, with the usual breaks of up to a minute between.
+    const tries = [1, 36, 111, 261, 561, 861, 1161];
+    await wait(1_160_000);
+    expect(asked).toEqual(tries.slice(0, 6));
+    expect(data().outOfDate).toBe(true);
+    await wait(5000);
+    expect(asked).toEqual(tries);
+    expect(system()?.name).toBe('Renamed');
+    expect(data().outOfDate).toBe(false);
+
+    server.drop();
+    // It catches up at most every ten seconds.
+    await wait(45_000);
+    expect(asked).toHaveLength(9);
+    expect(asked[8] - asked[7]).toBe(35);
+    expect(data().outOfDate).toBe(false);
+  });
+
+  it('does not wait longer because of errors that came back quickly', async () => {
+    await openMap();
+    await wait(15_000);
+    const asked = planetLists((nth) => (nth < 4 ? 'refused' : nth === 4 ? 'never' : 0));
+    server.drop();
+    await wait(130_000);
+    // Tries 5, 15 and 30 seconds apart, then 30 seconds without an answer and a minute's break.
+    expect(asked.slice(0, 4).map((at) => at - asked[0])).toEqual([0, 10, 25, 55]);
+    await wait(20_000);
+    expect(asked[4] - asked[3]).toBe(90);
+    expect(data().outOfDate).toBe(false);
+  });
+
+  it('counts a read that ran out of time even when another one failed first', async () => {
+    await openMap();
+    await wait(15_000);
+    const start = Date.now();
+    const asked: number[] = [];
+    const down = new Set(['custom_systems']);
+    server.intercept = ({ table }, answer) => {
+      if (down.has(table)) return { status: 400, body: { message: 'down' } };
+      if (table !== 'app_settings') return answer();
+      asked.push(Math.floor((Date.now() - start) / 1000));
+      return new Promise((resolve) => setTimeout(() => resolve(answer()), 50_000));
+    };
+    server.drop();
+    server.edit('app_settings', 'current_year', { value: 201 });
+    await wait(33_000);
+    down.clear();
+    await wait(57_000);
+    expect(asked).toEqual([1, 36]);
+    expect(data().currentYear).toBe(201);
+    expect(data().outOfDate).toBe(false);
+  });
+
+  it('still brings the fleets when the planets cannot be read', async () => {
+    await openMap();
+    await wait(15_000);
+    server.intercept = ({ table }, answer) => {
+      if (table === 'custom_systems') return { status: 400, body: { message: 'down' } };
+      if (table !== 'custom_fleets') return answer();
+      return new Promise((resolve) => setTimeout(() => resolve(answer()), 2000));
+    };
+    server.drop();
+    server.edit('custom_fleets', 'dusk', { commander: 'Missed' });
+    await wait(20_000);
+    expect(fleet('dusk')?.commander).toBe('Missed');
+    expect(data().outOfDate).toBe(true);
+  });
+
   it('keeps trying when catching up fails, and stops when the map is left', async () => {
     await openMap();
     await wait(15_000);
@@ -613,6 +876,57 @@ describe('more than one page of planets and fleets', () => {
     expect(system(id(1500))).toBeUndefined();
     expect(data().systems.filter((s) => s.id.startsWith('item-'))).toHaveLength(2299);
     expect(fullReads()).toEqual([]);
+  });
+
+  it('finishes a slow catch-up while each page keeps arriving', async () => {
+    await openMap();
+    await wait(15_000);
+    server.maxRows = 250;
+    let pages = 0;
+    server.intercept = ({ table }, answer) => {
+      if (table === 'custom_systems') pages++;
+      else if (table !== 'custom_factions') return answer();
+      return new Promise((resolve) => setTimeout(() => resolve(answer()), 20_000));
+    };
+    server.drop();
+    for (let n = 2150; n <= 2200; n++) server.edit('custom_systems', id(n), { name: 'Changed' });
+    server.edit('custom_factions', id(1099), { label: 'Changed' });
+    await wait(230_000);
+    expect(data().outOfDate).toBe(true);
+    await wait(20_000);
+    expect(system(id(2200))?.name).toBe('Changed');
+    expect(useFactionStore.getState().getFactionLabel(id(1099))).toBe('Changed');
+    expect(data().outOfDate).toBe(false);
+    // Ten version pages, then two batches of changed rows. No retries.
+    expect(pages).toBe(12);
+  });
+
+  it('gives up a stalled page when every row changed, and changes nothing until all are there', async () => {
+    server.tables.custom_factions = [];
+    await openMap();
+    await wait(15_000);
+    act(() => data().updateFleetStats(id(3), { commander: 'Mine' }));
+    server.maxRows = 400;
+    const pages: Array<string | null> = [];
+    server.intercept = ({ table, params }, answer) => {
+      if (table !== 'custom_fleets' || params.get('select') !== '*') return answer();
+      pages.push(params.get('id'));
+      return pages.length === 2 ? new Promise(() => {}) : answer();
+    };
+    server.drop();
+    for (let n = 0; n < 1000; n++) server.edit('custom_fleets', id(n), { ship_count: 55 });
+    await wait(30_000);
+    const all = [null, `gt.${id(399)}`, `gt.${id(799)}`];
+    expect(pages).toEqual(all.slice(0, 2));
+    expect(data().fleets.filter((f) => f.shipCount === 55)).toHaveLength(0);
+    expect(data().fleets).toHaveLength(1000);
+    await wait(10_000);
+    expect(pages).toEqual([...all.slice(0, 2), ...all]);
+    expect(data().outOfDate).toBe(false);
+    // All but the one with unsaved work, which stays as this person left it.
+    expect(data().fleets.filter((f) => f.shipCount === 55)).toHaveLength(999);
+    expect(fleet(id(3))?.commander).toBe('Mine');
+    expect(data().pendingChanges).toHaveLength(1);
   });
 
   it('gets all 1000 changed fleets in one slow read after a disconnect', async () => {

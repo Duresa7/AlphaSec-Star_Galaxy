@@ -15,6 +15,7 @@ import { loadProblem, useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { logger } from '@/utils/logger';
+import { NoAnswerError } from '@/utils/withTimeout';
 import { catchUpWith } from './catchUp';
 import { stayInTouch } from './connection';
 import { refetch, stopFetching, type MarkerKind } from './refetch';
@@ -144,23 +145,30 @@ function newerYear() {
   };
 }
 
-/** Finds out what happened while no live messages came. */
-function catchUp(signal: AbortSignal) {
+/**
+ * Finds out what happened while no live messages came. When a read fails, the others still finish,
+ * so that what they bring is kept and the next try never runs beside this one.
+ */
+async function catchUp(signal: AbortSignal, limitMs: number) {
   deletions.clear();
   // What is still being read began before this, which asks for the same rows again.
   stopFetching();
   const both = (['system', 'fleet'] as const).map((kind) =>
     catchUpWith(kind, {
       signal,
+      limitMs,
       deleted: (id) => deletions.has(`${kind}:${id}`),
       onDelete: (id) => onDelete(kind, id),
     }),
   );
-  return Promise.all([
+  const reads = await Promise.allSettled([
     ...both,
-    loadSetting('current_year').then(newerYear()),
-    useFactionStore.getState().initializeFactions(),
+    loadSetting('current_year', signal, limitMs).then(newerYear()),
+    useFactionStore.getState().initializeFactions(signal, limitMs),
   ]);
+  const errors = reads.flatMap((read) => (read.status === 'rejected' ? [read.reason] : []));
+  // That time ran out matters most, because then the next try gets longer.
+  if (errors.length) throw errors.find((error) => error instanceof NoAnswerError) ?? errors[0];
 }
 
 // Without the current factions the map cannot be trusted, so this fails like the rest of it.

@@ -11,10 +11,13 @@ export async function catchUpWith(
   kind: MarkerKind,
   {
     signal,
+    limitMs,
     deleted,
     onDelete,
   }: {
     signal: AbortSignal;
+    /** How long each request may take. */
+    limitMs?: number;
     /** Whether a live message said meanwhile that this one is gone. */
     deleted: (id: string) => boolean;
     onDelete: (id: string) => void;
@@ -22,7 +25,7 @@ export async function catchUpWith(
 ) {
   const store = useGalaxyDataStore.getState();
   const before = store.versions(kind);
-  const now = await loadVersions(kind);
+  const now = await loadVersions(kind, signal, limitMs);
   const changed = [...now].filter(([id, version]) => !store.holdsVersion(kind, id, version));
   const rows = changed.length
     ? await loadMapRows(
@@ -30,6 +33,7 @@ export async function catchUpWith(
         changed.map(([id]) => id),
         now,
         signal,
+        limitMs,
       )
     : [];
   if (signal.aborted) return;

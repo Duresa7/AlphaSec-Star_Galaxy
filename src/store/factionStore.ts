@@ -71,7 +71,7 @@ interface FactionStore {
   factions: FactionConfig[];
   _map: Map<string, FactionConfig>;
   /** Rejects when the factions could not be loaded, and keeps the ones it had. */
-  initializeFactions: (signal?: AbortSignal) => Promise<void>;
+  initializeFactions: (signal?: AbortSignal, limitMs?: number) => Promise<void>;
   getFactionLabel: (id: string) => string;
   getFactionMarkerColor: (id: string) => string;
   getFactionBarColor: (id: string) => string;
@@ -225,9 +225,9 @@ export const useFactionStore = create<FactionStore>((set, get) => ({
   factions: DEFAULT_FACTIONS,
   _map: buildMap(DEFAULT_FACTIONS),
 
-  initializeFactions: async (signal) => {
+  initializeFactions: async (signal, limitMs) => {
     const request = ++factionLoad;
-    const loaded = await loadFactions(signal);
+    const loaded = await loadFactions(signal, limitMs);
     if (request === factionLoad) show(loaded);
   },
 

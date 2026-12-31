@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { logger } from '@/utils/logger';
 import { stopwatch } from '@/utils/stopwatch';
+import { NoAnswerError } from '@/utils/withTimeout';
 
 /** A shorter break than this is not worth a word. */
 const MOMENT_MS = 5000;
@@ -13,6 +14,11 @@ const LISTENING_MS = 3000;
 /** Catching up happens at most this often, however unsteady the connection is. */
 const BETWEEN_MS = 10_000;
 const RETRY_MS = [5000, 15_000, 30_000, 60_000];
+/**
+ * How long one request of a catch-up may take. It is longer after each try in which time ran out,
+ * so that a slow connection gets through in the end, but one that is stuck is always given up.
+ */
+const ANSWER_MS = [30_000, 60_000, 120_000, 240_000];
 const REOPEN_MS = [1000, 5000, 15_000, 30_000, 60_000];
 /** Only after this long does a channel count as steady, so that one that keeps failing is left be. */
 const STEADY_MS = 60_000;
@@ -32,7 +38,7 @@ const left = ({ expires_at, expires_in }: Session) =>
  */
 export function stayInTouch(
   listen: (channel: RealtimeChannel) => RealtimeChannel,
-  catchUp: (signal: AbortSignal) => Promise<unknown>,
+  catchUp: (signal: AbortSignal, limitMs: number) => Promise<unknown>,
 ) {
   const map = useGalaxyDataStore;
   const stopped = new AbortController();
@@ -47,6 +53,7 @@ export function stayInTouch(
   let again = false;
   let sinceRun = () => Infinity;
   let failures = 0;
+  let timeouts = 0;
   const timers: Record<Timer, number> = {
     stale: 0,
     listening: 0,
@@ -113,10 +120,11 @@ export function stayInTouch(
     again = false;
     let failed = false;
     try {
-      await catchUp(stopped.signal);
+      await catchUp(stopped.signal, step(ANSWER_MS, timeouts));
     } catch (error) {
       logger.warn('Could not catch up with the shared map, trying again.', error);
       failed = true;
+      if (error instanceof NoAnswerError) timeouts++;
     }
     running = false;
     if (stopped.signal.aborted) return;
@@ -125,6 +133,7 @@ export function stayInTouch(
       return ask(step(RETRY_MS, failures++));
     }
     failures = 0;
+    timeouts = 0;
     if (listening && started === losses) current();
     if (again) ask();
   }
