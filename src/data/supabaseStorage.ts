@@ -684,15 +684,17 @@ export async function updateSetting(key: string, value: number, expected: number
   );
 }
 
+/** `knownUserId` is whoever the sign-in server confirmed for this action. Without it, it is asked. */
 export async function logAction(
   action: AuditAction,
   entityType: 'system' | 'fleet' | 'user' | 'faction',
   entityId: string,
   entityName: string,
   details?: Record<string, unknown>,
+  knownUserId?: string,
 ): Promise<void> {
   if (!supabaseConfigured) return;
-  const userId = await getAuthenticatedUserId();
+  const userId = knownUserId ?? (await getAuthenticatedUserId());
   if (!userId) return;
   const { error } = await supabase.from('audit_logs').insert({
     user_id: userId,

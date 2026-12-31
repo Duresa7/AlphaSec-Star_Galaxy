@@ -162,6 +162,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
       'one-prime',
       'one Prime',
       { fields: ['description'] },
+      'user-1',
     );
     await get().discardAllChanges();
     const planet = get().systems.find((s) => s.id === 'one')!.planets[0];
@@ -403,9 +404,14 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
     expect(fleet()?.shipCount).toBe(10);
     expect(mocks.logAction).not.toHaveBeenCalled();
     await get().saveAllChanges();
-    expect(mocks.logAction).toHaveBeenCalledWith('fleet_updated', 'fleet', armada.id, armada.name, {
-      fields: ['commander'],
-    });
+    expect(mocks.logAction).toHaveBeenCalledWith(
+      'fleet_updated',
+      'fleet',
+      armada.id,
+      armada.name,
+      { fields: ['commander'] },
+      'user-1',
+    );
   });
 
   it('retains only failed work, with its steps as they were', async () => {
@@ -1046,6 +1052,7 @@ describe('useGalaxyDataStore.saveAllChanges', () => {
       'system-ok-prime',
       'system-ok Prime',
       { fields: ['hyperlanes'] },
+      'user-1',
     );
   });
 
