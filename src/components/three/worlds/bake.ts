@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { WorldKind } from '@/config/worlds';
+import { WORLD_WORDS, type WorldKind } from '@/config/worlds';
 import type { PlanetAppearance } from '@/types';
 import { seedOffset } from '@/components/three/proceduralPlanetMaterial';
 import { CLOUD_SHADER, colorShader, COPY_SHADER, FILL_VERTEX, landShader } from './landShaders';
@@ -158,6 +158,7 @@ class Workshop {
           uIce: value(0),
           uGloss: value(0),
           uPart: value(0),
+          uLit: value(Boolean(WORLD_WORDS[kind].light)),
         }),
       };
       this.kinds.set(kind, tools);

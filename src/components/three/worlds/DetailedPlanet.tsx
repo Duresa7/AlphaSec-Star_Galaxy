@@ -15,10 +15,10 @@ import { Around } from './Around';
 import { evenBall, RING_TILT } from './shapes';
 
 /** Pixels along a face, and how many pieces each is worked on in. */
-const FULL = { side: 768, pieces: 4 };
+const FULL = { side: 768, pieces: 6 };
 const SMALL = { side: 256, pieces: 1 };
 /** Shown within a moment, while the full one is made and while someone moves a slider. */
-const ROUGH = { side: 160, pieces: 1, perFrame: 5 };
+const ROUGH = { side: 128, pieces: 1, perFrame: 3 };
 /** Seconds nothing has changed before the full one is made. */
 const QUIET = 0.22;
 /** From here on a planet fills enough of the screen to be made in full. */
@@ -100,7 +100,7 @@ export function DetailedPlanet({
   const { shared, land, cloud, air } = parts;
   const large = detail >= CLOSE && radius > 0.6;
   const key = pictureKey(appearance);
-  const progress = useRef<Progress>({ key: '', quiet: 0, pace: 2 });
+  const progress = useRef<Progress>({ key: '', quiet: 0, pace: 3 });
   const drift = useRef(0);
   const storm = useRef({ since: 9, wait: 1 });
   const told = useRef(false);
@@ -161,8 +161,8 @@ export function DetailedPlanet({
         return;
       }
       // As many pieces a frame as fit without the page slowing down.
-      const change = dt < 0.024 ? 0.5 : dt > 0.034 ? -1 : 0;
-      now.pace = Math.min(12, Math.max(1, now.pace + change));
+      const change = dt < 0.027 ? 0.5 : dt > 0.031 ? -1 : 0;
+      now.pace = Math.min(24, Math.max(1, now.pace + change));
       if (!making.bake.work(making.sharp ? Math.floor(now.pace) : ROUGH.perFrame)) return;
       now.shown?.giveBack();
       now.shown = making;

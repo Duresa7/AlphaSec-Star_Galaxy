@@ -136,11 +136,11 @@ export const WORLD_PRESETS: WorldPreset[] = [
       colorHigh: '#3e434c',
       waterLevel: 0.42,
       clouds: 0.74,
-      cloudColor: '#5f6690',
+      cloudColor: '#7d86b4',
       atmosphere: 0.85,
       atmosphereColor: '#3a78d6',
       nightLightColor: '#c3b2ff',
-      roughness: 0.5,
+      roughness: 0.95,
       world: {
         ...NOTHING,
         kind: 'jungle',

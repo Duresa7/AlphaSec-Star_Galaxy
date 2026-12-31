@@ -450,7 +450,7 @@ const LAND: Record<WorldKind, string> = {
   islands: /* glsl */ `
     vec4 land(vec3 d) {
       vec3 rough = bend(bend(d, 5.0, 0.09), 17.0, 0.028);
-      float ground = 0.0;
+      float ground = -9.0;
       // Chains of them, each a trail of peaks that grows smaller and lower.
       for (int i = 0; i < 16; i++) {
         vec3 r = hash3(i, 21), r2 = hash3(i, 22);
@@ -806,6 +806,7 @@ export const colorShader = (kind: WorldKind) => /* glsl */ `
   uniform vec3 uLow, uMid, uHigh;
   uniform float uIce, uGloss;
   uniform int uPart;
+  uniform bool uLit;
   out vec4 outColor;
   ${PAINT[kind]}
 
@@ -827,6 +828,10 @@ export const colorShader = (kind: WorldKind) => /* glsl */ `
     frame(d, s, t);
     vec2 lean = gradient(d, s, t, uTexel);
     vec4 g = texture(uLand, d);
+    if (uPart == 1 && !uLit) {
+      outColor = vec4(normalize(d - s * lean.x - t * lean.y) * 0.5 + 0.5, 0.0);
+      return;
+    }
     float steep = length(lean);
     float slope = steep / (0.6 + steep);
     vec3 color = uMid; float gloss = 0.0, light = 0.0;

@@ -106,7 +106,7 @@ export const LAND_FRAGMENT = /* glsl */ `
     float gloss = paint.a;
     vec3 h = normalize(l + v);
     float shine = pow(max(0.0, dot(n, h)), mix(14.0, 130.0, gloss)) * gloss * gloss * sun;
-    color += vec3(1.0, 0.95, 0.86) * shine * 0.75;
+    color += vec3(1.0, 0.95, 0.86) * shine * 0.5;
     float rim = pow(1.0 - seen, 3.0);
     color += uAir * gloss * rim * day * 0.18;
 
@@ -146,7 +146,7 @@ export const CLOUD_FRAGMENT = /* glsl */ `
     vec3 l = normalize(vSun), v = normalize(vEye - vPos), d = normalize(vPos);
     float seen = max(0.12, dot(d, v));
     // How fine to look, settled here because the way through the layer can end early.
-    float fine = max(0.0, log2(length(fwidth(vPos)) * 0.5 * float(textureSize(uCloud, 0).x)));
+    float fine = max(0.0, log2(max(length(dFdx(vPos)), length(dFdy(vPos))) * 0.36 * float(textureSize(uCloud, 0).x)));
     // Looks down through the layer: the higher a cloud, the sooner it is met.
     float cover = 0.0, top = 0.0, veil = 0.0;
     vec3 met = d;
@@ -170,7 +170,7 @@ export const CLOUD_FRAGMENT = /* glsl */ `
     float ahead = texture(uCloud, aloft(met + l * (0.012 + uThick * 0.55))).r;
     float ahead2 = texture(uCloud, aloft(met + l * (0.03 + uThick * 1.3))).r;
     float shade = clamp(0.48 + (top - ahead) * 1.9 + (top - ahead2) * 0.9, 0.0, 1.0);
-    shade = mix(0.1, 1.3, shade) * mix(0.62, 1.0, top);
+    shade = mix(0.07, 1.45, pow(shade, 1.35)) * mix(0.55, 1.0, top);
     float sun = pow(max(0.0, (up + 0.14) / 1.14), 1.35) * shade;
     vec3 color = uCloudColor * (vec3(1.0, 0.97, 0.93) * sun + mix(vec3(1.0), uAir, 0.6) * (0.012 + 0.09 * smoothstep(-0.2, 0.6, up)));
     vec3 off = d - uBolt.xyz;
