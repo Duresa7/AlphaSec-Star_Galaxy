@@ -1,8 +1,9 @@
 import type { Fleet, Planet } from '@/types';
 import { PLANET_PRESETS } from '@/config/planetPresets';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
+import { withPlanets } from '@/store/mapMerge';
 
-type PlanetPatch = Parameters<
+type PlanetUpdate = Parameters<
   ReturnType<typeof useGalaxyDataStore.getState>['updatePlanetStats']
 >[2];
 
@@ -11,23 +12,27 @@ type PlanetPatch = Parameters<
  * measured from what was on screen, so that what they did meanwhile is not taken for undone here.
  */
 
-export function editPlanet(planet: Planet, patch: PlanetPatch, contested?: boolean) {
+export function editPlanet(planet: Planet, update: PlanetUpdate, contested?: boolean) {
   const { systems, updatePlanetStats } = useGalaxyDataStore.getState();
   const system = contested && systems.find((s) => s.id === planet.systemId);
   const seen = system
-    ? { ...system, planets: system.planets.map((p) => (p.id === planet.id ? planet : p)) }
+    ? withPlanets(
+        system,
+        system.planets,
+        system.planets.map((p) => (p.id === planet.id ? planet : p)),
+      )
     : undefined;
-  return updatePlanetStats(planet.systemId, planet.id, patch, contested, seen);
+  return updatePlanetStats(planet.systemId, planet.id, update, contested, seen);
 }
 
 export const editFleet = (
   fleet: Fleet,
-  patch: Parameters<ReturnType<typeof useGalaxyDataStore.getState>['updateFleetStats']>[1],
+  update: Parameters<ReturnType<typeof useGalaxyDataStore.getState>['updateFleetStats']>[1],
   contested?: boolean,
 ) =>
   useGalaxyDataStore
     .getState()
-    .updateFleetStats(fleet.id, patch, contested, contested ? fleet : undefined);
+    .updateFleetStats(fleet.id, update, contested, contested ? fleet : undefined);
 
 /** The template a surface still looks like, if any. */
 export const presetOf = (appearance: Planet['appearance']) =>

@@ -9,9 +9,10 @@ import {
   addCatalogShip,
   addOrIncrementCustomShipEntry,
   clampCustomShipQuantity,
+  countShip,
   CUSTOM_SHIP_QUANTITY_MAX,
   CUSTOM_SHIP_QUANTITY_MIN,
-  replaceShip,
+  type ShipsChange,
 } from '@/utils/fleetComposition';
 import { largestShare, SMALLEST_SHARE } from '@/utils/factionControl';
 import { capitalizeFirst } from '@/utils/format';
@@ -33,6 +34,7 @@ import {
   Stepper,
   TextArea,
   TextField,
+  type ListChange,
 } from './fields';
 import { passFocus } from './focus';
 import { useHolders } from './hooks';
@@ -202,7 +204,12 @@ export function ControlEditor({ planet }: { planet: Planet }) {
 
 /* ── Planets ─────────────────────────────────────────────── */
 
-const text = (items: string[]) => items.join(', ') || null;
+/** The same change to a list that is kept as one line of text. */
+const inText = (change: ListChange, text?: string) => change(splitList(text)).join(', ') || null;
+const inList = (change: ListChange, list: string[] = []) => {
+  const next = change(list);
+  return next.length ? next : null;
+};
 
 export function PlanetNameFields({ planet, system }: { planet: Planet; system: StarSystem }) {
   return (
@@ -236,26 +243,36 @@ export function PlanetWorldFields({ planet }: { planet: Planet }) {
         label="Climate"
         items={splitList(planet.climate)}
         placeholder="Such as temperate"
-        onChange={(v, contested) => editPlanet(planet, { climate: text(v) }, contested)}
+        onChange={(change, contested) =>
+          editPlanet(planet, (p) => ({ climate: inText(change, p.climate) }), contested)
+        }
       />
       <ListField
         label="Terrain"
         items={splitList(planet.terrain)}
         placeholder="Such as forests"
-        onChange={(v, contested) => editPlanet(planet, { terrain: text(v) }, contested)}
+        onChange={(change, contested) =>
+          editPlanet(planet, (p) => ({ terrain: inText(change, p.terrain) }), contested)
+        }
       />
       <ListField
         label="Inhabitants"
         items={splitList(planet.nativeInhabitants)}
         placeholder="Who lives here"
-        onChange={(v, contested) => editPlanet(planet, { nativeInhabitants: text(v) }, contested)}
+        onChange={(change, contested) =>
+          editPlanet(
+            planet,
+            (p) => ({ nativeInhabitants: inText(change, p.nativeInhabitants) }),
+            contested,
+          )
+        }
       />
       <ListField
         label="Hyperlanes"
         items={planet.hyperlanes ?? []}
         placeholder="Routes that pass by"
-        onChange={(v, contested) =>
-          editPlanet(planet, { hyperlanes: v.length ? v : null }, contested)
+        onChange={(change, contested) =>
+          editPlanet(planet, (p) => ({ hyperlanes: inList(change, p.hyperlanes) }), contested)
         }
       />
     </>
@@ -268,7 +285,9 @@ export function NotablePlacesField({ planet }: { planet: Planet }) {
       label="Points of interest"
       items={planet.notable ?? []}
       placeholder="Such as a city or ruin"
-      onChange={(v, contested) => editPlanet(planet, { notable: v.length ? v : null }, contested)}
+      onChange={(change, contested) =>
+        editPlanet(planet, (p) => ({ notable: inList(change, p.notable) }), contested)
+      }
     />
   );
 }
@@ -458,7 +477,9 @@ export function FleetShipsFields({ fleet }: { fleet: Fleet }) {
             <Stepper
               label="Ships in total"
               value={fleet.shipCount}
-              onChange={(shipCount, contested) => editFleet(fleet, { shipCount }, contested)}
+              onChange={(shipCount, contested) =>
+                editFleet(fleet, { shipCount, composition: undefined }, contested)
+              }
             />
           </div>
           <UnlistedShips total={fleet.shipCount} />
@@ -466,7 +487,9 @@ export function FleetShipsFields({ fleet }: { fleet: Fleet }) {
       )}
       <ShipsEditor
         entries={entries}
-        onChange={(composition, contested) => editFleet(fleet, { composition }, contested)}
+        onChange={(change, contested) =>
+          editFleet(fleet, (f) => ({ composition: change(f.composition ?? []) }), contested)
+        }
       />
       <button type="button" className="p-button" onClick={() => outfitFleet(fleet)}>
         Open fleet builder
@@ -531,11 +554,7 @@ export function ShipRows({
 }: {
   entries: FleetShipEntry[];
   /** Null takes the ship out of the fleet. */
-  onChange: (
-    entry: FleetShipEntry,
-    next: FleetShipEntry | null,
-    contested?: boolean,
-  ) => Refused | void;
+  onChange: (ship: FleetShipEntry, quantity: number | null, contested?: boolean) => Refused | void;
 }) {
   const keys = shipKeys(entries);
   const list = useRef<HTMLUListElement>(null);
@@ -562,7 +581,7 @@ export function ShipRows({
             label={`${nameOfShip(entry)} count`}
             value={entry.quantity}
             min={1}
-            onChange={(quantity, contested) => onChange(entry, { ...entry, quantity }, contested)}
+            onChange={(quantity, contested) => onChange(entry, quantity, contested)}
           />
           <IconButton label={`Remove ${nameOfShip(entry)}`} onClick={() => remove(entry, i)}>
             <X aria-hidden="true" />
@@ -573,7 +592,7 @@ export function ShipRows({
   );
 }
 
-export function OwnShipForm({ onAdd }: { onAdd: (add: AddShip) => Refused | void }) {
+export function OwnShipForm({ onAdd }: { onAdd: (add: ShipsChange) => Refused | void }) {
   const [name, setName] = useState('');
   const [shipClass, setShipClass] = useState<string>(CUSTOM_SHIP_CLASSES[0]);
   const [quantity, setQuantity] = useState(CUSTOM_SHIP_QUANTITY_MIN);
@@ -629,14 +648,12 @@ export function OwnShipForm({ onAdd }: { onAdd: (add: AddShip) => Refused | void
   );
 }
 
-type AddShip = (entries: FleetShipEntry[]) => FleetShipEntry[];
-
 export function ShipsEditor({
   entries,
   onChange,
 }: {
   entries: FleetShipEntry[];
-  onChange: Commit<FleetShipEntry[]>;
+  onChange: Commit<ShipsChange>;
 }) {
   const [adding, setAdding] = useState(false);
   return (
@@ -644,8 +661,8 @@ export function ShipsEditor({
       {entries.length > 0 && (
         <ShipRows
           entries={entries}
-          onChange={(entry, next, contested) =>
-            onChange(replaceShip(entries, entry, next), contested)
+          onChange={(ship, quantity, contested) =>
+            onChange(countShip(entries, ship, quantity), contested)
           }
         />
       )}
@@ -657,7 +674,7 @@ export function ShipsEditor({
               key={ship.id}
               type="button"
               className="p-pill"
-              onClick={() => onChange(addCatalogShip(entries, ship))}
+              onClick={() => onChange((ships) => addCatalogShip(ships, ship))}
             >
               <Plus aria-hidden="true" />
               {ship.name}
@@ -676,7 +693,7 @@ export function ShipsEditor({
       {adding && (
         <OwnShipForm
           onAdd={(add) => {
-            const refused = onChange(add(entries));
+            const refused = onChange(add);
             if (!refused) setAdding(false);
             return refused;
           }}

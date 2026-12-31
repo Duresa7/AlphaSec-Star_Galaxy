@@ -40,7 +40,7 @@ import {
   type Value,
 } from './mapHistory';
 import { forgetWaiting, handOver, keyOf, whyLocked, type Target } from './mapLocks';
-import { changedParts, mergeWork, planetIsGone, withPlanets } from './mapMerge';
+import { changedParts, mergeWork, planetIsGone, sameWork, withPlanets } from './mapMerge';
 import { equalJSON } from '@/utils/equalJSON';
 import { shareOut } from '@/utils/factionControl';
 import { fitting, recognizeShips, shipTotal, shipTotalAfter } from '@/utils/fleetComposition';
@@ -177,6 +177,8 @@ const deletedVersions = new Map<string, string>();
 const SAVE_MS = 15_000;
 /** One look at the shared map takes no longer, so that the next can begin. */
 const CHECK_MS = 10_000;
+/** The whole map has a few hundred kilobytes, which take their time on a slow connection. */
+const LOAD_MS = 30_000;
 /** So many items are sent side by side. One that gets no answer holds up none of the others. */
 const LANES = 6;
 
@@ -361,20 +363,27 @@ function reconcile(target: Target, conflicts: MapConflict[]) {
 /** Why something is still unsaved after an attempt, by item. */
 const failures = new Map<string, string>();
 
-/** Items that can be changed again, and whether someone else changed them in the meantime. */
-let opened: Array<{ target: Target; changed: boolean }> = [];
+/** Items that can be changed again, before what waited for that has been handed over. */
+let opened: Lock[] = [];
 
-function open(lock: Lock) {
-  const { kind, id, before, after } = lock;
-  const target = { kind, id };
-  const remote = shared(target);
-  history.open(target);
-  opened.push({ target, changed: hasMoved(lock) && !isShared(before, after, remote) });
-  return target;
+/**
+ * The only way in which an item can be changed again, whatever ended its save. Others can have
+ * changed it since it was sent, so what is still unsaved of it is always compared with that.
+ */
+function open(lock: Lock, conflicts: MapConflict[]) {
+  history.open(lock);
+  opened.push(lock);
+  return hasMoved(lock) ? reconcile(lock, conflicts) : conflicts;
 }
 
 /** The shared version is no longer the one this was sent for, so it can no longer arrive either. */
 const hasMoved = (lock: Lock) => lock.deleted || !sameVersion(lock.base, shared(lock));
+
+/** Whether there is something else on the shared map by now than what was sent. */
+const isOutrun = (lock: Lock) =>
+  hasMoved(lock) &&
+  !(lock.made !== undefined && sameVersion(lock.made, shared(lock))) &&
+  !isShared(lock.before, lock.after, shared(lock));
 
 /**
  * What became of a save that got no answer, once the shared version is known. Either it is there,
@@ -382,22 +391,22 @@ const hasMoved = (lock: Lock) => lock.deleted || !sameVersion(lock.base, shared(
  * change by anyone else, because the server takes it only for the version it was sent for.
  */
 function settle(lock: Lock, conflicts: MapConflict[]) {
-  const target = open(lock);
+  const { kind, id } = lock;
   const isNew = lock.before === undefined;
   if (hasMoved(lock)) {
-    const arrived = isNew ? isPlacedHere(shared(target)) : isContained(lock, shared(target));
-    if (!arrived) return reconcile(target, conflicts);
-    history.forget(target);
+    const arrived = isNew ? isPlacedHere(shared(lock)) : isContained(lock, shared(lock));
+    if (arrived) history.forget(lock);
     // The server refused this one, so someone else did the same.
-    if (!(lock.error instanceof MapConflictError)) audit(lock);
-    return conflicts;
+    if (arrived && !(lock.error instanceof MapConflictError)) audit(lock);
+    return open(lock, conflicts);
   }
-  failures.set(keyOf(target), issue(lock, lock.error));
+  failures.set(keyOf(lock), issue(lock, lock.error));
+  const next = open(lock, conflicts);
   const change = summarize(lock);
-  if (!isNew || !change) return conflicts;
+  if (!isNew || !change) return next;
   // Or it did arrive, and someone deleted it since. Only the person can decide to place it again,
   // because that would undo the deletion.
-  return [...conflicts, { ...target, name: change.name, deleted: false, unsure: true }];
+  return [...next, { kind, id, name: change.name, deleted: false, unsure: true }];
 }
 
 const NOT_SIGNED_IN =
@@ -560,7 +569,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     });
     const ready = opened;
     opened = [];
-    ready.forEach(({ target, changed: byOthers }) => handOver(target, byOthers));
+    ready.forEach((lock) => handOver(lock, isOutrun(lock)));
   }
 
   /** What went wrong with everything that is still unsaved. */
@@ -641,13 +650,12 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     }
     const now = settled(target) ?? current;
     const before = own ? now : (seen ?? now);
-    const onTop = (value: Value) =>
-      own && seen ? mergeWork(seen, apply(seen), value).value : apply(value);
-    if (!history.record(target, before, { repeats, apply: onTop })) {
+    if (!history.record(target, before, { repeats, apply })) {
       // A marker let go right where it was still has to leave its last preview.
       publish(target);
       return;
     }
+    if (own && contested) keepTyped(target, own.before, now, apply);
     const { conflicts } = get();
     const draft = draftOf(target);
     const pending = draft && changeOf(draft);
@@ -664,6 +672,20 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     publish(target, { conflicts: [...conflicts, { kind, id, name, deleted: false }] });
   }
 
+  /**
+   * Someone can type what a thing was before their unsaved work, while someone else gives it a third
+   * value. Measured from where they `began` that is no change, and the other's would take its place
+   * without a word. Then that one thing is measured from what it was `last`.
+   */
+  function keepTyped(target: Target, began: Value, last: Value, apply: Work<Value>['apply']) {
+    const after = settled(target);
+    if (after === undefined) return;
+    const theirs = shared(target);
+    const kept = sameWork(began, after) ? theirs : mergeWork(began, after, theirs).value;
+    if (kept !== undefined && sameWork(apply(kept), kept)) return;
+    history.restart(target, mergeWork(after, last, began).value, after);
+  }
+
   function moved(target: Target, from: Spot | undefined) {
     const item = settled(target);
     if (!from || !item || typeof item === 'number') return false;
@@ -674,30 +696,31 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     if (step) publish(step, { writeError: null });
   }
 
-  /** Its outcome is known, and it is that nothing was saved. */
-  function refused(lock: Lock, message: string) {
-    const target = open(lock);
-    failures.set(keyOf(target), message);
-    const { conflicts } = get();
-    // Others may have changed it while it was on its way.
-    const next = hasMoved(lock) ? reconcile(target, conflicts) : conflicts;
-    publish(target, { conflicts: next, writeError: problems() });
+  /** The outcome of these is known, and it is that nothing was saved. */
+  function refused(locks: Lock[], message: string) {
+    let { conflicts } = get();
+    for (const lock of locks) {
+      failures.set(keyOf(lock), message);
+      conflicts = open(lock, conflicts);
+    }
+    publish(locks, { conflicts, writeError: problems() });
   }
 
   function saved(lock: Lock, value: Value) {
-    const target = open(lock);
-    history.forget(target);
-    const latest = shared(target);
+    const { kind, id } = lock;
+    lock.made = value;
+    history.forget(lock);
+    let conflicts = open(lock, get().conflicts);
+    const latest = shared(lock);
     const deleted = lock.deleted && value !== undefined;
     // Then the shared map has moved on since.
-    if (!deleted && (!hasMoved(lock) || sameVersion(latest, value))) remember(target, value);
+    if (!deleted && (!hasMoved(lock) || sameVersion(latest, value))) remember(lock, value);
     audit(lock);
-    let { conflicts } = get();
     if (deleted && !latest && typeof value === 'object') {
       const { name } = value;
-      conflicts = [...conflicts, { ...target, name, deleted: true, savedCopy: value }];
+      conflicts = [...conflicts, { kind, id, name, deleted: true, savedCopy: value }];
     }
-    publish(target, { conflicts, writeError: problems() });
+    publish(lock, { conflicts, writeError: problems() });
   }
 
   const looking = new Set<Lock>();
@@ -733,7 +756,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     const isForgotten = () => history.lock(lock) !== lock;
     if (isForgotten()) return;
     // The server would not take it any more, and it has not been sent yet.
-    if (hasMoved(lock)) return refused(lock, '');
+    if (hasMoved(lock)) return refused([lock], '');
     try {
       const value = await withTimeout(write(lock, uid), SAVE_MS, 'There was no answer in time.');
       if (!isForgotten()) saved(lock, value);
@@ -746,11 +769,11 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
         // Row security leaves out what may not be written, as if someone had changed it.
         const allowed = await withTimeout(mayEditMap(), CHECK_MS, 'No answer').catch(() => true);
         if (isForgotten()) return;
-        if (!allowed) return refused(lock, NO_RIGHTS);
+        if (!allowed) return refused([lock], NO_RIGHTS);
       }
       const known =
         code || error instanceof UnreadableListError || error instanceof MissingFactionError;
-      if (known && !outrun) return refused(lock, issue(lock, error));
+      if (known && !outrun) return refused([lock], issue(lock, error));
       Object.assign(lock, { state: 'checking', error });
       // What live messages said meanwhile can tell already.
       if (hasMoved(lock)) publish(lock, { conflicts: settle(lock, get().conflicts) });
@@ -763,17 +786,44 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
   const checkAll = () =>
     Promise.all(history.allLocks.filter(({ state }) => state === 'checking').map(check));
 
+  /** On the map, or in the version that is left for download once someone else deleted it. */
+  function findSystem(id: string) {
+    const copies = get().conflicts.flatMap(({ savedCopy }) => savedCopy ?? []);
+    const isIt = (item: StarSystem | Fleet): item is StarSystem =>
+      item.id === id && 'planets' in item;
+    return get().systems.find(isIt) ?? copies.find(isIt);
+  }
+  function findFleet(id: string) {
+    const copies = get().conflicts.flatMap(({ savedCopy }) => savedCopy ?? []);
+    const isIt = (item: StarSystem | Fleet): item is Fleet =>
+      item.id === id && !('planets' in item);
+    return get().fleets.find(isIt) ?? copies.find(isIt);
+  }
+
+  /** What was typed while it was being saved belongs in that version too. */
+  function editCopy(target: Target, apply: Work<Value>['apply']) {
+    const { conflicts } = get();
+    set({
+      conflicts: conflicts.map((c) => {
+        const next = c.savedCopy && matches(c, target) ? apply(c.savedCopy) : undefined;
+        return typeof next === 'object' ? { ...c, savedCopy: next } : c;
+      }),
+    });
+  }
+
   function editSystem(id: string, work: Work<StarSystem>): Refused {
+    const target: Target = { kind: 'system', id };
     const current = get().systems.find((s) => s.id === id);
-    if (!current) return;
     const apply = (value: Value) => work.apply(value as StarSystem);
-    return record({ kind: 'system', id }, current, { ...work, apply });
+    if (current) return record(target, current, { ...work, apply });
+    editCopy(target, apply);
   }
   function editFleet(id: string, work: Work<Fleet>): Refused {
+    const target: Target = { kind: 'fleet', id };
     const current = get().fleets.find((f) => f.id === id);
-    if (!current) return;
     const apply = (value: Value) => work.apply(value as Fleet);
-    return record({ kind: 'fleet', id }, current, { ...work, apply });
+    if (current) return record(target, current, { ...work, apply });
+    editCopy(target, apply);
   }
   function add(kind: 'system' | 'fleet', item: StarSystem | Fleet) {
     const target = { kind, id: item.id };
@@ -876,13 +926,16 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       loading = request;
       set({ isLoading: true, loadError: null });
       try {
-        const [systems, loadedFleets, year] = await Promise.all([
-          loadFromSupabase(),
-          loadFleetsFromSupabase(),
-          loadSetting('current_year'),
-          // Shares and markers mean little without them, so the map loads and fails with them.
-          useFactionStore.getState().initializeFactions(),
-        ]);
+        // One read that gets no answer would otherwise hold up every save for good.
+        const [systems, loadedFleets, year] = await askWithin(LOAD_MS, (signal) =>
+          Promise.all([
+            loadFromSupabase(signal),
+            loadFleetsFromSupabase(signal),
+            loadSetting('current_year', signal),
+            // Shares and markers mean little without them, so the map loads and fails with them.
+            useFactionStore.getState().initializeFactions(signal),
+          ]),
+        );
         if (loading !== request) return;
         loading = undefined;
         const drafts = history.drafts().map((draft) => ({ draft, previous: shared(draft) }));
@@ -942,10 +995,11 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     removeCustomFleet: (id, seen) => remove('fleet', id, seen),
 
     updatePlanetStats: (id, planetId, updates, contested, seen) => {
-      const system = get().systems.find((s) => s.id === id);
+      const system = findSystem(id);
       const planet = system?.planets.find((p) => p.id === planetId);
       if (!system || !planet) return;
-      const { name: raw, ...stats } = updates;
+      const patchOf = (p: Planet) => (typeof updates === 'function' ? updates(p) : updates);
+      const { name: raw, ...stats } = patchOf(planet);
       const name = system.isCustom && !_baseSystemsById.has(id) ? raw?.trim() : undefined;
       const linked = getSolePlanet(system) !== null;
       const fields = [...Object.keys(stats), ...(name ? ['name'] : [])];
@@ -956,7 +1010,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       return editSystem(id, {
         apply: (s) =>
           withPlanet({ ...s, name: name && linked ? name : s.name }, planetId, (p) => ({
-            ...applyPlanetStatsPatch(p, stats),
+            ...applyPlanetStatsPatch(p, patchOf(p)),
             name: name || p.name,
           })),
         repeats: alone ? undefined : [planetId, ...fields].join(),
@@ -1014,26 +1068,39 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       }),
     updateFleetStats: (id, updates, contested, seen) => {
       const allowed = ['name', 'commander', 'faction', 'modelType', 'composition', 'shipCount'];
-      const patch = Object.fromEntries(
-        Object.entries(updates).filter(([field]) => allowed.includes(field)),
-      );
       const target: Target = { kind: 'fleet', id };
+      const current = findFleet(id);
+      if (!current) return;
       const began = draftOf(target)?.before ?? shared(target);
-      if (updates.composition && typeof began === 'object' && 'shipCount' in began) {
-        const ships = recognizeShips(updates.composition, began.composition);
-        patch.composition = ships.length ? ships : undefined;
-      }
-      const fields = Object.keys(patch);
+      const patchOf = (fleet: Fleet) => {
+        const wanted = typeof updates === 'function' ? updates(fleet) : updates;
+        const patch = Object.fromEntries(
+          Object.entries(wanted).filter(([field]) => allowed.includes(field)),
+        );
+        if (wanted.composition && typeof began === 'object' && 'shipCount' in began) {
+          const ships = recognizeShips(wanted.composition, began.composition);
+          patch.composition = ships.length ? ships : undefined;
+        }
+        return patch;
+      };
+      const change = (fleet: Fleet): Fleet => {
+        const patch = patchOf(fleet);
+        const next = { ...fleet, ...patch };
+        const isSaid = 'shipCount' in patch && !next.composition?.length;
+        next.shipCount =
+          'composition' in patch && !isSaid
+            ? shipTotalAfter(fleet.shipCount, fleet.composition, next.composition)
+            : shipTotal(next.composition, next.shipCount);
+        return next;
+      };
+      // A whole list from the builder would bring back every ship as it was when that was opened.
+      const whole = seen && typeof updates === 'object' && updates.composition;
+      const patch = patchOf(current);
+      // A total is typed for a fleet without a list, which is no change of its own.
+      const fields = Object.keys(patch).filter((key) => key !== 'composition' || patch[key]);
       const single = fields.length === 1 && ['name', 'commander', 'shipCount'].includes(fields[0]);
       return editFleet(id, {
-        apply: (fleet) => {
-          const next = { ...fleet, ...patch };
-          next.shipCount =
-            'composition' in patch
-              ? shipTotalAfter(fleet.shipCount, fleet.composition, next.composition)
-              : shipTotal(next.composition, next.shipCount);
-          return next;
-        },
+        apply: (fleet) => (whole ? mergeWork(seen, change(seen), fleet).value : change(fleet)),
         repeats: single ? fields[0] : undefined,
         contested,
         seen,
@@ -1084,11 +1151,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       publish(locks, { writeError: null });
       const uid = await getAuthenticatedUserId();
       const waiting = locks.filter((lock) => history.lock(lock) === lock);
-      if (!uid) {
-        waiting.forEach(open);
-        publish(waiting, { writeError: NOT_SIGNED_IN });
-        return;
-      }
+      if (!uid) return refused(waiting, NOT_SIGNED_IN);
       author = uid;
       const lane = async () => {
         for (let lock = waiting.shift(); lock; lock = waiting.shift()) await send(lock, uid);

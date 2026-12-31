@@ -1124,13 +1124,11 @@ function Build() {
         ) : (
           <ShipsEditor
             entries={fleet.composition}
-            onChange={(composition) =>
-              setFleet({
-                ...fleet,
-                composition,
-                modelType: leadModel(composition, fleet.faction),
-              })
-            }
+            onChange={(change) => {
+              const composition = change(fleet.composition);
+              const modelType = leadModel(composition, fleet.faction);
+              setFleet({ ...fleet, composition, modelType });
+            }}
           />
         )}
       </Column>

@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
-import { renderHook } from '@testing-library/react';
+import { fireEvent, render, renderHook } from '@testing-library/react';
+import { createElement } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { PLANET_PRESETS, planetSurface } from '../src/config/planetPresets';
 import type { Fleet, FleetShipEntry, MapConflict, OpenBuilder, StarSystem } from '../src/types';
@@ -47,6 +48,14 @@ import {
  *                 thing. If they and someone else changed the same thing, they are asked.
  *   An old tab    changes nothing.
  *
+ * In a third game they also type into the real fields, several of one planet or fleet and while it is
+ * being saved, and sometimes it cannot be found out who is saving. Then this holds as well:
+ *
+ *   Typed text    waits in its field and counts as soon as the outcome is known, each of them by
+ *                 itself, next to everything that was typed before it. If someone else changed the
+ *                 same item meanwhile, the person is asked, even if they typed what it once was.
+ *   No name       nothing is sent. It ends like a save that was refused.
+ *
  * LENIENT=1 lets an app take changes while it saves. Then each of them has to count: nothing chosen
  * may be gone in the end without a word.
  *
@@ -72,6 +81,10 @@ const intercept = (more: Intercept = null) => {
     return more ? more(request, go) : go();
   };
 };
+/** Whose next save finds out nothing about who they are: it is told so, or there is no answer. */
+const nameless = new Map<string, 'fails' | 'stalls'>();
+/** How long a page waits to hear who is saving. */
+const LOOKUP = 8000;
 /** How long it takes until a page has looked what became of a save, with every try of it. */
 const LOOKED = 16_000;
 /** How long a page waits for the answer to a save. */
@@ -88,6 +101,8 @@ interface Step {
   state: State;
   /** Later steps have higher numbers, whichever item they are about. */
   turn: number;
+  /** The same field again within a moment is one step to take back. */
+  again?: { field: string; at: number };
 }
 /** Unsaved work on one item: the shared version it is measured from, and every step since. */
 interface Work {
@@ -105,6 +120,18 @@ interface Sent {
   stamp: string;
   phase: 'saving' | 'checking';
   until: number;
+  /** What was sent first is looked for first. */
+  place: number;
+  /** Nothing goes out, because it was not found out who is saving. */
+  nameless?: boolean;
+}
+/** What was typed into one field while its planet or fleet was being saved. */
+interface Typed {
+  kind: Kind;
+  /** The planet it is about. */
+  planet?: string;
+  apply: (state: State) => State;
+  field?: string;
 }
 /** A change on its way to the server and back. */
 interface Flight {
@@ -180,7 +207,11 @@ async function join(name: string) {
       channel: () => channel,
       removeChannel: async () => {},
       auth: {
-        getUser: async () => ({ data: session, error: null }),
+        getUser: async () => {
+          const how = nameless.get(name);
+          if (how === 'stalls') return new Promise(() => {});
+          return how ? { data: { user: null }, error: new Error('no') } : { data: session };
+        },
         getSession: async () => ({ data: { session }, error: null }),
         onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
       },
@@ -191,6 +222,7 @@ async function join(name: string) {
   const { useSharedMap } = await import('../src/components/map/core/useSharedMap');
   const actions = await import('../src/components/map/core/actions');
   const ships = await import('../src/utils/fleetComposition');
+  const editors = await import('../src/components/map/core/editors');
   const store = useGalaxyDataStore.getState;
   const ui = useGalaxyUIStore.getState;
   // The page of a builder does the same while it is open.
@@ -201,10 +233,32 @@ async function join(name: string) {
     if (!found) throw new Error(`${name} has lost the ${kind}`);
     return found;
   };
+  /** The fields of both looks, as they are in an open panel. */
+  function Panel({ kind }: { kind: Kind }) {
+    const { systems, fleets } = useGalaxyDataStore();
+    if (kind === 'fleet') {
+      const fleet = fleets.find(({ id }) => id === ID.fleet)!;
+      return [editors.FleetNameFields, editors.FleetShipsFields].map((Fields, key) =>
+        createElement(Fields, { key, fleet }),
+      );
+    }
+    const { PlanetWorldFields, NotablePlacesField, PlanetRecordField } = editors;
+    const { planets } = systems.find(({ id }) => id === ID.system)!;
+    return planets.map((planet) =>
+      createElement(
+        'section',
+        { key: planet.id, 'data-planet': planet.id },
+        [PlanetWorldFields, NotablePlacesField, PlanetRecordField].map((Fields, key) =>
+          createElement(Fields, { key, planet }),
+        ),
+      ),
+    );
+  }
   let leave = () => {};
   return {
     name,
     store,
+    onChange: useGalaxyDataStore.subscribe,
     ui,
     actions,
     ships,
@@ -220,6 +274,10 @@ async function join(name: string) {
       leave = renderHook(() => useSharedMap()).unmount;
     },
     leave: () => leave(),
+    openPanel(kind: Kind) {
+      const { container, unmount } = render(createElement(Panel, { kind }));
+      return { kind, page: container, close: unmount, id: ++panels };
+    },
     connect(on: boolean) {
       report(on ? 'SUBSCRIBED' : 'CHANNEL_ERROR');
       if (on) listeners.get('system')?.({ extension: 'postgres_changes', status: 'ok' });
@@ -239,8 +297,14 @@ async function join(name: string) {
     known: {} as Record<Kind, Version>,
     work: new Map<Kind, Work>(),
     session: null as Session | null,
+    panel: null as { kind: Kind; page: HTMLElement; close: () => void; id: number } | null,
+    /** What waits in fields, by field, also in those of a panel that was closed since. */
+    typed: new Map<string, Typed>(),
+    /** What can be changed again, before what waited for that counts. */
+    opened: [] as Array<{ kind: Kind; sent: Sent }>,
   };
 }
+let panels = 0;
 type Person = Awaited<ReturnType<typeof join>>;
 
 /** The same numbers for the same seed. */
@@ -346,6 +410,7 @@ function reset(random: Dice) {
   });
   server.requests = [];
   cutOff.clear();
+  nameless.clear();
   intercept();
 }
 
@@ -364,7 +429,7 @@ const only = process.env.ONLY?.split(',');
 const asksPlainly = !process.env.OLD;
 const lenient = Boolean(process.env.LENIENT);
 
-async function play(seed: number, moves: number, seen: Record<string, number>) {
+async function play(seed: number, moves: number, seen: Record<string, number>, fields = false) {
   const random = dice(seed);
   const { upTo, of } = random;
   const count = (what: string) => (seen[what] = (seen[what] ?? 0) + 1);
@@ -402,6 +467,10 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
   for (const p of people) {
     Object.assign(p, { mail: [], online: true, session: null });
     p.work.clear();
+    p.typed.clear();
+    p.opened = [];
+    p.panel?.close();
+    p.panel = null;
     p.enter();
     p.connect(true);
   }
@@ -473,30 +542,80 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
     }
     if (p.known[kind].stamp !== sent.stamp) meetNews(p, kind, work);
     else dropNothing(p, kind, work);
-    opened(p, kind);
+    opened(p, kind, sent);
   }
   function dropNothing(p: Person, kind: Kind, work: Work) {
     if (!isOpen(work)) p.work.delete(kind);
   }
 
   /** What was finished in a builder meanwhile is done now, unless the design went on. */
-  function opened(p: Person, kind: Kind) {
+  function opened(p: Person, kind: Kind, sent: Sent) {
+    p.opened.push({ kind, sent });
     if (p.session?.waits && p.session.kind === kind) p.session.ready = true;
   }
   /** All that came together shows together, and only then does a builder go by it. */
   function shown(p: Person) {
     followWithBuilder(p);
+    for (const { kind, sent } of p.opened.splice(0)) {
+      const { stamp, state } = p.known[kind];
+      const outrun = stamp !== sent.stamp && !equal(state, sent.state);
+      for (const [field, typed] of [...p.typed].filter(([, t]) => t.kind === kind)) {
+        p.typed.delete(field);
+        count(outrun ? 'typed while someone else changed it' : 'typed while it was saved');
+        if (outrun) typedOver(p, typed, sent.state);
+        else edit(p, kind, typed.apply(goal(p, kind)), () => {}, typed.field);
+        followWithBuilder(p);
+      }
+    }
     if (p.session?.ready) finish(p, p.session);
   }
 
+  /** Someone typed this over what they had sent, and by now someone else changed that. */
+  function typedOver(p: Person, { kind, planet, apply, field }: Typed, onScreen: State) {
+    const theirs = p.known[kind].state;
+    const work = p.work.get(kind);
+    if (!work) {
+      // It was typed over what they saw, which includes nothing newer about the same planet.
+      let base = onScreen;
+      if (!isFleetState(theirs) && !isFleetState(onScreen)) {
+        if (!theirs.planets.some(({ id }) => id === planet)) return;
+        const seen = onScreen.planets.find(({ id }) => id === planet)!;
+        base = { ...theirs, planets: theirs.planets.map((q) => (q.id === planet ? seen : q)) };
+      }
+      const next: Work = { base, steps: [], asked: true };
+      addStep(next, apply(base), field);
+      p.work.set(kind, next);
+      return dropIfNothing(p, kind);
+    }
+    const now = goal(p, kind);
+    const next = apply(now);
+    if (equal(now, next)) return;
+    work.asked = true;
+    addStep(work, next, field);
+    const kept = equal(work.base, next) ? theirs : keepMine(work.base, next, theirs).state;
+    if (!equal(apply(kept), kept)) {
+      // It is what this once was, so it has to be asked about as something they chose.
+      count('typed what it once was');
+      work.base = keepMine(next, now, work.base).state;
+      work.steps = [{ state: next, turn: last(work.steps)?.turn ?? ++turn }];
+    }
+    dropIfNothing(p, kind);
+  }
+
+  /** In the order in which they were sent. */
+  const inOrder = (p: Person) =>
+    [...p.work].sort(([, a], [, b]) => (a.sent?.place ?? 0) - (b.sent?.place ?? 0));
+  let places = 0;
+
   /** Nobody waits for an answer for ever. */
   function giveUp(p: Person) {
-    for (const [kind, { sent }] of [...p.work]) {
+    for (const [kind, { sent }] of inOrder(p)) {
       if (sent?.phase !== 'saving' || clock < sent.until) continue;
       count('gave up waiting');
-      unanswered(p, kind, sent);
-      shown(p);
+      if (sent.nameless) known(p, kind);
+      else unanswered(p, kind, sent);
     }
+    if (p.opened.length) shown(p);
   }
   function unanswered(p: Person, kind: Kind, sent: Sent) {
     sent.phase = 'checking';
@@ -528,7 +647,7 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
     if (age(kind, made.stamp) > age(kind, p.known[kind].stamp)) p.known[kind] = made;
     if (work.steps.some((step) => step.turn > sent.turn)) return known(p, kind);
     p.work.delete(kind);
-    opened(p, kind);
+    opened(p, kind, sent);
   }
   /** Everything that was answered by now. */
   function settle() {
@@ -550,13 +669,23 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
     return entry && turnOf(entry) > 0 ? entry : undefined;
   }
 
-  function edit(p: Person, kind: Kind, next: State, act: () => void) {
+  function addStep({ base, steps }: Work, state: State, field?: string) {
+    const again = field ? { field, at: Date.now() } : undefined;
+    const before = last(steps);
+    if (field && before?.again?.field === field && before.turn === turn) {
+      if (Date.now() - before.again.at <= 600) steps.pop();
+      if (equal(last(steps)?.state ?? base, state)) return;
+    }
+    steps.push({ state, turn: ++turn, again });
+  }
+
+  function edit(p: Person, kind: Kind, next: State, act: () => void, field?: string) {
     const before = goal(p, kind);
     act();
     if (isLocked(p, kind)) return count('refused while it was saved');
     if (equal(before, next)) return;
     const work = p.work.get(kind) ?? { base: p.known[kind].state, steps: [], asked: false };
-    work.steps.push({ state: next, turn: ++turn });
+    addStep(work, next, field);
     p.work.set(kind, work);
     dropIfNothing(p, kind);
   }
@@ -625,7 +754,9 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
 
   /** A change to a list of ships, for the app and for the model. */
   function refit(p: Person, list: FleetShipEntry[], ships: Ship[]) {
-    const { addCatalogShip, addOrIncrementCustomShipEntry, replaceShip } = p.ships;
+    const { addCatalogShip, addOrIncrementCustomShipEntry } = p.ships;
+    const replaceShip = (next: FleetShipEntry | null) =>
+      list.flatMap((e) => (e === entry ? (next ?? []) : e));
     const what = upTo(10);
     const at = list.length ? upTo(list.length) : -1;
     const entry = list[at];
@@ -637,9 +768,9 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
     if (what < 4 && entry) {
       // Often back to where it began, which is no change at all.
       const n = of([12, 5, 2, 20 + upTo(9)]);
-      return { list: replaceShip(list, entry, { ...entry, quantity: n }), ships: swap(n) };
+      return { list: replaceShip({ ...entry, quantity: n }), ships: swap(n) };
     }
-    if (what < 6 && entry) return { list: replaceShip(list, entry, null), ships: swap(null) };
+    if (what < 6 && entry) return { list: replaceShip(null), ships: swap(null) };
     const grow = (ship: string, n: number) => {
       // Of two entries for one ship, whichever comes first grows.
       const first = list.find((e) => shipName(e) === ship && Number.isFinite(e.quantity));
@@ -768,6 +899,7 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
       if (!work.steps.length && !work.sent) p.work.delete(kind);
       else dropIfNothing(p, kind);
     },
+    type: typeInto,
     revert(p) {
       const all = upTo(3) === 0;
       const kind = of(KINDS);
@@ -780,6 +912,108 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
       }
     },
   };
+
+  /** Types into some fields of a panel, which can be closed again before that counts. */
+  function typeInto(p: Person) {
+    const locked = KINDS.filter((k) => isLocked(p, k));
+    const kind = locked.length && upTo(5) ? of(locked) : of(KINDS);
+    if (p.panel?.kind !== kind || upTo(2)) {
+      p.panel?.close();
+      p.panel = p.openPanel(kind);
+    }
+    for (let left = 1 + upTo(3); left > 0; left--) {
+      // Otherwise the same field twice would be one step.
+      vi.setSystemTime(Date.now() + 1000);
+      if (kind === 'fleet') typeAboutFleet(p, p.panel.page);
+      else typeAboutPlanet(p, p.panel.page);
+    }
+    if (upTo(3)) return;
+    p.panel.close();
+    p.panel = null;
+  }
+  function typeAboutFleet(p: Person, page: HTMLElement) {
+    const list = p.fleet().composition ?? [];
+    const what = of(['Name', 'Commander', 'ships', 'ships', 'ships', 'ships']);
+    if (what !== 'ships') {
+      const key = what === 'Name' ? 'name' : 'commander';
+      const value = word();
+      const apply = (state: State): State => ({ ...state, [key]: value });
+      return typeIn(p, page, what, value, { kind: 'fleet', apply, field: key });
+    }
+    if (!list.length) {
+      const total = of([90, 80, 7]);
+      const apply = (state: State): State => ({ ...(state as FleetState), ships: [], total });
+      const typed: Typed = { kind: 'fleet', apply, field: 'shipCount' };
+      return typeIn(p, page, 'Ships in total', String(total), typed);
+    }
+    const at = upTo(list.length);
+    const ship = shipName(list[at]);
+    // Of two entries for one ship this could not say which is which.
+    if (list.filter((entry) => shipName(entry) === ship).length > 1) return;
+    const n = of([12, 5, 2, 20 + upTo(9)]);
+    const apply = (state: State): State => {
+      const { ships, total } = state as FleetState;
+      const next = ships.some((s) => s.ship === ship)
+        ? ships.map((s) => (s.ship === ship ? { ship, n } : s))
+        : [...ships, { ship, n }];
+      return { ...(state as FleetState), ships: next, total: totalAfter(ships, total, next) };
+    };
+    const input = page.querySelectorAll<HTMLInputElement>('.p-ships li input')[at];
+    typeIn(p, page, input, String(n), { kind: 'fleet', apply });
+  }
+  function typeAboutPlanet(p: Person, page: HTMLElement) {
+    const { id, ...planet } = of(systemOf(p).planets);
+    const section = page.querySelector<HTMLElement>(`[data-planet="${id}"]`)!;
+    const change = (next: (q: PlanetState) => PlanetState) => (state: State) => {
+      const { planets, ...rest } = state as SystemState;
+      return { ...rest, planets: planets.map((q) => (q.id === id ? next(q) : q)) };
+    };
+    const what = of(['record', 'climate', 'notable'] as const);
+    if (what === 'record') {
+      const record = word();
+      const apply = change((q) => ({ ...q, record }));
+      const typed: Typed = { kind: 'system', planet: id, apply, field: `${id} record` };
+      return typeIn(p, section, 'Planetary record', record, typed);
+    }
+    const tag = of(TAGS);
+    const add = (list: string[]) => (list.includes(tag) ? list : [...list, tag]);
+    const label = what === 'climate' ? 'Climate' : 'Points of interest';
+    const typed: Typed = {
+      ...{ kind: 'system', planet: id, field: what === 'climate' ? `${id} climate` : undefined },
+      apply: change((q) => ({ ...q, [what]: add(q[what]) })),
+    };
+    typeIn(p, section, label, tag, typed, planet[what].includes(tag));
+  }
+  function typeIn(
+    p: Person,
+    page: HTMLElement,
+    where: string | HTMLInputElement,
+    value: string,
+    typed: Typed,
+    isThere = false,
+  ) {
+    const label = [...page.querySelectorAll('label')].find((l) => l.textContent === where);
+    const input =
+      typeof where !== 'string'
+        ? where
+        : label
+          ? page.querySelector<HTMLInputElement>(`[id="${label.htmlFor}"]`)
+          : page.querySelector<HTMLInputElement>(`input[aria-label="${where}"]`);
+    if (!input) throw new Error(`${say}: no field for ${String(where)}`);
+    const name = `${p.panel?.id} ${typed.planet} ${typeof where === 'string' ? where : input.getAttribute('aria-label')}`;
+    say += `, ${typeof where === 'string' ? where : input.getAttribute('aria-label')} ${value}`;
+    // Typed over what still waits there, it is as if that had never been typed.
+    p.typed.delete(name);
+    const shown = goal(p, typed.kind);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value } });
+    fireEvent.blur(input);
+    if (isThere || equal(typed.apply(shown), shown)) return;
+    if (!isLocked(p, typed.kind))
+      return edit(p, typed.kind, typed.apply(shown), () => {}, typed.field);
+    count('waits in its field');
+    p.typed.set(name, typed);
+  }
 
   const lookOf = (look: { surface?: string; waterLevel?: number; clouds?: number }) =>
     `${look.surface} ${look.waterLevel}/${look.clouds}`;
@@ -935,9 +1169,18 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
   /** `from` is set if someone else changed the same: then it is as if this had been done first. */
   function meet(p: Person, kind: Kind, next: State, from: State | null, act: () => void) {
     if (!from) return edit(p, kind, next, act);
-    expect(p.work.has(kind), `${say}: only without other work`).toBe(false);
+    const work = p.work.get(kind);
     act();
     count('met in a builder');
+    if (work) {
+      // Only something they typed before that can have come first.
+      expect(fields, `${say}: only without other work`).toBe(true);
+      const { state } = keepMine(from, next, goal(p, kind));
+      if (equal(state, goal(p, kind))) return;
+      addStep(work, state);
+      work.asked = true;
+      return dropIfNothing(p, kind);
+    }
     p.work.set(kind, { base: from, steps: [{ state: next, turn: ++turn }], asked: true });
     dropIfNothing(p, kind);
   }
@@ -973,6 +1216,7 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
       const what = of(['commander', 'share', 'ships', 'undo'].filter(may));
       if (what) {
         say += ` and at once ${what}`;
+        if (fields) vi.setSystemTime(Date.now() + 1000);
         actions[what](p);
         check(p);
       }
@@ -1117,15 +1361,29 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
   async function lookAgain(p: Person) {
     cutOff.delete(p.name);
     if (!isAnyone(p, 'checking')) return;
+    // A look that stalled has to end first, so either of two items can be known before the other.
+    const found: Kind[] = [];
+    const stop = p.onChange(({ pendingChanges }) => {
+      for (const [kind, { sent }] of inOrder(p)) {
+        const isKnown = !pendingChanges.some((c) => c.kind === kind && c.lock);
+        if (sent && isKnown && !found.includes(kind)) found.push(kind);
+      }
+    });
     await wait(LOOKED);
-    for (const kind of KINDS) look(p, kind);
+    stop();
+    for (const kind of new Set([...found, ...KINDS])) look(p, kind);
   }
 
   async function save(p: Person) {
     if (upTo(2) && !isAnyone(p, 'saving')) await lookAgain(p);
     const before = KINDS.map(newest);
     const blocked = [...p.work.values()].some((work) => work.asked);
-    for (const [kind, work] of blocked ? [] : [...p.work]) {
+    const lookup = fields && may('nameless') && !upTo(4) ? of(['fails', 'stalls'] as const) : null;
+    // Whatever was begun first goes first.
+    const begun = [...p.work].sort(
+      ([, a], [, b]) => (a.steps[0]?.turn ?? 0) - (b.steps[0]?.turn ?? 0),
+    );
+    for (const [kind, work] of blocked ? [] : begun) {
       if (work.sent) continue;
       if (!isOpen(work)) {
         p.work.delete(kind);
@@ -1133,13 +1391,26 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
       }
       const { state, turn: at } = last(work.steps)!;
       const { stamp } = p.known[kind];
-      work.sent = { state, turn: at, stamp, phase: 'saving', until: clock + PATIENCE };
+      const until = clock + (lookup === 'stalls' ? LOOKUP : PATIENCE);
+      work.sent = {
+        state,
+        turn: at,
+        stamp,
+        phase: 'saving',
+        until,
+        place: ++places,
+        nameless: lookup !== null,
+      };
     }
     const sending = KINDS.flatMap((kind) => {
       const sent = p.work.get(kind)?.sent;
       const isNew = sent?.until === clock + PATIENCE && !flights.some((f) => f.sent === sent);
-      return isNew ? [{ kind, sent }] : [];
+      return isNew && !sent.nameless ? [{ kind, sent }] : [];
     });
+    if (lookup) {
+      count(`who saves: ${lookup}`);
+      nameless.set(p.name, lookup);
+    }
     intercept(({ method, table }, go) => {
       const kind = KINDS.find((k) => TABLE[k] === table);
       const next = sending.find((s) => s.kind === kind);
@@ -1150,7 +1421,14 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
       return put({ p, ...next }, go, fault);
     });
     void p.store().saveAllChanges();
+    nameless.delete(p.name);
     await wait(50);
+    if (lookup === 'fails') {
+      for (const [kind, { sent }] of inOrder(p)) {
+        if (sent?.nameless && sent.until === clock - 50 + PATIENCE) known(p, kind);
+      }
+      shown(p);
+    }
     intercept();
     expect(sending, `${say}: everything is sent`).toEqual([]);
     settle();
@@ -1186,7 +1464,7 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
   }
 
   const may = (what: string) => !only || only.includes(what);
-  const EDITS = ['rename', 'commander', 'move', 'ships', 'ships', 'ships', 'total', 'words', 'words', 'pick', 'share', 'share', 'hesitate', 'openBuilder', 'openBuilder'].filter(may); // prettier-ignore
+  const EDITS = ['rename', 'commander', 'move', 'ships', 'ships', 'ships', 'total', 'words', 'words', 'pick', 'share', 'share', 'hesitate', 'openBuilder', 'openBuilder', ...(fields ? ['type', 'type', 'type', 'type', 'type', 'type'] : [])].filter(may); // prettier-ignore
 
   for (let move = 0; move < moves; move++) {
     await wait(1000);
@@ -1213,6 +1491,8 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
         const what = of(EDITS);
         say += ` ${what}`;
         count(what);
+        // Not in the moment in which something they typed earlier has just counted.
+        if (fields) vi.setSystemTime(Date.now() + 1000);
         actions[what](p);
       } else if (roll < (p.session ? 85 : 74)) {
         say += ' hears of a change';
@@ -1524,6 +1804,25 @@ describe('several people on one map', () => {
       'gave up waiting',
       'arrived late, with work on it',
       'answered slowly',
+    ]) {
+      expect(seen[what], what).toBeGreaterThan(10);
+    }
+  }, 600_000);
+
+  it('does the same for what they type into the fields, also when nobody knows who saves', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const seen: Record<string, number> = {};
+    for (let seed = from; seed < from + seeds; seed++) await play(seed, 250, seen, true);
+    for (const p of people) p.leave();
+    if (process.env.SEEDS) process.stdout.write(`${JSON.stringify(seen)}\n`);
+    if (only || !usual) return;
+    for (const what of [
+      'waits in its field',
+      'typed while it was saved',
+      'typed while someone else changed it',
+      'who saves: fails',
+      'who saves: stalls',
     ]) {
       expect(seen[what], what).toBeGreaterThan(10);
     }
