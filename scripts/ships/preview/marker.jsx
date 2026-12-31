@@ -4,7 +4,7 @@ import { Suspense, useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { MotionConfig } from 'framer-motion';
 import * as THREE from 'three';
-import { ships } from './ships.js';
+import { shipCatalog as ships } from '/src/data/shipCatalog.ts';
 import { LiveShip } from '/src/components/three/liveShip/LiveShip.tsx';
 import { PlanetUpClose } from '/src/components/three/models.tsx';
 import { Lights } from '/src/components/map/scene/Backdrop.tsx';

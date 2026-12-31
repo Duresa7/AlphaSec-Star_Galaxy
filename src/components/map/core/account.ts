@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router';
+import type { Session } from '@supabase/supabase-js';
 import { useAuth } from '@/hooks/useAuth';
 import { useRole } from '@/hooks/useRole';
 import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
@@ -21,6 +22,13 @@ export function useViewName() {
   }[viewMode];
 }
 
+/** Signing in with Google brings a picture along, under either of two names. */
+function pictureOf(session: Session | null) {
+  const { avatar_url, picture } = session?.user?.user_metadata ?? {};
+  const url: unknown = avatar_url || picture;
+  return typeof url === 'string' && url.startsWith('https://') ? url : null;
+}
+
 /** The person using the map, and the ways out of it. */
 export function useAccount() {
   const { session, profile, signOut } = useAuth();
@@ -30,12 +38,14 @@ export function useAccount() {
   return {
     isAdmin,
     name: getUserIdentity(session, profile, 'Signed in').displayName,
+    picture: pictureOf(session),
     download: () => {
       downloadMap(TITLE, view);
       useGalaxyUIStore.getState().notify('Map saved as a picture');
     },
     openFeedback: () => void navigate('/feedback'),
     openAdmin: () => void navigate('/admin'),
+    openSettings: () => void navigate('/settings'),
     goHome: () => void navigate('/'),
     signOut: () => askToSignOut(signOut),
   };

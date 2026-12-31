@@ -2,7 +2,17 @@ import * as THREE from 'three';
 export type ViewMode = 'topdown' | 'system' | 'fleet';
 export type Faction = string;
 export type ShipModelType =
-  'sith' | 'republic' | 'valor' | 'terminus' | 'thranta' | 'interdictor' | 'hutt';
+  | 'sith'
+  | 'republic'
+  | 'valor'
+  | 'terminus'
+  | 'thranta'
+  | 'interdictor'
+  | 'hutt'
+  | 'star_guard'
+  | 'supremacy'
+  | 'extinction'
+  | 'imperial_shuttle';
 export type FactionFilters = Record<string, boolean>;
 
 export interface FactionConfig {

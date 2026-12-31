@@ -2,8 +2,21 @@ import { shipOfModel } from '@/data/shipCatalog';
 import type { ShipModelType } from '@/types';
 
 /** How long the ships of a fleet are when it is seen up close. */
-export const LEAD_SIZE = 5;
-export const ESCORT_SIZE = 2.2;
+const LEAD_SIZE = 5;
+const ESCORT_SIZE = 2.2;
+
+/**
+ * How long each ship of a fleet is. A fighter is small beside a capital ship. Among their own kind
+ * small ships have all the room, so the largest one there is always as long as there is place for.
+ */
+export function fleetSizes(lead: ShipModelType, escorts: ShipModelType[]) {
+  const own = (type: ShipModelType) => shipOfModel(type).small ?? 1;
+  const largest = Math.max(own(lead), ...escorts.map(own));
+  return {
+    lead: (LEAD_SIZE * own(lead)) / largest,
+    escorts: escorts.map((type) => (ESCORT_SIZE * own(type)) / largest),
+  };
+}
 
 /**
  * One place for each of `MOST_ESCORTS`: clear of the broadest lead ship, and of each other as seen
@@ -29,6 +42,10 @@ const REACH: Record<ShipModelType, [number, number]> = {
   terminus: [0.26, 0.12],
   interdictor: [0.16, 0.14],
   hutt: [0.23, 0.2],
+  star_guard: [0.5, 0.16],
+  supremacy: [0.5, 0.24],
+  extinction: [0.5, 0.17],
+  imperial_shuttle: [0.5, 0.2],
 };
 /** The dreadnought is a wedge: broad from the engines to its wing tips, narrow in front. */
 const WEDGE: Partial<Record<ShipModelType, { tips: number; nose: number }>> = {
@@ -42,9 +59,10 @@ export type Point3 = [x: number, y: number, z: number];
 
 /** The corners of a box around every ship of a formation. */
 export function formationCorners(lead: ShipModelType, escorts: ShipModelType[]): Point3[] {
+  const sizes = fleetSizes(lead, escorts);
   const ships = [
-    { type: lead, at: [0, 0, 0], size: LEAD_SIZE },
-    ...escorts.map((type, i) => ({ type, at: WING[i], size: ESCORT_SIZE })),
+    { type: lead, at: [0, 0, 0], size: sizes.lead },
+    ...escorts.map((type, i) => ({ type, at: WING[i], size: sizes.escorts[i] })),
   ];
   return ships.flatMap(({ type: stored, at, size }) => {
     // An old fleet can name a ship there is no longer. This is the one drawn for it.

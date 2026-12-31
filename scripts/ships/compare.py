@@ -71,7 +71,7 @@ def sheet(names):
             ref = Image.open(f"{REFS}/{v['file']}").convert("RGB")
             g = v.get("bright", 1.3)
             ref = ref.point([min(255, int(255 * (i / 255) ** (1 / g))) for i in range(256)] * 3)
-            clay = Image.open(f"{TMP}/{name}_{v['name']}.png")
+            clay = Image.open(f"{TMP}/{name}_{v['name']}.png").convert("RGBA")
             mask = Image.open(f"{TMP}/{name}_{v['name']}_mask.png").split()[3]
             ref = ref.resize(clay.size, Image.LANCZOS)
             k = clay.width / v["size"][0]
@@ -102,9 +102,9 @@ def sheet(names):
         S.save(f"{OUT}/{name}.png")
         over.append((ship["title"], [Image.open(f"{TMP}/{name}_plain_{t}.png") for t in ("side", "top", "front", "back", "bow quarter", "stern quarter")]))
         print(name, S.size)
-    if len(over) == 6:
+    if not names:
         w, h = 480, 300
-        S = Image.new("RGB", (6 * w, 6 * (h + 34) + 10), (9, 10, 15))
+        S = Image.new("RGB", (6 * w, len(over) * (h + 34) + 10), (9, 10, 15))
         d = ImageDraw.Draw(S)
         for j, (t, ims) in enumerate(over):
             d.text((12, j * (h + 34) + 8), t, fill="white", font=font)

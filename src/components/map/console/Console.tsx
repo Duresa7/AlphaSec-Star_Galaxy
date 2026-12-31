@@ -56,6 +56,7 @@ import { PresetPicker, ShipsEditor } from '../core/editors';
 import { presetOf } from '../core/edits';
 import { FactionIcon, FactionSign } from '../core/FactionIcon';
 import { FactionManager } from '../core/FactionManager';
+import { Profile } from '../core/Profile';
 import { GalaxyIcon } from '../core/GalaxyIcon';
 import { FactionSelect, PanelHeading, Stepper, TextField } from '../core/fields';
 import {
@@ -318,6 +319,7 @@ export default function Console({ load, onRetry, tour, onTour }: LookProps) {
           {opened && <Helm className="con-view" />}
         </>
       )}
+      {!phone && !closeUp && <Profile className="con-profile" side="bottom" />}
       <section
         ref={desk}
         className="con-desk"
@@ -852,6 +854,7 @@ function Display() {
 }
 
 function ShipMenu({ admin, onTour }: { admin: boolean; onTour: () => void }) {
+  const phone = useIsPhone();
   const account = useAccount();
   return (
     <div className="con-switchboard">
@@ -876,9 +879,11 @@ function ShipMenu({ admin, onTour }: { admin: boolean; onTour: () => void }) {
             Admin page
           </Action>
         )}
-        <Action icon={<LogOut aria-hidden="true" />} onClick={account.signOut}>
-          Sign out
-        </Action>
+        {phone && (
+          <Action icon={<LogOut aria-hidden="true" />} onClick={account.signOut}>
+            Sign out
+          </Action>
+        )}
       </ul>
     </div>
   );

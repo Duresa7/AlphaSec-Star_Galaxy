@@ -8,7 +8,7 @@ import { picturesOf, useShipFile } from '@/components/three/shipFiles';
 import { ProceduralPlanet } from '@/components/three/ProceduralPlanet';
 import { planetSurface } from '@/config/planetPresets';
 import { shipOfModel } from '@/data/shipCatalog';
-import { ESCORT_SIZE, LEAD_SIZE, WING } from '@/utils/formation';
+import { fleetSizes, WING } from '@/utils/formation';
 import { fetchAfresh } from '@/utils/fetchAfresh';
 import { getPlanetModelPath, hasPlanetModel } from '@/utils/planetModels';
 import type { Planet, ShipModelType } from '@/types';
@@ -173,9 +173,10 @@ export function Formation({
   /** Stands in for the lead ship, a unit long, until its first file is here. */
   waiting?: ReactNode;
 }) {
+  const sizes = fleetSizes(lead, escorts);
   return (
     <>
-      <group scale={LEAD_SIZE}>
+      <group scale={sizes.lead}>
         {/* The light version arrives sooner, and stays if the full one cannot be loaded. */}
         <FleetShip
           type={lead}
@@ -184,7 +185,7 @@ export function Formation({
         />
       </group>
       {escorts.map((type, i) => (
-        <group key={i} position={WING[i]} scale={ESCORT_SIZE}>
+        <group key={i} position={WING[i]} scale={sizes.escorts[i]}>
           <FleetShip type={type} version="light" />
         </group>
       ))}

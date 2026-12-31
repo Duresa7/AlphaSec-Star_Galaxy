@@ -703,6 +703,88 @@ select.p-input {
   transition-duration: 320ms;
 }
 
+/* ── Who is signed in ── */
+.p-profile {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.p-portrait {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  border-radius: var(--p-radius);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--p-on-accent);
+  background: var(--p-accent);
+}
+
+.p-portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.p-profile-name {
+  max-width: 116px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.p-profile-menu {
+  z-index: 40;
+  width: 180px;
+  padding: 8px;
+  border-radius: var(--p-radius);
+  background: var(--p-panel-solid);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 12px 32px rgba(0, 0, 0, 0.45);
+  transform-origin: var(--radix-popover-content-transform-origin);
+  animation: p-profile-in 170ms var(--p-ease);
+}
+
+@keyframes p-profile-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.p-profile-menu button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  text-align: left;
+}
+
+.p-profile-menu svg {
+  width: 19px;
+  height: 19px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .p-profile-menu button:hover {
+    background: var(--p-raised);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .p-profile-menu {
+    animation: none;
+  }
+}
+
 /* The name of a control that is only an icon. */
 .p-tip {
   position: fixed;

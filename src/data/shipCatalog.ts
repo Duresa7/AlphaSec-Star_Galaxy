@@ -3,8 +3,11 @@ import type { ShipModelType } from '@/types';
 export interface ShipCatalogEntry {
   id: string;
   name: string;
-  shipClass: 'Corvette' | 'Frigate' | 'Cruiser' | 'Destroyer' | 'Dreadnought';
+  shipClass:
+    'Corvette' | 'Frigate' | 'Cruiser' | 'Destroyer' | 'Dreadnought' | 'Fighter Wing' | 'Transport';
   modelType: ShipModelType;
+  /** How large it is drawn beside a capital ship, for one that is much smaller. */
+  small?: number;
   description: string;
   /** Files under /public. Light is for lists and previews, full for anything seen up close. */
   model: { light: string; full: string };
@@ -52,6 +55,15 @@ export const shipCatalog: ShipCatalogEntry[] = [
       'Republic Valor-class cruiser adapted for frontline fleet actions and rapid-response command roles.',
   },
   {
+    id: 'republic-star-guard',
+    name: 'Star Guard Fighter',
+    shipClass: 'Fighter Wing',
+    modelType: 'star_guard',
+    small: 0.5,
+    ...files('star_guard_fighter'),
+    description: 'FT-8 Star Guard, the two-seat strike fighter of the Republic.',
+  },
+  {
     id: 'sith-dreadnought',
     name: 'Sith Dreadnought',
     shipClass: 'Dreadnought',
@@ -76,6 +88,33 @@ export const shipCatalog: ShipCatalogEntry[] = [
     ...files('interdictor_cruiser'),
     description:
       'Interdictor-class cruiser of the Sith Empire, built to keep enemy ships from escaping into hyperspace.',
+  },
+  {
+    id: 'sith-supremacy',
+    name: 'Supremacy-class Fighter',
+    shipClass: 'Fighter Wing',
+    modelType: 'supremacy',
+    small: 0.46,
+    ...files('supremacy_fighter'),
+    description: 'Supremacy-class starfighter, flown by most fighter wings of the Sith Empire.',
+  },
+  {
+    id: 'sith-extinction',
+    name: 'Extinction-class Bomber',
+    shipClass: 'Fighter Wing',
+    modelType: 'extinction',
+    small: 0.56,
+    ...files('extinction_bomber'),
+    description: 'B-28 Extinction-class bomber of the Sith Empire.',
+  },
+  {
+    id: 'sith-shuttle',
+    name: 'Imperial Shuttle',
+    shipClass: 'Transport',
+    modelType: 'imperial_shuttle',
+    small: 0.66,
+    ...files('imperial_shuttle'),
+    description: 'Armed troop shuttle of the Sith Empire.',
   },
   {
     id: 'hutt-cruiser',

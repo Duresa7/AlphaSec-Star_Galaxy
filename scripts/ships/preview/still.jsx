@@ -1,6 +1,6 @@
 // The app's own live preview, held still. Driven by ../stills.mjs.
 import { createRoot } from 'react-dom/client';
-import { ships } from './ships.js';
+import { shipCatalog as ships } from '/src/data/shipCatalog.ts';
 import { PreviewCanvas } from '/src/components/map/builders/ShipPreview.tsx';
 
 const root = createRoot(globalThis.document.getElementById('root'));

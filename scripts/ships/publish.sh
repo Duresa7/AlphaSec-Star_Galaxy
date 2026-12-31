@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 V=v1
 M=../../public/models/fleet/$V
 mkdir -p "$M"/{full,light}
-ships=(sith_dreadnought republic_frigate thranta_corvette hutt_cartel_cruiser interdictor_cruiser valor_cruiser terminus_destroyer sunlance_fighter glaive_fighter kiln_bomber ward_shuttle)
+ships=(sith_dreadnought republic_frigate thranta_corvette hutt_cartel_cruiser interdictor_cruiser valor_cruiser terminus_destroyer star_guard_fighter supremacy_fighter extinction_bomber imperial_shuttle)
 [ $# -eq 0 ] || ships=("$@")
 for s in "${ships[@]}"; do
   cp ".cache/out/full/$s.glb" "$M/full/"

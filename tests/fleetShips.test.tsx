@@ -45,7 +45,14 @@ import { LivePreviews, ShipPreview } from '../src/components/map/builders/ShipPr
 import { LOOKS } from '../src/components/three/liveShip/looks';
 import { Formation } from '../src/components/three/models';
 import { shipCatalog } from '../src/data/shipCatalog';
-import { escortModels, leadModel, MOST_ESCORTS } from '../src/utils/fleetComposition';
+import type { ShipModelType } from '../src/types';
+import {
+  addCatalogShip,
+  escortModels,
+  leadModel,
+  MOST_ESCORTS,
+} from '../src/utils/fleetComposition';
+import { fleetSizes } from '../src/utils/formation';
 
 const files = new Map<string, THREE.Group | Error | Promise<void>>();
 const path = (short: string) => `/models/fleet/v1/${short}.glb`;
@@ -80,7 +87,7 @@ beforeEach(() => {
 
 describe('the ships there are', () => {
   it('each have both versions, a picture and a look of their own, in reach of old tabs too', () => {
-    expect(shipCatalog).toHaveLength(7);
+    expect(shipCatalog).toHaveLength(11);
     for (const { model: at, still } of shipCatalog) {
       expect(statSync(`public${at.full}`).size).toBeLessThan(6 * 1048576);
       expect(statSync(`public${at.light}`).size).toBeLessThan(1048576);
@@ -101,6 +108,23 @@ describe('the ships there are', () => {
     expect(leadModel([], 'hutt_cartel')).toBe('hutt');
     expect(leadModel([], 'sith_empire')).toBe('sith');
     expect(leadModel([], 'mandalorian_clans')).toBe('republic');
+  });
+
+  it('have a capital ship in the lead, however many fighters there are', () => {
+    const of = (modelType: ShipModelType, quantity: number) => {
+      const ship = shipCatalog.find((s) => s.modelType === modelType)!;
+      return addCatalogShip([], ship, quantity)[0];
+    };
+    expect(leadModel([of('supremacy', 90), of('terminus', 1)], 'sith_empire')).toBe('terminus');
+    expect(leadModel([of('supremacy', 2), of('extinction', 5)], 'sith_empire')).toBe('extinction');
+  });
+
+  it('are drawn small beside a capital ship, and as large as there is room among themselves', () => {
+    const mixed = fleetSizes('terminus', ['supremacy', 'thranta']);
+    expect(mixed.lead).toBe(5);
+    expect(mixed.escorts[0]).toBeLessThan(mixed.escorts[1] * 0.6);
+    expect(fleetSizes('supremacy', ['supremacy']).lead).toBe(5);
+    expect(fleetSizes('supremacy', ['terminus']).lead).toBeLessThan(2.5);
   });
 
   it('fly with no more escorts than there is room for', () => {
@@ -246,7 +270,7 @@ describe('the list of ships', () => {
 
   it('shows pictures, and loads no ship until the pointer rests on one', () => {
     const { container } = list();
-    expect(container.querySelectorAll('img')).toHaveLength(7);
+    expect(container.querySelectorAll('img')).toHaveLength(shipCatalog.length);
     rest('Republic Frigate', 50);
     rest('Valor-class Cruiser', 50);
     expect(three.gltf).not.toHaveBeenCalled();

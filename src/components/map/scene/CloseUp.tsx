@@ -6,7 +6,7 @@ import { Formation, PlanetUpClose } from '@/components/three/models';
 import { crossfadeFrom } from '@/components/three/viewCrossfade';
 import type { Fleet, StarSystem } from '@/types';
 import { escortModels } from '@/utils/fleetComposition';
-import { LEAD_SIZE } from '@/utils/formation';
+import { fleetSizes } from '@/utils/formation';
 import type { Resolved } from '../core/selection';
 import { FleetTable, PlanetTable, SystemTable } from '../upclose/Tables';
 import { Arriving, FacingAsBefore, MarkerStandIn } from './Arriving';
@@ -98,6 +98,7 @@ function FleetUpClose({ fleet }: { fleet: Fleet }) {
     [fleet.composition, fleet.modelType],
   );
   const lead = fleet.modelType;
+  const { lead: length } = fleetSizes(lead, escorts);
   const { ref, fit } = useFitted();
   const fitted = useRef({ key: '', scale: 1, position: new THREE.Vector3() });
   useFrame((_, dt) => {
@@ -113,10 +114,7 @@ function FleetUpClose({ fleet }: { fleet: Fleet }) {
   const kept = usePictureKept(picture);
   return (
     // A marker measures a ship by half its length.
-    <Arriving
-      id={fleet.id}
-      size={() => ((ref.current?.scale.x ?? 0) * FLEET_SCALE * LEAD_SIZE) / 2}
-    >
+    <Arriving id={fleet.id} size={() => ((ref.current?.scale.x ?? 0) * FLEET_SCALE * length) / 2}>
       <group ref={ref}>
         <FacingAsBefore pose="ship" turn={FLEET_TURN}>
           <group scale={FLEET_SCALE}>

@@ -1,14 +1,19 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import * as THREE from 'three';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Fleet } from '../src/types';
 
 const role = vi.hoisted(() => ({ isAdmin: true }));
+const auth = vi.hoisted(() => ({
+  session: null as unknown,
+  profile: null as unknown,
+  signOut: vi.fn(),
+}));
 vi.mock('@/lib/supabase', () => ({ supabase: null, supabaseConfigured: false }));
 vi.mock('@/hooks/useRole', () => ({ useRole: () => role }));
 vi.mock('@/hooks/useAuth', () => ({
-  useAuth: () => ({ session: null, profile: null, signOut: vi.fn() }),
+  useAuth: () => auth,
 }));
 
 import Console from '../src/components/map/console/Console';
@@ -269,8 +274,8 @@ describe('Modern', () => {
     render(page(Modern));
     const words = within(bar())
       .getAllByRole('button')
-      .map((b) => b.textContent?.trim());
-    expect(words.slice(1)).toEqual(['Filters', 'Factions', 'Year', 'Add', 'Menu']);
+      .map((b) => b.querySelector('.p-profile-name')?.textContent ?? b.textContent?.trim());
+    expect(words.slice(1)).toEqual(['Filters', 'Factions', 'Year', 'Add', 'Menu', 'Signed in']);
   });
 
   it('offers a visitor only what they can use, and still tells them the year', () => {
@@ -278,8 +283,8 @@ describe('Modern', () => {
     render(page(Modern));
     const words = within(bar())
       .getAllByRole('button')
-      .map((b) => b.textContent?.trim());
-    expect(words.slice(1)).toEqual(['Filters', 'Menu']);
+      .map((b) => b.querySelector('.p-profile-name')?.textContent ?? b.textContent?.trim());
+    expect(words.slice(1)).toEqual(['Filters', 'Menu', 'Signed in']);
     expect(screen.getByText(`Galaxy Map, ${data().currentYear} ATC`)).toBeTruthy();
   });
 
@@ -341,5 +346,38 @@ describe('the names of icons', () => {
     fireEvent.keyDown(document.body, { key: 'Tab' });
     act(() => button('Zoom out').focus());
     expect(tip.textContent).toBe('Zoom out');
+  });
+});
+
+describe.each([
+  ['Modern', Modern],
+  ['Console', Console],
+] as const)('who is signed in, in %s', (_, Look) => {
+  const signIn = (metadata: Record<string, unknown>) => {
+    auth.session = { user: { email: 'kira@example.test', user_metadata: metadata } };
+    auth.profile = { display_name: 'Kira Vanto' };
+    render(page(Look));
+    return button('Signed in as Kira Vanto');
+  };
+  afterEach(() => Object.assign(auth, { session: null, profile: null }));
+
+  it('is shown with the picture they signed in with', () => {
+    const profile = signIn({ avatar_url: 'https://pictures.example.test/kira.png' });
+    expect(profile.querySelector('img')?.src).toBe('https://pictures.example.test/kira.png');
+    expect(profile.textContent).toBe('Kira Vanto');
+    // One that cannot be loaded leaves their initials.
+    fireEvent.error(profile.querySelector('img')!);
+    expect(profile.querySelector('img')).toBeNull();
+    expect(profile.textContent).toBe('KVKira Vanto');
+  });
+
+  it('is shown with their initials when there is no picture to trust', () => {
+    expect(signIn({ avatar_url: 'javascript:alert(1)' }).textContent).toBe('KVKira Vanto');
+  });
+
+  it('is where to sign out', () => {
+    fireEvent.click(signIn({}));
+    fireEvent.click(button('Sign out'));
+    expect(auth.signOut).toHaveBeenCalled();
   });
 });

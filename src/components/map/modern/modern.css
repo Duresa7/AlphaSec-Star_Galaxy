@@ -199,7 +199,7 @@
 }
 
 /* No room beside the bar for the full name. */
-@media (max-width: 1240px) {
+@media (max-width: 1410px) {
   .mod-whole {
     flex-direction: column;
     justify-content: center;
@@ -216,7 +216,7 @@
   }
 }
 
-@media (min-width: 761px) and (max-width: 1240px) {
+@media (min-width: 761px) and (max-width: 1410px) {
   .mod-whole {
     height: 44px;
   }
@@ -230,16 +230,16 @@
   left: 50%;
   display: grid;
   gap: 10px;
-  width: min(670px, calc(100vw - 152px));
+  width: min(820px, calc(100vw - 152px));
   transform: translateX(-50%);
 }
 
 /* Not in the middle any more, or it would lie over the zoom buttons. */
-@media (min-width: 761px) and (max-width: 1060px) {
+@media (min-width: 761px) and (max-width: 1200px) {
   .mod-dock {
     left: 20px;
     grid-template-columns: minmax(0, 1fr);
-    width: min(670px, calc(100vw - 205px));
+    width: min(820px, calc(100vw - 205px));
     transform: none;
   }
 }
@@ -290,6 +290,12 @@
   font-size: 14.5px;
   white-space: nowrap;
   transition: background-color 140ms ease;
+}
+
+@media (min-width: 761px) and (max-width: 1040px) {
+  .mod-bar .p-profile-name {
+    display: none;
+  }
 }
 
 @media (min-width: 761px) and (max-width: 900px) {

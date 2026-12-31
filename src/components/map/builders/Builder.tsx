@@ -534,7 +534,7 @@ function FleetBuilder({
                 onChange({ modelType: ship?.modelType ?? leadModel(composition, faction) });
               }}
             >
-              <option value="">The most common ship</option>
+              <option value="">Automatic</option>
               {picked && !shipCatalog.some((ship) => ship.modelType === modelType) && (
                 <option value={modelType}>{shipName(modelType)}</option>
               )}

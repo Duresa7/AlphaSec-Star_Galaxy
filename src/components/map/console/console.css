@@ -782,14 +782,25 @@
   transform: translateX(-50%) !important;
 }
 
-.con .p-toast {
-  top: 24px;
-  right: 20px;
+.con-profile {
+  position: absolute;
+  z-index: 6;
+  top: 16px;
+  right: 16px;
+  height: 44px;
+  padding: 0 14px 0 8px;
+  color: var(--p-ink);
+  background: linear-gradient(#343941, #23272d);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
-/* Not over the datapad. */
-.con:has(aside.pad) .p-toast {
-  right: auto;
+.con-profile[data-state='open'] {
+  background: #434953;
+}
+
+/* Not over the profile or the datapad. */
+.con .p-toast {
+  top: 24px;
   left: 24px;
 }
 

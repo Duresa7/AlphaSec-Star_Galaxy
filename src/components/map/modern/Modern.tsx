@@ -83,6 +83,7 @@ import {
 import { editFleet, editPlanet, presetOf } from '../core/edits';
 import { FactionIcon, FactionSign } from '../core/FactionIcon';
 import { FactionManager } from '../core/FactionManager';
+import { Profile } from '../core/Profile';
 import { GalaxyIcon } from '../core/GalaxyIcon';
 import { FactionSelect, IconButton, PanelHeading, Stepper, Switch } from '../core/fields';
 import {
@@ -874,7 +875,10 @@ function Bar({
                     ] as const,
                   ]
                 : []),
-              ['Sign out', <LogOut key="i" aria-hidden="true" />, account.signOut],
+              // On a larger screen it is under their name.
+              ...(phone
+                ? [['Sign out', <LogOut key="i" aria-hidden="true" />, account.signOut] as const]
+                : []),
             ] as const
           ).map(([label, icon, action]) => (
             <button
@@ -1009,6 +1013,7 @@ function Bar({
           </span>
         )}
         {accountMenu}
+        {!phone && <Profile className="mod-trigger" side="top" />}
       </div>
     </div>
   );

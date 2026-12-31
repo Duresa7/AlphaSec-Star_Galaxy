@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Fleet, Planet, ShipModelType, StarSystem } from '@/types';
 import { shipOfModel } from '@/data/shipCatalog';
-import { ESCORT_SIZE, LEAD_SIZE, TABLE, WING } from '@/utils/formation';
+import { fleetSizes, TABLE, WING } from '@/utils/formation';
 import { useHolders } from '../core/hooks';
 import { mapView } from '../scene/mapView';
 import { Holotable, type Arc, type Foot } from './Holotable';
@@ -18,6 +18,10 @@ const HULL: Record<ShipModelType, [side: number, up: number]> = {
   terminus: [0.16, 0.08],
   interdictor: [0.12, 0.1],
   hutt: [0.15, 0.13],
+  star_guard: [0.4, 0.12],
+  supremacy: [0.4, 0.2],
+  extinction: [0.42, 0.14],
+  imperial_shuttle: [0.36, 0.14],
 };
 const hull = (type: ShipModelType, size: number, [x, y, z]: number[]) => {
   const [side, up] = HULL[shipOfModel(type).modelType];
@@ -99,19 +103,23 @@ export function FleetTable({
   spin: number;
   targets?: Targets;
 }) {
+  const sizes = useMemo(() => fleetSizes(lead, escorts), [lead, escorts]);
   const shapes = useMemo(
     () => [
-      { key: lead, first: true, points: hull(lead, LEAD_SIZE, [0, 0, 0]) },
-      ...escorts.map((type, i) => ({ key: type, points: hull(type, ESCORT_SIZE, WING[i]) })),
+      { key: lead, first: true, points: hull(lead, sizes.lead, [0, 0, 0]) },
+      ...escorts.map((type, i) => ({ key: type, points: hull(type, sizes.escorts[i], WING[i]) })),
     ],
-    [lead, escorts],
+    [lead, escorts, sizes],
   );
   const feet = useMemo(
     (): Foot[] => [
-      { key: lead, x: 0, z: 0, top: -0.9 },
-      ...escorts.map((key, i) => ({ key, x: WING[i][0], z: WING[i][2], top: WING[i][1] - 0.42 })),
+      { key: lead, x: 0, z: 0, top: -0.18 * sizes.lead },
+      ...escorts.map((key, i) => {
+        const [x, y, z] = WING[i];
+        return { key, x, z, top: y - 0.19 * sizes.escorts[i] };
+      }),
     ],
-    [lead, escorts],
+    [lead, escorts, sizes],
   );
   return (
     <>

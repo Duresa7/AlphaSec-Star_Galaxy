@@ -161,13 +161,18 @@ const FACTION_SHIP: Partial<Record<string, ShipModelType>> = {
   hutt_cartel: 'hutt',
 };
 
-/** Which model leads the fleet: the ship there are most of, as long as it has a model we know. */
+/**
+ * Which model leads the fleet: the ship there are most of, as long as it has a model we know. Any
+ * capital ship goes before fighters and shuttles, however many of those there are.
+ */
 export function leadModel(entries: FleetShipEntry[], faction: string): ShipModelType {
+  const isSmall = ({ modelType }: FleetShipEntry) =>
+    shipCatalog.some((ship) => ship.modelType === modelType && ship.small);
+  const ships = entries.filter((entry) => !entry.isCustomEntry);
+  const capital = ships.filter((entry) => !isSmall(entry));
   let lead: FleetShipEntry | null = null;
-  for (const entry of entries) {
-    if (!entry.isCustomEntry && (!lead || (entry.quantity || 0) > (lead.quantity || 0))) {
-      lead = entry;
-    }
+  for (const entry of capital.length ? capital : ships) {
+    if (!lead || (entry.quantity || 0) > (lead.quantity || 0)) lead = entry;
   }
   const known = shipCatalog.find((ship) => ship.modelType === lead?.modelType);
   return known?.modelType ?? FACTION_SHIP[faction] ?? 'republic';
