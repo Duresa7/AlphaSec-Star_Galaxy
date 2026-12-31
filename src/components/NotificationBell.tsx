@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useContext } from 'react';
+import { useState, useEffect, useCallback, useContext, useRef } from 'react';
 import { Link } from 'react-router';
 import { Bell, FileText, Megaphone } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
@@ -12,7 +12,9 @@ import {
   markNotificationRead,
 } from '@/data/notificationStorage';
 
-const POLL_INTERVAL_MS = 60_000;
+const POLL_INTERVAL_MS = 5 * 60_000;
+/** Whoever comes back to the tab gets a new count at once if the last one is older than this. */
+const FRESH_MS = 60_000;
 
 interface NotificationBellProps {
   variant?: 'landing' | 'news';
@@ -28,31 +30,45 @@ export function NotificationBell({ variant = 'landing' }: NotificationBellProps)
 
   const userId = session?.user?.id;
 
-  const loadUnreadCount = useCallback(async () => {
-    if (!userId) return;
-    const count = await fetchUnreadCount(userId);
-    setUnreadCount((prev) => (prev === count ? prev : count));
-  }, [userId]);
+  /** Goes up when the account changes, the list is opened or something is read. Answers to what was
+      asked before that are out of date. */
+  const changes = useRef(0);
 
   useEffect(() => {
     if (!userId) return;
-    let cancelled = false;
-    fetchUnreadCount(userId).then((count) => {
-      if (!cancelled) setUnreadCount(count);
-    });
-    const interval = setInterval(loadUnreadCount, POLL_INTERVAL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
+    let lastCheck = -Infinity;
+    let interval: ReturnType<typeof setInterval> | undefined;
+    const check = async () => {
+      lastCheck = Date.now();
+      const asked = changes.current;
+      const count = await fetchUnreadCount(userId);
+      if (count !== null && asked === changes.current) setUnreadCount(count);
     };
-  }, [userId, loadUnreadCount]);
+    const checkWhileVisible = () => {
+      clearInterval(interval);
+      if (document.hidden) return;
+      if (Date.now() - lastCheck > FRESH_MS) void check();
+      interval = setInterval(check, POLL_INTERVAL_MS);
+    };
+    checkWhileVisible();
+    document.addEventListener('visibilitychange', checkWhileVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', checkWhileVisible);
+      changes.current += 1;
+      setNotifications([]);
+      setUnreadCount(0);
+    };
+  }, [userId]);
 
   const handleOpenChange = useCallback(
     async (open: boolean) => {
       setIsOpen(open);
 
       if (open && userId) {
+        const asked = (changes.current += 1);
         const items = await fetchNotifications(userId);
+        if (!items || asked !== changes.current) return;
         setNotifications(items);
         setUnreadCount(items.filter((n) => !n.read).length);
       }
@@ -64,13 +80,16 @@ export function NotificationBell({ variant = 'landing' }: NotificationBellProps)
     async (notifId: string) => {
       if (!userId) return;
 
+      changes.current += 1;
       setNotifications((prev) => prev.map((n) => (n.id === notifId ? { ...n, read: true } : n)));
-      setUnreadCount((prev) => Math.max(0, prev - 1));
+      if (notifications.some((n) => n.id === notifId && !n.read)) {
+        setUnreadCount((prev) => Math.max(0, prev - 1));
+      }
       setIsOpen(false);
 
       await markNotificationRead(userId, notifId);
     },
-    [userId],
+    [userId, notifications],
   );
 
   if (!session) return null;
