@@ -107,10 +107,14 @@ function totalOf(ships: Ship[], said: number) {
   return ships.some(({ n }) => n === null) ? Math.max(said, sum(ships)) : sum(ships);
 }
 
+/** A share is a number, or one written out the plain way. "5e1" and "0x32" are no shares. */
+const shareIn = (value: unknown) =>
+  typeof value === 'string' && !/^\s*[+-]?[\d.]+\s*$/.test(value) ? null : number(value);
+
 const readShares = (shares: unknown) =>
   Object.fromEntries(
     Object.entries((shares ?? {}) as Row)
-      .map(([id, share]): [string, number] => [id, number(share) ?? 0])
+      .map(([id, share]): [string, number] => [id, shareIn(share) ?? 0])
       .filter(([, share]) => share > 0),
   );
 
@@ -262,6 +266,13 @@ function keepShips(base: Fitted, mine: Fitted, theirs: Fitted): Fitted | null {
   return { ships, total: totalAfter(theirs.ships, theirs.total, ships) };
 }
 
+/** Whether both gave one ship a number, and not the same one. */
+const bothCounted = (base: Ship[], mine: Ship[], theirs: Ship[]) =>
+  mine.some(({ ship, n }) => {
+    const [was, their] = [base, theirs].map((list) => list.find((entry) => entry.ship === ship));
+    return their && their.n !== n && was?.n !== n && was?.n !== their.n;
+  });
+
 const fitted = ({ ships, total }: FleetState): Fitted => ({ ships, total });
 /** Where no share is listed, whoever has the planet has all of it. */
 const holding = ({ owner, shares }: PlanetState) => ({
@@ -285,7 +296,8 @@ export function keepMine(base: State, mine: State, theirs: State) {
     if (clashing(b, m, t)) {
       const both = keepShips(b, m, t);
       if (both) ships = both;
-      else replaced.push('ships');
+      if (!both) replaced.push('ships');
+      else if (bothCounted(b.ships, m.ships, t.ships)) replaced.push('numbers');
     }
     const state: State = {
       ...common,

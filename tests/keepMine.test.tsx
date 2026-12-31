@@ -159,7 +159,7 @@ describe('a fleet that was open in the builder', () => {
     theirFleet({ composition: [VALOR, ...twice, ship('Nova', 20)], shipCount: 37 });
     use();
     expect(question()).toMatch(
-      /replaces their ships, 12 Valor.*\(37 ships\), with 13 Valor.*\(18 ships\)\./,
+      /their ships: 13 Valor-class Cruiser instead of 12, no Nova instead of 20, 18 ships in all instead of 37 ships\./,
     );
     keep();
     expect(fleet().shipCount).toBe(18);
@@ -178,6 +178,47 @@ describe('a fleet that was open in the builder', () => {
     expect(data().pendingChanges).toEqual([]);
   });
 
+  it('asks when someone else changed a total without a list meanwhile', () => {
+    theirFleet({ composition: undefined, shipCount: 90 });
+    outfitFleet(fleet());
+    render(<Open />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add Valor-class Cruiser' }));
+    theirFleet({ composition: undefined, shipCount: 200 });
+    use();
+    expect(question()).toBe(
+      'Keeping yours replaces their ships: 1 Valor-class Cruiser instead of none, 1 ship in all instead of 200 ships without a list. Any other changes of yours go on top of theirs. Saving waits for your choice.',
+    );
+    keep();
+    expect(fleet().shipCount).toBe(1);
+    act(() => data().undo());
+    expect(fleet().shipCount).toBe(200);
+  });
+
+  it('takes over a newer total for as long as the ships are left alone', () => {
+    theirFleet({ composition: undefined, shipCount: 90 });
+    outfitFleet(fleet());
+    render(<Open />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Mine' } });
+    theirFleet({ composition: undefined, shipCount: 200 });
+    expect(screen.getByText('200 ships')).toBeTruthy();
+    use();
+    expect(data().conflicts).toEqual([]);
+    expect(fleet()).toMatchObject({ name: 'Mine', shipCount: 200 });
+  });
+
+  it('gives a number being typed to no other ship from the same line of the catalogue', () => {
+    const [red, blue] = ['red', 'blue'].map((registry) => ({ ...VALOR, registry }));
+    theirFleet({ composition: [red, blue], shipCount: 24 });
+    outfitFleet(fleet());
+    render(<Open />);
+    const [field] = screen.getAllByRole('textbox', { name: 'Valor-class Cruiser count' });
+    fireEvent.change(field, { target: { value: '99' } });
+    theirFleet({ composition: [blue], shipCount: 12 });
+    fireEvent.blur(field);
+    use();
+    expect(fleet().composition).toMatchObject([{ registry: 'blue', quantity: 12 }]);
+  });
+
   it('goes on from a newer version it has followed', () => {
     outfitFleet(fleet());
     render(<Open />);
@@ -186,6 +227,101 @@ describe('a fleet that was open in the builder', () => {
     use();
     expect(data().conflicts).toEqual([]);
     expect(list()).toEqual([['Valor-class Cruiser', 13], ['Nova', 20]]); // prettier-ignore
+  });
+});
+
+describe('undoing after keeping one’s own', () => {
+  it('leads back to exactly what is shared, whatever was tried before', () => {
+    refit([]);
+    addWasps(3, 'Nova');
+    theirFleet({ composition: [VALOR, ship('Wasp', 20)], shipCount: 32 });
+    keep();
+    expect(list()).toEqual([['Wasp', 20], ['Nova', 3]]); // prettier-ignore
+    act(() => data().undo());
+    expect(list()).toEqual([['Valor-class Cruiser', 12], ['Wasp', 20]]); // prettier-ignore
+    expect(data().pendingChanges).toEqual([]);
+    expect(data().canUndo).toBe(false);
+  });
+
+  it('never brings back a split that was only tried', () => {
+    theirPlanet(held('sith_empire', split(65)));
+    act(() => data().updatePlanetStats('sys-1', 'p1', { description: 'Mine' }));
+    slide('neutral', 40);
+    slide('sith_empire', 65);
+    theirPlanet(held('neutral', split(20)));
+    keep();
+    expect(planet()).toMatchObject({ ...held('neutral', split(20)), description: 'Mine' });
+    act(() => data().undo());
+    expect(planet()).toMatchObject({ ...held('neutral', split(20)), description: 'Record' });
+    expect(data().canUndo).toBe(false);
+  });
+
+  it('takes back what was done since one step at a time', () => {
+    act(() => data().updateFleetStats('fleet-1', { commander: 'Mine' }));
+    theirFleet({ name: 'Dusk' });
+    keep();
+    addWasps(3);
+    refit([]);
+    act(() => data().undo());
+    expect(list()).toEqual([['Valor-class Cruiser', 12], ['Wasp', 3]]); // prettier-ignore
+    act(() => data().undo());
+    expect(fleet()).toMatchObject({ commander: 'Mine', name: 'Dusk', shipCount: 12 });
+    act(() => data().undo());
+    expect(fleet()).toMatchObject({ commander: 'Old', name: 'Dusk' });
+  });
+});
+
+it('asks nothing when someone else did all of it already', () => {
+  act(() => data().updateFleetStats('fleet-1', { name: 'Dusk' }));
+  theirFleet({ name: 'Dusk', commander: 'New' });
+  expect(data().conflicts).toEqual([]);
+  expect(data().pendingChanges).toEqual([]);
+  expect(fleet()).toMatchObject({ name: 'Dusk', commander: 'New' });
+});
+
+it('still asks when the planet someone worked on is gone', () => {
+  const other = { ...PLANET, id: 'p2', name: 'Ord' };
+  const upsert = (planets: Planet[]) =>
+    act(() =>
+      data().applyRemoteSystemUpsert({
+        ...SYSTEM,
+        planets,
+        stored: { ...stored(), planets: [] },
+      }),
+    );
+  upsert([PLANET, other]);
+  act(() => data().updatePlanetStats('sys-1', 'p2', { description: 'Mine' }));
+  upsert([PLANET]);
+  expect(data().conflicts).toMatchObject([{ deleted: true }]);
+  expect(data().pendingChanges).toHaveLength(1);
+});
+
+describe('the question', () => {
+  it('names every share that differs, and no other', () => {
+    const shares = (hutt: number) => ({
+      ...{ sith_empire: 50, neutral: 30 },
+      ...{ hutt_cartel: hutt, galactic_republic: 20 - hutt },
+    });
+    theirPlanet(held('sith_empire', shares(10)));
+    act(() => data().updatePlanetStats('sys-1', 'p1', { factionControl: shares(12) }));
+    theirPlanet(held('sith_empire', shares(8)));
+    expect(question()).toMatch(
+      /^Keeping yours replaces the shares they gave Vhal: 12% Hutt Cartel instead of 8%, 8% Galactic Republic instead of 12%\. Any/,
+    );
+  });
+
+  it('names every ship that differs, and tells ships of one name apart', () => {
+    const fits = (a: number, b: number) => [
+      ...Array.from({ length: 6 }, (_, i) => ship(`Same ${i}`, 1)),
+      ...[ship('Wasp', a), ship('Wasp', b, { shipClass: 'Corvette' })],
+      ...[ship('Twin', 1), ship('Twin', 1)],
+    ];
+    theirFleet({ composition: fits(5, 5), shipCount: 18 });
+    refit(fits(6, 4));
+    theirFleet({ composition: fits(4, 6), shipCount: 18 });
+    expect(question()).toMatch(
+      /^Keeping yours replaces their ships: 6 Wasp \(Frigate\) instead of 4, 4 Wasp \(Corvette\) instead of 6\. Any/,
+    );
   });
 });
 
@@ -222,7 +358,9 @@ describe('the ships of a fleet and their total', () => {
     (_, work, composition, shipCount, total) => {
       work();
       theirFleet({ composition, shipCount });
-      expect(question()).toMatch(/^Keeping yours replaces their ships, .*, with .*\. Any other/);
+      expect(question()).toMatch(
+        /^Keeping yours replaces their ships: .* instead of .*\. Any other/,
+      );
       keep();
       expect(fleet().shipCount).toBe(total);
     },
@@ -233,7 +371,7 @@ describe('the ships of a fleet and their total', () => {
     refit([VALOR]);
     theirFleet({ composition: [ship('Wasp', 5)], shipCount: 5 });
     expect(question()).toContain(
-      'their ships, 5 Wasp (5 ships), with 12 Valor-class Cruiser (12 ships).',
+      'their ships: 12 Valor-class Cruiser instead of none, no Wasp instead of 5, 12 ships in all instead of 5 ships.',
     );
     keep();
     expect(fleet().shipCount).toBe(12);
@@ -245,8 +383,8 @@ describe('the ships of a fleet and their total', () => {
       composition: [VALOR, ship('  wasp ', 5, { catalogId: 'custom-theirs' })],
       shipCount: 17,
     });
-    expect(question()).toMatch(/puts your changes on top/);
-    keep();
+    // Everything this person did is on the shared map, so there is nothing to ask.
+    expect(data().conflicts).toEqual([]);
     expect(fleet()).toMatchObject({ shipCount: 17 });
     expect(fleet().composition).toMatchObject([{}, { catalogId: 'custom-theirs', quantity: 5 }]);
     expect(data().pendingChanges).toEqual([]);
@@ -284,7 +422,7 @@ describe('the ships of a fleet and their total', () => {
 });
 
 describe('who holds a planet', () => {
-  const both = /^Keeping yours puts (.*) in control of Vhal \((.*)\) instead of (.*) \((.*)\)\./;
+  const both = /^Keeping yours puts (.*) in control of Vhal instead of (.*), with (.*)\. Any/;
 
   it('stays theirs when a share was tried and put back', () => {
     theirPlanet(held('sith_empire', split(65)));
@@ -315,8 +453,8 @@ describe('who holds a planet', () => {
     act(() => data().undo());
     theirPlanet(held('neutral', split(20)));
     expect(question().match(both)?.slice(1)).toEqual([
-      ...['Sith Empire', 'Sith Empire 59%, Neutral 31%, Hutt Cartel 10%'],
-      ...['Neutral', 'Neutral 80%, Sith Empire 20%'],
+      ...['Sith Empire', 'Neutral'],
+      '59% Sith Empire instead of 20%, 31% Neutral instead of 80%, 10% Hutt Cartel instead of none',
     ]);
     keep();
     expect(planet()).toMatchObject(mine);

@@ -74,15 +74,23 @@ create trigger check_fleet_faction before insert or update of faction on public.
   for each row execute function app_private.check_map_factions();
 
 -- What a faction holds of a planet, as the map counts it: anything but a number above zero is none.
--- Numbers written as text count too, in every way the map can read them.
+-- A number written as text counts if it is a plain one. The map reads the same, and no more.
 create or replace function app_private.share_of(planet jsonb, faction text)
 returns numeric language sql immutable set search_path = '' as $$
   select case
-    when planet->'factionControl'->>faction ~* '^\s*[+]?([0-9]+[.]?[0-9]*|[.][0-9]+)(e[+-]?[0-9]{1,2})?\s*$'
+    when planet->'factionControl'->>faction ~ E'^[ \\t\\n\\r]*[+]?([0-9]+[.]?[0-9]*|[.][0-9]+)[ \\t\\n\\r]*$'
       then trim(planet->'factionControl'->>faction, E' \t\n\r')::numeric
     else 0 end
 $$;
 revoke all on function app_private.share_of(jsonb, text) from public, anon, authenticated;
+
+-- Who controls a planet as it is stored. The map shows one without an owner as Neutral.
+create or replace function app_private.owner_of(planet jsonb)
+returns text language sql immutable set search_path = '' as $$
+  select case when jsonb_typeof(planet->'faction') in ('string', 'number')
+    then coalesce(nullif(planet->>'faction', ''), 'neutral') else 'neutral' end
+$$;
+revoke all on function app_private.owner_of(jsonb) from public, anon, authenticated;
 
 -- Who controls a planet once its shares changed, by the same rule as on the map: the one faction
 -- that holds more than every other. It stays as it is on a tie for the most, and while whoever
@@ -97,9 +105,10 @@ returns text language sql immutable set search_path = '' as $$
     select faction from shares where share = (select max(share) from shares)
   )
   select case
-    when app_private.share_of(planet, planet->>'faction') > 0 and (select count(*) from most) = 1
+    when app_private.share_of(planet, app_private.owner_of(planet)) > 0
+      and (select count(*) from most) = 1
       then (select faction from most)
-    else planet->>'faction' end
+    else app_private.owner_of(planet) end
 $$;
 revoke all on function app_private.controller_of(jsonb) from public, anon, authenticated;
 
@@ -117,12 +126,15 @@ begin
         then jsonb_build_object('neutral', app_private.share_of(planet, 'neutral') + share)
         else '{}'::jsonb end);
   end if;
-  if planet->>'faction' = p_id then
+  if app_private.owner_of(planet) = p_id then
     planet := planet || '{"faction":"neutral"}'::jsonb;
-  elsif share = 0 or planet->>'faction' is null then
+  elsif share = 0 then
     return planet;
   end if;
-  return planet || jsonb_build_object('faction', app_private.controller_of(planet));
+  if app_private.controller_of(planet) <> app_private.owner_of(planet) then
+    planet := planet || jsonb_build_object('faction', app_private.controller_of(planet));
+  end if;
+  return planet;
 end
 $$;
 revoke all on function app_private.without_faction(jsonb, text) from public, anon, authenticated;

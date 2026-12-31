@@ -35,6 +35,11 @@ const refused: Answer = {
   status: 403,
   body: { code: '42501', message: 'new row violates row-level security policy' },
 };
+/** What the database says to a page that does not check what it writes over. */
+const outdated: Answer = {
+  status: 400,
+  body: { code: 'P0001', message: 'This page is out of date. Reload it to change the map.' },
+};
 const offline = () => new TypeError('Failed to fetch');
 
 /** What a filter compares with, as it is written in an address. */
@@ -76,6 +81,8 @@ export function fakeSupabase(tables: Tables) {
     live: true,
     /** How long the server needs before it passes on changes to a channel that has joined. */
     listensAfter: 10,
+    /** Whether pages from before the update are refused. */
+    guarded: true,
     /** Every request for a table, in order. */
     requests: [] as Request[],
     renewals: 0,
@@ -172,13 +179,23 @@ export function fakeSupabase(tables: Tables) {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const headers = new Headers(init.headers);
     const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
+    const { signal } = init;
+    // Whoever asked can give up on it. What was sent can still arrive after that.
+    const givenUp = new Promise<never>((_, reject) => {
+      const stop = () => reject(new DOMException('The user aborted a request.', 'AbortError'));
+      if (signal?.aborted) stop();
+      signal?.addEventListener('abort', stop);
+    });
     const {
       status,
       body: answer,
       headers: extra,
-    } = await (url.pathname.startsWith('/auth/')
-      ? auth(url, headers, body)
-      : rest(url, init.method ?? 'GET', headers, body));
+    } = await Promise.race([
+      url.pathname.startsWith('/auth/')
+        ? auth(url, headers, body)
+        : rest(url, init.method ?? 'GET', headers, body),
+      givenUp,
+    ]);
     return new Response(status === 204 || init.method === 'HEAD' ? null : JSON.stringify(answer), {
       status,
       headers: { 'content-type': 'application/json', ...extra },
@@ -222,6 +239,11 @@ export function fakeSupabase(tables: Tables) {
       user = whoIs(headers.get('authorization'));
     } catch {
       return { status: 401, body: { code: 'PGRST303', message: 'JWT expired' } };
+    }
+    const changesMap = MAP_TABLES.includes(table) || table === 'rpc/delete_faction_and_reassign';
+    const reads = method === 'GET' || method === 'HEAD';
+    if (server.guarded && changesMap && !reads && user !== null) {
+      if (!/galaxy-map\/\d/.test(headers.get('x-client-info') ?? '')) return outdated;
     }
     if (table.startsWith('rpc/')) {
       return server.rpc?.(table.slice(4), body, user) ?? { status: 200, body: [] };

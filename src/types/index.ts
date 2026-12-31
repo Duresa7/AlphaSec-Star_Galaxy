@@ -393,6 +393,8 @@ export type Holding = Pick<Planet, 'faction' | 'factionControl'>;
 export type Clash =
   | { about: 'holders'; planet: string; mine: Holding; theirs: Holding }
   | { about: 'look'; planet: string }
+  /** Both gave a ship they both have another number. */
+  | { about: 'numbers'; ships: Array<Record<'mine' | 'theirs', FleetShipEntry>> }
   | {
       about: 'ships';
       mine: Pick<Fleet, 'composition' | 'shipCount'>;
@@ -418,7 +420,15 @@ export interface PendingChange {
   name: string;
   change: 'created' | 'edited' | 'deleted';
   fields: string[];
+  /**
+   * It is being saved, or that got no answer and it is being found out whether it arrived. Until
+   * the outcome is known, nothing about it can be changed, taken back or given up.
+   */
+  lock?: 'saving' | 'checking';
 }
+
+/** What could not be changed because it is being saved. Nothing when the change was made. */
+export type Refused = Pick<PendingChange, 'kind' | 'id'> | undefined;
 
 /** Something on the map that was deleted here and not saved yet. */
 export type Deletion = Pick<PendingChange, 'kind' | 'id'>;
@@ -443,15 +453,17 @@ export interface GalaxyDataStore {
   loadError: string | null;
   /** The live connection has been gone for more than a moment. */
   outOfDate: boolean;
+  /** Something is being sent. That alone stops nothing else. */
   isWriting: boolean;
   writeError: string | null;
   dismissWriteError: () => void;
   currentYear: number;
   /*
    * `contested` marks an edit that began from a value someone else has changed since. It is kept,
-   * together with a conflict for this person to settle before saving.
+   * together with a conflict for this person to settle before saving. Only something typed says so
+   * or not. Its field keeps it when it is refused, so nobody has to be told.
    */
-  setCurrentYear: (year: number, contested?: boolean) => void;
+  setCurrentYear: (year: number, contested?: boolean) => Refused;
   initializeData: () => Promise<void>;
   /** Shows everything that others changed in one go, once it has all been applied. */
   applyTogether: (apply: () => void) => void;
@@ -471,18 +483,18 @@ export interface GalaxyDataStore {
     stats: PlanetStatsUpdate,
     contested?: boolean,
     seen?: StarSystem,
-  ) => void;
+  ) => Refused;
   /** Gives a faction this share of a planet, or takes it off the planet with none. */
   updatePlanetShare: (systemId: string, planetId: string, faction: Faction, share: number) => void;
   addCustomSystem: (system: StarSystem) => Promise<void>;
   /** `seen` is what it looked like when it was chosen, in case someone else has changed it since. */
-  removeCustomSystem: (id: string, seen?: StarSystem) => Promise<void>;
+  removeCustomSystem: (id: string, seen?: StarSystem) => Refused;
   previewCustomSystemPosition: (id: string, position: THREE.Vector3) => void;
   /** `from` is where it stood when the move began. */
   updateCustomSystemPosition: (id: string, position: THREE.Vector3, from?: Spot) => void;
   updateCustomSystemMarkerSize: (id: string, markerSize: number) => void;
   addCustomFleet: (fleet: Fleet) => Promise<void>;
-  removeCustomFleet: (id: string, seen?: Fleet) => Promise<void>;
+  removeCustomFleet: (id: string, seen?: Fleet) => Refused;
   previewCustomFleetPosition: (id: string, position: THREE.Vector3) => void;
   updateCustomFleetPosition: (id: string, position: THREE.Vector3, from?: Spot) => void;
   /** Shows a marker where it really is again. */
@@ -494,7 +506,7 @@ export interface GalaxyDataStore {
     updates: FleetStatsUpdate,
     contested?: boolean,
     seen?: Fleet,
-  ) => void;
+  ) => Refused;
   getFilteredSystems: () => StarSystem[];
   getFactionStats: () => Record<string, { planets: number; fleets: number; shipUnits: number }>;
   dirtySystemIds: Set<string>;
@@ -504,7 +516,10 @@ export interface GalaxyDataStore {
   /** Unsaved work can wait out of sight, so that the map shows only what is shared. */
   showUnsaved: (show: boolean) => void;
   saveAllChanges: () => Promise<void>;
-  discardAllChanges: () => Promise<void>;
+  /** Finds out whether saves that got no answer arrived. */
+  settleSaves: () => Promise<void>;
+  /** Everything goes back to the shared map, except what is being saved and what is to stay. */
+  discardAllChanges: (staying?: Deletion[]) => void;
   /** Drops every unsaved change at once, even in the middle of saving them. */
   forgetChanges: () => void;
 }

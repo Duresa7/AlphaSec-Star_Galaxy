@@ -6,7 +6,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { useDraft } from '../core/useDraft';
+import { useDraft, type Commit } from '../core/useDraft';
 
 /* Pieces of a panel that is read first and edited where it stands. */
 
@@ -36,7 +36,7 @@ export function Inline({ editable, ...rest }: InlineProps & { editable: boolean 
 interface InlineProps {
   label: string;
   value: string;
-  onChange: (v: string, contested?: boolean) => void;
+  onChange: Commit<string>;
   placeholder: string;
   className?: string;
   long?: boolean;
@@ -79,11 +79,11 @@ function InlineEdit({
         ref={button}
         type="button"
         className={`mod-text mod-inline ${className}`}
-        data-empty={value ? undefined : ''}
-        aria-label={`${label}: ${value || 'empty'}. Edit`}
+        data-empty={draft.value ? undefined : ''}
+        aria-label={`${label}: ${draft.value || 'empty'}. Edit`}
         onClick={() => setEditing(true)}
       >
-        {value || placeholder}
+        {draft.value || placeholder}
       </button>
     );
   }
@@ -113,7 +113,7 @@ function InlineEdit({
 export function LongText(props: {
   label: string;
   value: string;
-  onChange: (v: string, contested?: boolean) => void;
+  onChange: Commit<string>;
   placeholder: string;
   editable: boolean;
 }) {

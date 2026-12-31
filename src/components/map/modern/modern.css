@@ -501,7 +501,9 @@
 .mod-changes > p {
   display: grid;
   gap: 3px;
+  max-height: min(38vh, 260px);
   margin-bottom: 12px;
+  overflow-y: auto;
   overflow-wrap: anywhere;
 }
 

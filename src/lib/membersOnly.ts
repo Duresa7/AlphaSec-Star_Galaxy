@@ -14,6 +14,20 @@ const MEMBERS_ONLY =
 const MAP_CHANGES =
   /\/rest\/v1\/(custom_systems|custom_fleets|custom_factions|app_settings|rpc\/delete_faction_and_reassign)$/;
 
+/**
+ * A page from before saves were checked against the newest version writes over whatever is there.
+ * So the database takes changes to the map only from pages that say they do check, in
+ * `app_private.refuse_outdated_pages`. They say so in a header that the client always sends anyway,
+ * because browsers and the server between them can refuse one they do not know.
+ */
+const CHECKS_VERSIONS = 'galaxy-map/2';
+
+function sayWhichPage(init: RequestInit | undefined): RequestInit {
+  const headers = new Headers(init?.headers);
+  headers.set('X-Client-Info', `${headers.get('X-Client-Info') ?? ''} ${CHECKS_VERSIONS}`.trim());
+  return { ...init, headers };
+}
+
 /** Whose session a token is from. Null when it does not say, which is for the server to judge. */
 function userOf(token: string | null): string | null {
   try {
@@ -50,17 +64,18 @@ export function membersOnly(
     const token = new Headers(init?.headers).get('Authorization');
     const signedOut = !token || token === `Bearer ${publicKey}`;
     const method = init?.method ?? 'GET';
+    const changesMap = method !== 'HEAD' && method !== 'GET' && MAP_CHANGES.test(pathname);
     const user = userOf(token);
     const owner = workOwner();
     const notTheirs = user !== null && owner !== null && user !== owner;
     // Counting is left alone: the front page shows a number of members to everyone.
     if (
       (signedOut && method !== 'HEAD' && MEMBERS_ONLY.test(pathname)) ||
-      (notTheirs && method !== 'HEAD' && method !== 'GET' && MAP_CHANGES.test(pathname))
+      (notTheirs && changesMap)
     ) {
       return noSession('There is no valid session, so this was not asked.');
     }
-    const response = await ask(input, init);
+    const response = await ask(input, changesMap ? sayWhichPage(init) : init);
     if (response.status !== 401 || signedOut || !pathname.includes('/rest/v1/')) return response;
     renewing ??= renew()
       .catch(() => {})

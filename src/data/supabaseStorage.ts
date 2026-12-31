@@ -156,12 +156,22 @@ export interface DbFleet {
   created_by: string | null;
 }
 
+/**
+ * A share written as text counts if it is a plain number, and nothing else does. The database goes
+ * by the same rule in `app_private.share_of`.
+ */
+const PLAIN_NUMBER = /^[ \t\n\r]*[+]?([0-9]+[.]?[0-9]*|[.][0-9]+)[ \t\n\r]*$/;
+const readShare = (share: unknown) => {
+  if (typeof share === 'number') return share;
+  return typeof share === 'string' && PLAIN_NUMBER.test(share) ? Number(share) : NaN;
+};
+
 /** Old rows can hold a share as text, or one that is no share at all. */
 const readShares = ({ factionControl }: Partial<DbPlanet>): Planet['factionControl'] =>
   factionControl && typeof factionControl === 'object'
     ? Object.fromEntries(
         Object.entries(factionControl)
-          .map(([id, share]): [string, number] => [id, Number(share)])
+          .map(([id, share]): [string, number] => [id, readShare(share)])
           .filter(([, share]) => Number.isFinite(share) && share > 0),
       )
     : undefined;
@@ -368,8 +378,9 @@ export const isWholeFleet = (row: Partial<DbFleet>): row is DbFleet => holds(row
 // One row as it is stored now. An absent row is null, and a failed read throws, because a retry
 // must tell them apart. Never upsert a draft, even when the last insert may have committed
 // without a response.
-export async function loadMapRow(kind: 'system' | 'fleet', id: string) {
-  const { data, error } = await supabase.from(tableOf(kind)).select('*').eq('id', id).maybeSingle();
+export async function loadMapRow(kind: 'system' | 'fleet', id: string, signal?: AbortSignal) {
+  const query = supabase.from(tableOf(kind)).select('*').eq('id', id);
+  const { data, error } = await (signal ? query.abortSignal(signal) : query).maybeSingle();
   if (error) throw error;
   if (!data) {
     await believeNothing();
@@ -633,13 +644,10 @@ export async function deleteCustomFleet(id: string, updatedAt: string | undefine
   );
 }
 
-export async function loadSetting(key: string): Promise<unknown> {
+export async function loadSetting(key: string, signal?: AbortSignal): Promise<unknown> {
   if (!supabaseConfigured) return null;
-  const { data, error } = await supabase
-    .from('app_settings')
-    .select('value')
-    .eq('key', key)
-    .maybeSingle();
+  const query = supabase.from('app_settings').select('value').eq('key', key);
+  const { data, error } = await (signal ? query.abortSignal(signal) : query).maybeSingle();
   if (error) {
     throw error;
   }

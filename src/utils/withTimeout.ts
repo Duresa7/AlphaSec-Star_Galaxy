@@ -19,3 +19,13 @@ export const withTimeout = <T>(
       },
     );
   });
+
+/** Asks for something and gives up after a while, which also ends the request. */
+export async function askWithin<T>(limitMs: number, ask: (signal: AbortSignal) => Promise<T>) {
+  const giveUp = new AbortController();
+  try {
+    return await withTimeout(ask(giveUp.signal), limitMs, 'There was no answer in time.');
+  } finally {
+    giveUp.abort();
+  }
+}

@@ -24,7 +24,7 @@ import { splitList } from '@/utils/splitList';
  *
  * Where both changed one of the last three, or the ships cannot be matched one by one, a mixture
  * would be something nobody chose. Then keeping one's own replaces the other's, and the clash says so
- * beforehand with both versions.
+ * beforehand with both versions. It also does where both gave one ship another number.
  */
 
 /** One of three versions: what someone began with, what they made of it, or what is shared now. */
@@ -130,6 +130,18 @@ function mergeShips(versions: Versions<Ships>): Ships | undefined {
   };
 }
 
+/** Ships of both lists that each of the two gave another number. */
+function bothNumbered(versions: Versions<Ships>) {
+  const known = each(versions, ({ composition = [] }) => byShip(composition));
+  // Nobody may ever have counted a ship. That is not the same as there being none.
+  const number = (ship: FleetShipEntry | undefined) => ship && [ship.quantity ?? null];
+  return [...known.mine].flatMap(([key, mine]) => {
+    const [base, theirs] = [known.base.get(key), known.theirs.get(key)];
+    const numbers = { base: number(base), mine: number(mine), theirs: number(theirs) };
+    return theirs && bothChanged(numbers) ? [{ mine, theirs }] : [];
+  });
+}
+
 function mergeFleets(versions: Versions<Fleet>, clashes: Clash[]): Fleet {
   const next = { ...mergeFields(versions), position: mergePosition(versions) };
   const ships = each(versions, shipsOf);
@@ -137,7 +149,11 @@ function mergeFleets(versions: Versions<Fleet>, clashes: Clash[]): Fleet {
   if (equalJSON(base, mine) || equalJSON(mine, theirs)) return { ...next, ...ships.theirs };
   if (!equalJSON(base, theirs)) {
     const merged = mergeShips(ships);
-    if (merged) return { ...next, ...merged };
+    if (merged) {
+      const numbers = bothNumbered(ships);
+      if (numbers.length) clashes.push({ about: 'numbers', ships: numbers });
+      return { ...next, ...merged };
+    }
     clashes.push({ about: 'ships', mine: ships.mine, theirs: ships.theirs });
   }
   const { composition, shipCount } = ships.mine;
@@ -231,6 +247,40 @@ export function mergeWork<T>(
     value = mergeFleets({ base, mine, theirs }, clashes);
   }
   return { value, clashes };
+}
+
+/** What was changed about an item itself, or about one of its planets. */
+export interface ChangedPart {
+  planetId?: string;
+  fields: string[];
+}
+
+function changedFields(before: object, after: object, follows: string[]) {
+  const [was, now] = [before, after].map((item) => new Map<string, unknown>(Object.entries(item)));
+  return [...new Set([...was.keys(), ...now.keys()])].filter(
+    (key) => !follows.includes(key) && !equalJSON(was.get(key), now.get(key)),
+  );
+}
+
+/** What is different between where someone began and where they ended. */
+export function changedParts(before: unknown, after: unknown): ChangedPart[] {
+  if (isSystem(before) && isSystem(after)) {
+    // Its faction and record are those of its first planet.
+    const own = changedFields(before, after, ['stored', 'planets', 'faction', 'description']);
+    const planets = after.planets.flatMap((planet): ChangedPart[] => {
+      const was = before.planets.find(({ id }) => id === planet.id);
+      return was ? [{ planetId: planet.id, fields: changedFields(was, planet, []) }] : [];
+    });
+    return [{ fields: own }, ...planets].filter(({ fields }) => fields.length > 0);
+  }
+  if (isFleet(before) && isFleet(after)) {
+    const refitted = !equalJSON(fitting(before.composition), fitting(after.composition));
+    const fields = changedFields(before, after, ['stored', 'composition']);
+    // The total follows from the list.
+    const rest = refitted ? fields.filter((key) => key !== 'shipCount') : fields;
+    return [{ fields: refitted ? [...rest, 'composition'] : rest }];
+  }
+  return [{ fields: ['currentYear'] }];
 }
 
 /** Whether there is work on a planet that the shared system no longer has. */

@@ -5,6 +5,7 @@ import { iconOf, isKnownIcon, suggestIcon } from '@/data/factionIcons';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
+import { whyLocked } from '@/store/mapLocks';
 import { NEW_FACTION_ID } from './actions';
 import { FactionIcon } from './FactionIcon';
 import { ColorField, IconButton, TextField } from './fields';
@@ -108,7 +109,9 @@ function FactionForm({
   const request = useGalaxyUIStore((s) => s.factionForms.requests[key]) as
     FactionRequest | undefined;
   const busy = request?.state === 'busy';
-  const removalError = useFactionStore((s) => s.removalError);
+  const failure = useFactionStore((s) => s.failure);
+  const newId = useGalaxyUIStore((s) => s.factionForms.newId);
+  const checking = useFactionStore((s) => s.checking.includes(id ?? newId ?? ''));
   const iconsStored = useFactionStore((s) => s.iconsStored);
   const affected = useAffected(id ?? '');
 
@@ -232,12 +235,15 @@ function FactionForm({
           {clash}
         </p>
       )}
+      {busy && checking && (
+        <p className="p-hint">{whyLocked({ name: label || initial.label, lock: 'checking' })}</p>
+      )}
       {failed && (
         <p className="p-error" role="alert">
-          {(asking === 'delete' && removalError) ||
+          {failure ??
             (iconRefused
               ? 'The icon cannot be saved yet, because the map’s database still needs an update. Nothing was shared, and everything you entered is still here.'
-              : 'Could not share this. Check your connection and try again.')}
+              : `Could not ${asking === 'delete' ? 'delete' : 'share'} this. Check your connection and try again.`)}
         </p>
       )}
       {iconRefused && (
@@ -300,7 +306,7 @@ function FactionForm({
               type="button"
               className="p-button p-danger"
               onClick={() => {
-                useFactionStore.setState({ removalError: null });
+                useFactionStore.setState({ failure: null });
                 ask('delete');
               }}
             >

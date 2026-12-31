@@ -1,126 +1,138 @@
 import type { Fleet, PendingChange, StarSystem } from '@/types';
-import { mergeWork, sameWork } from './mapMerge';
+import { keyOf, type Target } from './mapLocks';
+import { changedParts, mergeWork, sameWork } from './mapMerge';
 
-export type Target = Pick<PendingChange, 'kind' | 'id'>;
 export type Value = StarSystem | Fleet | number | undefined;
 export type Operation = {
-  fields: string[];
-  planetId?: string;
   /** Quick repeats of the same one, such as a slider being dragged, are one step to undo. */
   repeats?: string;
   apply: (current: Value) => Value;
 };
-type Step = Target &
-  Omit<Operation, 'apply'> & {
-    before: Value;
-    after: Value;
-    sequence: number;
-    time: number;
-  };
-
 export interface Draft extends Target {
   before: Value;
   after: Value;
-  steps: Step[];
-  sequence: number;
 }
+type Step = Draft & { repeats?: string; time: number };
 
-const nameOf = (item: StarSystem | Fleet | number) =>
-  typeof item === 'number' ? 'Timeline' : item.name;
+/** An item that is being saved, from the moment it is sent until its outcome is known. */
+export interface Lock extends Draft {
+  state: NonNullable<PendingChange['lock']>;
+  /** The shared version it was sent for. The server takes it for no other. */
+  base: Value;
+  /** Why it is not known whether it arrived. */
+  error?: unknown;
+  /** Someone deleted it since. */
+  deleted: boolean;
+}
 
 export function matches(a: Target, b: Target) {
   return a.kind === b.kind && a.id === b.id;
 }
 
-/**
- * What there is to save. Nothing if it ends where it began, unless an earlier save got no answer:
- * then the shared map can hold something else than it seems to.
- */
-export function summarize(draft: Draft, uncertain = false): PendingChange | undefined {
-  const { kind, id, before, after, steps } = draft;
-  if (!uncertain && sameWork(before, after)) return;
-  const item = after ?? before ?? steps[steps.length - 1].before;
-  if (item === undefined) return;
-  if (before === undefined && after === undefined) {
-    return { kind, id, change: 'deleted', name: nameOf(item), fields: [] };
-  }
-  const change = before === undefined ? 'created' : after === undefined ? 'deleted' : 'edited';
+const nameOf = (item: StarSystem | Fleet | number) =>
+  typeof item === 'number' ? 'Timeline' : item.name;
+
+/** What there is to save. Nothing if it ends where it began. */
+export function summarize({ kind, id, before, after }: Draft): PendingChange | undefined {
+  const item = after ?? before;
+  if (item === undefined || sameWork(before, after)) return;
+  const change = after === undefined ? 'deleted' : before === undefined ? 'created' : 'edited';
+  const parts = change === 'edited' ? changedParts(before, after) : [];
   return {
-    kind,
-    id,
-    change,
-    name: nameOf(item),
-    fields: change === 'edited' ? [...new Set(steps.flatMap((step) => step.fields))] : [],
+    ...{ kind, id, change, name: nameOf(item) },
+    fields: [...new Set(parts.flatMap((part) => part.fields))],
   };
 }
 
-// Only local actions enter this journal. Each operation changes one item, and `rebase` puts what
-// it came to on top of a newer shared version without rolling back anything else.
+/**
+ * The unsaved work of one person, step by step. Two things keep it simple:
+ *
+ * An item is locked while it is being saved. Nothing about it changes until the outcome is known,
+ * so its steps are either all shared or all still here.
+ *
+ * Merging ends the history of an item. What is left is one step, from what is shared to what the
+ * person made of it, so taking it back can only lead to what is shared.
+ */
 export class MapHistory {
   private steps: Step[] = [];
-  private sequence = 0;
-  private boundary = 0;
+  private locks = new Map<string, Lock>();
 
-  get canUndo() {
-    return this.steps.length > 0;
+  lock(target: Target) {
+    return this.locks.get(keyOf(target));
   }
 
-  drafts(through = Infinity) {
+  get allLocks() {
+    return [...this.locks.values()];
+  }
+
+  /** From here on it is being saved. */
+  close(draft: Draft, base: Value) {
+    this.seal();
+    const lock: Lock = { ...draft, base, state: 'saving', deleted: false };
+    this.locks.set(keyOf(draft), lock);
+    return lock;
+  }
+
+  open(target: Target) {
+    this.locks.delete(keyOf(target));
+  }
+
+  drafts() {
     const groups = new Map<string, Draft>();
-    for (const step of this.steps) {
-      if (step.sequence > through) break;
-      const key = step.kind + ':' + step.id;
-      const draft = groups.get(key);
-      if (draft) {
-        draft.steps.push(step);
-        draft.after = step.after;
-        draft.sequence = step.sequence;
-      } else {
-        const { kind, id, before, after, sequence } = step;
-        groups.set(key, { kind, id, before, after, sequence, steps: [step] });
-      }
+    for (const { kind, id, before, after } of this.steps) {
+      const draft = groups.get(keyOf({ kind, id }));
+      if (draft) draft.after = after;
+      else groups.set(keyOf({ kind, id }), { kind, id, before, after });
     }
     return [...groups.values()];
   }
 
-  record(target: Target, before: Value, { apply, ...operation }: Operation) {
+  /** The next step is one of its own, whatever came before. */
+  private seal() {
+    const last = this.steps[this.steps.length - 1];
+    if (last) delete last.repeats;
+  }
+
+  record(target: Target, before: Value, { apply, repeats }: Operation) {
     const after = apply(before);
     if (sameWork(before, after)) return false;
     const time = Date.now();
     const last = this.steps[this.steps.length - 1];
     // Repeated absolute values for the same control replace one another.
     // Drag previews are separate from commits and never enter the journal.
-    if (
-      operation.repeats &&
-      last?.repeats === operation.repeats &&
-      last.sequence > this.boundary &&
-      matches(last, target) &&
-      last.planetId === operation.planetId &&
-      time - last.time <= 600
-    ) {
+    if (repeats && last?.repeats === repeats && matches(last, target) && time - last.time <= 600) {
       before = last.before;
       this.steps.pop();
       // Dragged back to where it was, so there is nothing to take back either.
       if (sameWork(before, after)) return true;
     }
-    this.steps.push({ ...target, ...operation, before, after, time, sequence: ++this.sequence });
+    this.steps.push({ ...target, repeats, before, after, time });
     return true;
   }
 
-  checkpoint() {
-    this.boundary = this.sequence;
-    return this.drafts();
+  private takeBack(at: number) {
+    const step = at < 0 ? undefined : this.steps.splice(at, 1)[0];
+    this.seal();
+    return step;
+  }
+
+  /** The last thing that was done, apart from what is being saved. */
+  private get lastOpen() {
+    return this.steps.map((step) => !this.lock(step)).lastIndexOf(true);
+  }
+
+  get canUndo() {
+    return this.lastOpen >= 0;
   }
 
   undo() {
-    this.boundary = this.sequence;
-    return this.steps.pop();
+    return this.takeBack(this.lastOpen);
   }
 
   /** The step that deleted this, as long as it is the last one about it. */
   private deletionOf(target: Target) {
     const at = this.steps.map((step) => matches(step, target)).lastIndexOf(true);
-    return at >= 0 && this.steps[at].after === undefined ? at : -1;
+    return at >= 0 && this.steps[at].after === undefined && !this.lock(target) ? at : -1;
   }
 
   deleted(target: Target) {
@@ -129,57 +141,36 @@ export class MapHistory {
 
   /** Takes back a deletion from between other changes. Nothing else depends on it. */
   undoDeletion(target: Target) {
-    const at = this.deletionOf(target);
-    if (at < 0) return;
-    this.boundary = this.sequence;
-    return this.steps.splice(at, 1)[0];
+    return this.takeBack(this.deletionOf(target));
   }
 
-  forget(target: Target, through = Infinity) {
-    this.steps = this.steps.filter((step) => !matches(step, target) || step.sequence > through);
+  /** Gives up the work on these items, except for what is being saved. */
+  discard(isGivenUp: (target: Target) => boolean) {
+    this.steps = this.steps.filter((step) => this.lock(step) || !isGivenUp(step));
+    this.seal();
   }
 
-  /**
-   * This much of the work is shared by now, as it was sent. Something that was taken back while no
-   * answer came was sent all the same, so that is still to be done.
-   */
-  settle({ steps, after: sent, sequence, ...target }: Draft) {
-    const own = this.steps.filter((step) => matches(step, target));
-    const later = own.filter((step) => step.sequence > sequence);
-    const early = own.filter((step) => step.sequence <= sequence);
-    const last = early[early.length - 1];
-    const now = later.length ? later[0].before : last?.after;
-    const takenBack = own.length > 0 && !sameWork(now, sent);
-    this.forget(target, sequence);
-    if (!takenBack) return;
-    const fields = steps.flatMap((step) => step.fields);
-    const { kind, id } = target;
-    const at = last?.sequence ?? sequence;
-    this.steps.push({ kind, id, fields, before: sent, after: now, sequence: at, time: 0 });
-    this.steps.sort((a, b) => a.sequence - b.sequence);
+  /** The work on one item is shared, or no longer wanted. */
+  forget(target: Target) {
+    this.steps = this.steps.filter((step) => !matches(step, target));
+    this.seal();
   }
 
-  /**
-   * Puts the work on one item on top of this version. Every step then shows what the work up to
-   * there comes to, and one that no longer makes a difference is gone.
-   */
+  /** Puts the work on one item on top of this version, as one step. */
   rebase(target: Target, theirs: Value) {
-    this.boundary = this.sequence;
     const own = this.steps.filter((step) => matches(step, target));
     if (!own.length) return;
-    const base = own[0].before;
-    let before = theirs;
-    const moved = new Map<Step, Step[]>();
-    for (const step of own) {
-      const after = mergeWork<Value>(base, step.after, theirs).value;
-      const same = sameWork(before, after);
-      moved.set(step, same ? [] : [{ ...step, before, after }]);
-      before = after;
-    }
-    this.steps = this.steps.flatMap((step) => moved.get(step) ?? step);
+    const last = own[own.length - 1];
+    const after = mergeWork<Value>(own[0].before, last.after, theirs).value;
+    this.steps = this.steps.flatMap((step) => {
+      if (!matches(step, target)) return step;
+      return step === last && !sameWork(theirs, after) ? { ...step, before: theirs, after } : [];
+    });
+    this.seal();
   }
 
   clear() {
     this.steps = [];
+    this.locks.clear();
   }
 }

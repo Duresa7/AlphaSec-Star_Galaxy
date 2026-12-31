@@ -129,8 +129,8 @@ const theirSystem = (extra: Partial<StarSystem> = {}) =>
 
 const fleet = () => data().fleets.find((f) => f.id === 'fleet-1')!;
 const system = () => data().systems.find((s) => s.id === 'sys-1')!;
-const editFleet: typeof edit = (...args) => act(() => edit(...args));
-const editPlanet: typeof editOn = (...args) => act(() => editOn(...args));
+const editFleet = (...args: Parameters<typeof edit>) => act(() => void edit(...args));
+const editPlanet = (...args: Parameters<typeof editOn>) => act(() => void editOn(...args));
 
 function show(Look: Look) {
   render(
@@ -439,7 +439,9 @@ describe('keeping your own work after someone else saved', () => {
       choose({ kind: 'fleet', id: 'fleet-1' }, true);
       show(Look);
       theirFleet({ composition: [...twice, ship('C', 20)] });
-      expect(screen.getByText(/^Keeping yours replaces their ships, .*, with .*\./)).toBeTruthy();
+      expect(
+        screen.getByText(/^Keeping yours replaces their ships: .* instead of .*\./),
+      ).toBeTruthy();
       keep();
       expect(list()).toEqual([['Wasp', 9], ['Wasp', 3]]); // prettier-ignore
     },

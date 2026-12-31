@@ -2,8 +2,10 @@
 // @vitest-environment node
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync, readdirSync } from 'node:fs';
-import { beforeAll, afterAll, beforeEach, it, expect } from 'vitest';
+import { beforeAll, afterAll, beforeEach, describe, it, expect } from 'vitest';
+import { dbToSystem, type DbSystem } from '../src/data/supabaseStorage';
 import { shipCatalog } from '../src/data/shipCatalog';
+import { sharesOf } from '../src/utils/factionControl';
 
 // Isolated PostgreSQL, with auth.uid() supplied by a session setting in place of a JWT.
 const db = new PGlite();
@@ -119,11 +121,15 @@ it.each([
     { gone1: 30, neutral: 'none', other: 70 },
     { neutral: 30, other: 70 },
   ],
-  // These are numbers to the map as well.
+  // A plain number counts, however it is written. Everything else is no share, here and on the map.
   [
-    { gone1: '1e1', neutral: ' +2.5e1 ', other: '65.' },
+    { gone1: ' 10 ', neutral: '+25.0', other: '65.' },
     { neutral: 35, other: '65.' },
   ],
+  ...['1e1', '1e001', '0xA', '1_0', 'Infinity', true, [10]].map((odd): [object, object] => [
+    { gone1: odd, neutral: 20, other: 70 },
+    { neutral: 20, other: 70 },
+  ]),
   [
     { gone1: 12.5, neutral: { a: 1 }, other: 87.5 },
     { neutral: 12.5, other: 87.5 },
@@ -134,6 +140,13 @@ it.each([
     insert into custom_factions(id,label,marker_color,bar_color) values
       ('gone1','Gone','red','red'),('other','Other','red','red');
   `);
+  // The map counts the same before as it does after, apart from who holds it.
+  const total = (factionControl: object) => {
+    const row = { id: 'odd', name: 'Odd', planets: [{ faction: 'other', factionControl }] };
+    const [planet] = dbToSystem(row as unknown as DbSystem).planets;
+    return sharesOf(planet).reduce((sum, [, share]) => sum + share, 0);
+  };
+  expect(total(after)).toBe(total(before));
   try {
     await db.query("insert into custom_systems(id,name,planets) values ('odd','Odd',$1)", [
       JSON.stringify([{ faction: 'other', factionControl: before }]),
@@ -183,10 +196,16 @@ const OWNERS: Array<[why: string, before: object, after: object]> = [
     { faction: 'other', factionControl: { gone1: 0, neutral: 60, other: 40 } },
     { faction: 'other', factionControl: { neutral: 60, other: 40 } },
   ],
+  // The map shows a planet that names nobody as Neutral, so that is who had it.
   [
-    'nobody in an old row that names nobody',
+    'Neutral where nobody is named, which needs no name either',
     { factionControl: { gone1: 30, neutral: 30, other: 40 } },
     { factionControl: { neutral: 60, other: 40 } },
+  ],
+  [
+    'the largest holder, also where nobody is named',
+    { factionControl: { gone1: 10, neutral: 20, other: 70 } },
+    { faction: 'other', factionControl: { neutral: 30, other: 70 } },
   ],
 ];
 it.each(OWNERS)('leaves a planet to %s', async (_, before, after) => {
@@ -206,6 +225,95 @@ it.each(OWNERS)('leaves a planet to %s', async (_, before, after) => {
   } finally {
     await db.exec('rollback');
   }
+});
+
+describe('a page that was opened before this update', () => {
+  const OLD = 'supabase-js-web/2.95.0';
+  const NEW = 'supabase-js/2.111.0; runtime=web galaxy-map/2';
+  /** Runs it as a request through the API, and gives back what is stored afterwards. */
+  const request = async (sql: string, client: string | null, role = 'authenticated') => {
+    await db.exec(`
+      begin;
+      insert into custom_systems(id,name,planets) values ('sys','Sys','[]');
+      insert into custom_fleets(id,name,faction) values ('dawn','Dawn','neutral');
+      insert into custom_factions(id,label,marker_color,bar_color) values ('gone1','Gone','red','red');
+      reset role;
+      grant select, insert, update, delete on custom_systems, custom_fleets, custom_factions,
+        app_settings to service_role;
+      grant usage on schema app_private to service_role;
+      alter role service_role bypassrls;
+      set local role ${role};
+      savepoint request;
+    `);
+    if (client !== null) {
+      const headers = JSON.stringify({ 'x-client-info': client, host: 'x' });
+      await db.query("select set_config('request.headers', $1, true)", [headers]);
+    }
+    const stored = async () =>
+      (
+        await db.query(`select
+          (select count(*)::int from custom_systems) as systems,
+          (select count(*)::int from custom_factions) as factions,
+          (select label from custom_factions where id='neutral') as label,
+          (select jsonb_object_agg(id, name) from custom_fleets where id in ('dawn','new')) as fleets,
+          (select value from app_settings where key='current_year') as year`)
+      ).rows[0];
+    const before = await stored();
+    let error = '';
+    try {
+      await db.exec(sql);
+    } catch (problem) {
+      error = String(problem);
+      await db.exec('rollback to savepoint request');
+    }
+    const after = await stored();
+    await db.exec('rollback; reset role;');
+    return { error, unchanged: JSON.stringify(before) === JSON.stringify(after) };
+  };
+  const WRITES = {
+    'a move, as the whole row': upsertFleets("('dawn','Old','neutral',7)"),
+    'several planets at once': upsertSystems("('sys','Old',7,'[]'),('other','Other',1,'[]')"),
+    'a new fleet': "insert into custom_fleets(id,name) values ('new','New')",
+    'a change to one column': "update custom_fleets set name='Old' where id='dawn'",
+    'a deleted fleet': "delete from custom_fleets where id='dawn'",
+    'a deleted planet': "delete from custom_systems where id='sys'",
+    'a faction': "update custom_factions set label='Old' where id='neutral'",
+    'the year': "update app_settings set value='1' where key='current_year'",
+    'a deleted faction': "select delete_faction_and_reassign('gone1')",
+  };
+  it.each(Object.entries(WRITES))('changes nothing with %s, and hears why', async (_, sql) => {
+    const refused = await request(sql, OLD);
+    expect(refused.error).toMatch(/This page is out of date/);
+    expect(refused.unchanged).toBe(true);
+    // A page that sends no such header at all is no better.
+    expect((await request(sql, '')).error).toMatch(/out of date/);
+    expect(await request(sql, NEW)).toEqual({ error: '', unchanged: false });
+    // By hand, or by the function that deletes an account.
+    expect(await request(sql, null)).toEqual({ error: '', unchanged: false });
+    if (!sql.includes('reassign')) {
+      expect(await request(sql, OLD, 'service_role')).toEqual({ error: '', unchanged: false });
+    }
+  });
+
+  it('can still read the map', async () => {
+    const read = 'select * from custom_fleets; select * from app_settings';
+    expect(await request(read, OLD)).toEqual({ error: '', unchanged: true });
+  });
+
+  it('says nothing about who may change the map', async () => {
+    await db.exec(`reset role; update profiles set role='user' where id='${admin}'`);
+    try {
+      await asUser(admin);
+      const headers = JSON.stringify({ 'x-client-info': NEW });
+      await db.query("select set_config('request.headers', $1, false)", [headers]);
+      await expect(
+        db.query("insert into custom_fleets(id,name) values ('sly','Sly')"),
+      ).rejects.toThrow(/row-level security/);
+    } finally {
+      await db.exec(`reset role; reset request.headers;
+        update profiles set role='admin' where id='${admin}'`);
+    }
+  });
 });
 
 it('has a year to change, even where that setting was missing', async () => {
