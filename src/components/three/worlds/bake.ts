@@ -28,8 +28,10 @@ export interface Pictures {
 /** How far the land of each kind reaches out, for a planet with a radius of one. */
 export const RELIEF: Record<WorldKind, { relief: number; level: number }> = {
   canyon: { relief: 0.2, level: 0.38 },
+  badlands: { relief: 0.2, level: 0.4 },
   jungle: { relief: 0.17, level: 0.31 },
   city: { relief: 0.17, level: 0.42 },
+  sprawl: { relief: 0.19, level: 0.38 },
   forest: { relief: 0.17, level: 0.31 },
   swamp: { relief: 0.18, level: 0.31 },
   ice: { relief: 0.19, level: 0.38 },

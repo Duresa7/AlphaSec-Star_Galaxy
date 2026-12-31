@@ -54,7 +54,6 @@ export function WorldStart({
             key={world.id}
             type="button"
             aria-pressed={isStill(world, appearance)}
-            title={world.description}
             onClick={() => pick(world)}
           >
             <img src={tileOf(world)} alt="" width={96} height={96} draggable={false} />
@@ -66,7 +65,6 @@ export function WorldStart({
         <button
           type="button"
           className="p-button"
-          title="A new world nobody has seen before"
           onClick={() => {
             const { planetType, appearance: found } = surprise();
             onChange({ type: planetType, appearance: found });
@@ -78,7 +76,6 @@ export function WorldStart({
         <button
           type="button"
           className="p-button"
-          title="Undoes everything since you picked a world or opened the builder"
           disabled={equalJSON(start.appearance, appearance)}
           onClick={() => onChange(start)}
         >
@@ -151,14 +148,14 @@ export function WorldControls({
   const airy = look.atmosphere > 0;
   return (
     <>
-      <Group title={world.kind === 'gas' ? 'Weather bands' : 'Land'}>{all(words.land)}</Group>
+      <Group title={world.kind === 'gas' ? 'Look' : 'Land'}>{all(words.land)}</Group>
       <Group title="Sky">
         {slider('clouds', 'Clouds')}
         {cloudy && slider('cloudHeight', 'Cloud height')}
         {words.storms && slider('storms', 'Storms')}
         {stormy && slider('lightning', 'Lightning')}
         {slider('atmosphere', 'Air')}
-        {airy && slider('haze', 'Haze')}
+        {airy && slider('haze', 'Fog')}
       </Group>
       <Group title="Around it">
         <div className="w-counts">
@@ -177,7 +174,7 @@ export function WorldControls({
           </div>
         </div>
         {slider('rings', 'Rings')}
-        {slider('debris', 'Drifting rocks')}
+        {slider('debris', 'Loose rocks')}
         <Switch
           checked={world.station > 0}
           onChange={() => change('station', world.station > 0 ? 0 : 1)}
@@ -226,7 +223,7 @@ export function WorldControls({
         </div>
       </Folded>
       {(words.shine || Object.keys(words.fine).length > 0) && (
-        <Folded title="Fine tuning">
+        <Folded title="More">
           {all(words.fine)}
           {words.shine && (
             <Slider

@@ -196,32 +196,36 @@ const LAND: Record<WorldKind, string> = {
       return vec4(h, max(mesa, range * uMountains * peaks * 1.5), cut, dunes);
     }
   `,
-  /* a: how deep under water. b: how much of a mountain. c: rivers. */
+  /* a: how deep under water. b: bare rock. c: how high and thick the trees are. */
   jungle: /* glsl */ `
     vec4 land(vec3 d) {
-      vec3 q = bend(d, 1.6, 0.2);
-      vec3 rough = bend(q, 6.0, 0.03);
-      float region = fbm(rough * 1.45 + uSeed, 7);
-      float shore = mix(0.3, 0.66, uWater);
-      float above = region - shore;
-      float dry = smoothstep(0.0, 0.05, above);
-      float range = smoothstep(0.42, 0.62, fbm(q * 1.8 + uSeed + 13.0, 4)) * smoothstep(0.0, 0.09, above);
-      float peaks = worn(q * 3.6 + uSeed, 8) * range;
-      vec3 g = bend(q, 5.0, 0.06);
-      float bed = abs(noise(g * 3.4 + uSeed + 50.0) + 0.4 * noise(g * 8.0 + uSeed));
-      float valley = (1.0 - smoothstep(0.0, 0.03 + 0.12 * uCanyons, bed)) * dry;
-      float river = (1.0 - smoothstep(0.008, 0.02, bed)) * dry * (1.0 - smoothstep(0.12, 0.3, above));
-      Cell crown = cells(d * 120.0 + uSeed);
-      float canopy = dry * (0.75 - crown.near) * (1.0 - smoothstep(0.35, 0.7, peaks));
-      float h = 0.3 + clamp(above, -0.02, 0.3) * 0.42 + 0.05 * dry * fbm(q * 8.0 + uSeed, 5);
-      h += peaks * 0.62 * uMountains;
-      h -= valley * (0.02 + 0.14 * uCanyons) * (0.3 + peaks);
-      h += craters(d, uCraters) * 0.22 * dry;
-      h += 0.01 * canopy;
-      float sea = 0.3 + 0.0;
-      float under = clamp(-above * 6.0, 0.0, 1.0);
-      if (above < 0.0) h = sea;
-      return vec4(max(h, sea), above < 0.0 ? 0.25 + 0.75 * under : 0.0, range * peaks * uMountains, max(river, 0.0));
+      vec3 q = bend(d, 1.8, 0.2);
+      vec3 rough = bend(bend(q, 6.0, 0.035), 19.0, 0.01);
+      float region = fbm(rough * 1.7 + uSeed, 7);
+      // No seas: black lakes and arms of water that wind between the ridges.
+      float arms = abs(noise(rough * 1.7 + uSeed + 90.0) + 0.45 * noise(rough * 4.1 + uSeed + 7.0));
+      float basin = region + 0.34 * smoothstep(0.0, 0.34, arms);
+      float above = basin - mix(0.42, 1.0, uWater);
+      float dry = smoothstep(0.0, 0.03, above);
+      // Ridges in long rows, sharp enough to stand out of the trees.
+      vec3 r = bend(q, 3.0, 0.08);
+      float belt = 1.0 - abs(noise(r * 1.9 + uSeed + 13.0));
+      float range = smoothstep(1.0 - 0.2 * uMountains, 1.05, belt + 0.34 * (fbm(q * 4.0 + uSeed, 3) - 0.5)) * smoothstep(0.0, 0.1, above);
+      float peaks = clamp(worn(q * 4.4 + uSeed, 8) * 0.75 + ridges(q * 9.0 + uSeed + 6.0, 5) * 0.45, 0.0, 1.0) * range;
+      vec3 g = bend(bend(q, 5.0, 0.06), 17.0, 0.012);
+      float bed = abs(noise(g * 3.6 + uSeed + 50.0) + 0.42 * noise(g * 8.0 + uSeed));
+      float valley = (1.0 - smoothstep(0.0, 0.03 + 0.15 * uCanyons, bed)) * dry * step(0.001, uCanyons);
+      float river = (1.0 - smoothstep(0.012, 0.03, bed)) * dry * (1.0 - smoothstep(0.16, 0.34, above)) * (1.0 - range);
+      // Trees in clumps of clumps, so that they look thick from far away and from close by.
+      Cell clump = cells(d * 24.0 + uSeed + 3.0), crown = cells(d * 82.0 + uSeed);
+      float thick = 0.55 * (0.85 - clump.near) + 0.45 * (0.8 - crown.near) + 0.35 * (fbm(d * 9.0 + uSeed + 21.0, 4) - 0.4);
+      float trees = clamp(thick, 0.0, 1.0) * dry * (1.0 - smoothstep(0.3, 0.55, peaks)) * (1.0 - river);
+      float h = 0.3 + 0.03 * dry + clamp(above, 0.0, 0.4) * 0.3 + 0.07 * dry * worn(q * 7.0 + uSeed + 2.0, 5);
+      h += peaks * 0.86 * uMountains + trees * 0.085;
+      h -= valley * (0.03 + 0.17 * uCanyons) * (0.35 + peaks);
+      h += craters(d, uCraters) * 0.6 * dry;
+      float under = above < 0.0 ? 0.25 + 0.75 * clamp(-above * 7.0, 0.0, 1.0) : river > 0.5 ? 0.6 : 0.0;
+      return vec4(under > 0.0 ? 0.3 : max(h, 0.3), under, peaks, trees);
     }
   `,
   /* a: lit lines. b: how lively the block is. c: how deep between the buildings. */
@@ -344,32 +348,60 @@ const LAND: Record<WorldKind, string> = {
       return vec4(max(h, 0.3), above < 0.0 ? 0.2 + 0.8 * clamp(-above * 5.5, 0.0, 1.0) : 0.0, peaks * uMountains, water);
     }
   `,
-  /* a: how deep in a pool. b: banks and mounds. c: slime. */
+  /* a: how deep in a pool. b: rotten forest. c: what floats on the water, by pool. */
   swamp: /* glsl */ `
     vec4 land(vec3 d) {
-      vec3 q = bend(bend(d, 2.0, 0.25), 7.0, 0.05);
-      float region = fbm(q * 1.7 + uSeed, 5);
-      float maze = 1.0 - abs(noise(q * 9.0 + uSeed) + 0.5 * noise(q * 19.0 + uSeed + 3.0));
-      float wet = region * 0.72 + 0.28 * (1.0 - maze) + 0.12 * (fbm(d * 26.0 + uSeed, 4) - 0.5);
-      float shore = mix(0.24, 0.6, uWater), above = wet - shore;
-      float dry = smoothstep(0.0, 0.03, above);
-      Cell m = cells(q * 11.0 + uSeed);
-      vec3 pick = hash3(m.id + 9);
-      float mound = smoothstep(0.42, 0.0, m.near) * step(1.0 - 0.75 * uRocks, pick.x);
-      mound *= 0.6 + 0.4 * noise(d * 40.0 + uSeed);
-      float range = smoothstep(0.5, 0.7, fbm(q * 1.6 + uSeed + 23.0, 4)) * dry;
+      vec3 q = bend(bend(d, 2.0, 0.22), 8.0, 0.04);
+      float rough = fbm(d * 28.0 + uSeed, 4) - 0.5;
+      float region = fbm(q * 1.5 + uSeed, 6);
+      // Pools of every size, each at its own level behind its own banks.
+      Cell big = cells(q * 5.2 + uSeed), part = cells(q * 13.0 + uSeed + 8.0);
+      vec3 who = hash3(big.id + 9), what = hash3(part.id + 19);
+      float divided = step(0.4, who.z);
+      float shore = big.next - big.near + 0.16 * rough;
+      float inner = part.next - part.near + 0.2 * rough;
+      float level = who.x * 0.6 + divided * what.x * 0.4;
+      float flooded = smoothstep(-0.05, 0.05, mix(0.2, 0.86, uWater) - mix(who.y, what.y, divided * 0.6) + 0.5 * (0.5 - region));
+      float bank = max(1.0 - smoothstep(0.03, 0.13, shore), (1.0 - smoothstep(0.03, 0.14, inner)) * divided * 0.8);
+      // Channels wind through all of it, with the mud they carry piled up on both sides.
+      vec3 g = bend(bend(d, 3.0, 0.14), 11.0, 0.025);
+      float bed = abs(noise(g * 2.0 + uSeed + 50.0) + 0.42 * noise(g * 4.7 + uSeed + 4.0));
+      float wide = 0.02 + 0.13 * uCanyons;
+      float channel = (1.0 - smoothstep(wide * 0.55, wide, bed + 0.05 * rough)) * step(0.001, uCanyons);
+      float levee = (1.0 - smoothstep(wide, wide * 2.4, bed)) * step(0.001, uCanyons);
+      // Woods stand on what is dry, in clumps, half of them fallen in.
+      float woods = smoothstep(0.53, 0.6, fbm(bend(d, 4.0, 0.12) * 3.6 + uSeed + 31.0, 5) + 0.12 * (region - 0.5));
+      woods *= 1.0 - channel;
+      Cell crown = cells(d * 74.0 + uSeed);
+      float leaves = (0.75 - crown.near) * step(0.3, hash3(crown.id + 2).x);
+      // Mounds, some of them with a hollow top.
+      Cell m = cells(q * 6.5 + uSeed + 60.0);
+      vec3 pick = hash3(m.id + 5);
+      float x = m.near / (0.3 + 0.3 * pick.y) * (1.0 + 0.5 * rough);
+      float mound = (1.0 - smoothstep(0.0, 1.0, x)) * step(1.0 - 0.8 * uRocks, pick.x);
+      mound -= 0.45 * (1.0 - smoothstep(0.1, 0.3, x)) * step(0.5, pick.z) * step(1.0 - 0.8 * uRocks, pick.x);
+      float range = smoothstep(0.52, 0.7, fbm(q * 1.6 + uSeed + 23.0, 4));
       float peaks = worn(q * 4.0 + uSeed, 7) * range;
-      vec3 g = bend(q, 5.0, 0.06);
-      float bed = abs(noise(g * 3.0 + uSeed + 50.0));
-      float cut = (1.0 - smoothstep(0.0, 0.02 + 0.12 * uCanyons, bed)) * step(0.001, uCanyons);
-      above -= cut * 0.2 * uCanyons;
-      float h = 0.3 + 0.05 * dry * ridges(q * 12.0 + uSeed, 6) + 0.05 * dry + clamp(above, 0.0, 0.2) * 0.3 + mound * 0.2 * max(dry, 0.55) + peaks * 0.5 * uMountains;
-      h += craters(d, uCraters) * 0.25;
-      h -= cut * 0.05 * uCanyons;
-      bool pool = above < 0.0 && mound < 0.16;
-      if (pool) h = min(h, 0.3);
-      float slime = smoothstep(0.5, 0.7, fbm(bend(d, 3.0, 0.3) * 4.0 + uSeed + 77.0, 5));
-      return vec4(h, pool ? 0.2 + 0.8 * clamp(-above * 5.0, 0.0, 1.0) : 0.0, clamp(mound + peaks * uMountains, 0.0, 1.0), slime);
+
+      float floor1 = 0.25 + 0.17 * level;
+      float h = floor1 + bank * 0.13 * (0.7 + 0.6 * ridges(q * 15.0 + uSeed, 4));
+      h = max(h, 0.3 + levee * 0.13 * (0.6 + 0.8 * region));
+      float dry = max(max(bank, levee), 1.0 - flooded);
+      h += (1.0 - flooded) * (0.05 + 0.07 * ridges(q * 6.0 + uSeed, 5));
+      h += woods * (0.08 + 0.06 * leaves + 0.05 * rough);
+      h += max(mound, -0.2) * 0.42 * uRocks + peaks * 0.62 * uMountains;
+      float hit = craters(d, uCraters);
+      h += hit * 0.6;
+      float deep = 0.0;
+      bool pool = flooded > 0.5 && h < floor1 + 0.05 && woods < 0.5;
+      if (pool) { h = floor1; deep = 0.25 + 0.75 * smoothstep(0.1, 0.5, min(shore, mix(1.0, inner, divided))); }
+      if (channel > 0.4 && mound < 0.2) { h = 0.2; deep = 0.5 + 0.5 * channel; }
+      // Higher water runs together over whatever is low.
+      float line = mix(0.17, 0.47, uWater);
+      bool drowned = h < line && mound < 0.3;
+      if (drowned) { deep = max(deep, 0.35 + 0.65 * smoothstep(0.0, 0.12, line - h)); h = line; }
+      float slime = drowned && level < 0.5 ? 0.0 : fract(who.z * 7.3 + divided * what.z * 3.7);
+      return vec4(h, deep, clamp(woods * (0.6 + 0.8 * leaves), 0.0, 1.0), channel > 0.4 ? 0.0 : slime);
     }
   `,
   /* a: how deep in a crevasse. b: bare rock. c: smooth, wind-blown snow. */
@@ -588,6 +620,122 @@ const LAND: Record<WorldKind, string> = {
       return vec4(h, tone, max(eye, wall * 0.4), clamp(white + wall * 0.7, 0.0, 1.0));
     }
   `,
+  /* a: bare rock. b: how deep in the rift. c: the crests of dunes. */
+  badlands: /* glsl */ `
+    /** Crescents, each with a long side to the wind and a steep one behind it. */
+    float barchans(vec3 d, float freq) {
+      vec3 wind = normalize(hash3(4, 6) - 0.5);
+      vec3 p = bend(d, 2.6, 0.1) * freq + uSeed;
+      float way = dot(p, wind) + 0.7 * noise(p * 0.55) + 0.25 * noise(p * 1.7);
+      float f = fract(way);
+      return smoothstep(0.0, 0.74, f) * (1.0 - smoothstep(0.76, 0.97, f)) * (0.55 + 0.6 * fbm(p * 0.8 + 4.0, 3));
+    }
+    vec4 land(vec3 d) {
+      vec3 q = bend(d, 1.7, 0.2);
+      vec3 jag = bend(bend(q, 6.0, 0.04), 21.0, 0.01);
+      float region = fbm(jag * 1.5 + uSeed + 2.0, 6);
+      // One rift all the way across, with side arms that branch into the land around it.
+      vec3 pole = normalize(hash3(1, 6) - vec3(0.5, 0.1, 0.5));
+      float along = dot(normalize(bend(bend(d, 1.6, 0.3), 6.0, 0.05)), pole);
+      float fray = 0.05 * (fbm(d * 17.0 + uSeed, 5) - 0.5);
+      float off = abs(along - 0.12) + fray;
+      float swell = 0.5 + 0.9 * smoothstep(0.3, 0.7, fbm(d * 1.8 + uSeed + 8.0, 3));
+      float wide = 0.17 * uCanyons * swell;
+      float rift = (1.0 - smoothstep(wide * 0.35, wide + 0.001, off)) * step(0.001, uCanyons);
+      float arm = abs(noise(jag * 4.4 + uSeed + 30.0) + 0.4 * noise(jag * 10.0 + uSeed));
+      float reach = 1.0 - smoothstep(wide, wide * 3.6 + 0.02, off);
+      float arms = (1.0 - smoothstep(0.0, 0.004 + 0.22 * uCanyons * reach, arm)) * reach * step(0.001, uCanyons);
+      float cut = max(steps(rift, 5.0), arms * 0.7);
+      // Knife-edged ridges side by side, all leaning the same way.
+      vec3 lean = normalize(cross(pole, hash3(2, 6) - 0.5));
+      float belt = smoothstep(0.5, 0.64, fbm(q * 1.6 + uSeed + 21.0, 5));
+      vec3 w = bend(jag, 3.0, 0.1);
+      float row = 1.0 - abs(fract(dot(w, lean) * 11.0 + 0.6 * noise(w * 3.0 + uSeed)) * 2.0 - 1.0);
+      float blade = pow(row, 1.6) * (0.45 + 0.75 * fbm(w * 7.0 + uSeed + 5.0, 4)) + 0.3 * ridges(jag * 10.0 + uSeed, 5);
+      float fins = blade * belt * (1.0 - 0.9 * cut);
+      // Lone needles of rock, close together where there are any.
+      Cell n = cells(d * 21.0 + uSeed + 40.0);
+      vec3 pick = hash3(n.id + 6);
+      float field = smoothstep(0.52, 0.6, fbm(d * 2.7 + uSeed + 55.0, 4));
+      float needle = (1.0 - smoothstep(0.1, 0.36, n.near + 0.1 * (0.5 - pick.y))) * step(0.35, pick.x) * field * step(0.001, uRocks);
+      float bare = clamp(max(belt, needle) + cut, 0.0, 1.0);
+      float sea = (1.0 - bare) * smoothstep(0.62, 0.44, region);
+      float large = barchans(d, 7.0), fine = barchans(d + 0.3, 21.0);
+      float dunes = (large * 0.75 + fine * 0.25) * sea;
+      float h = 0.4 + 0.12 * (region - 0.5) + 0.055 * dunes + fins * 0.5 * uMountains + needle * (0.1 + 0.3 * pick.y) * uRocks;
+      h += 0.05 * worn(q * 6.0 + uSeed, 6) * (1.0 - sea);
+      h -= cut * (0.1 + 0.27 * uCanyons);
+      h += craters(d, uCraters) * 0.42;
+      h += 0.012 * ridges(d * 26.0 + uSeed, 4) * bare;
+      return vec4(h, clamp(belt * (0.4 + blade) + needle, 0.0, 1.0), cut, dunes);
+    }
+  `,
+  /* a: lit lines. b: how lively the plate is. c: how deep between the plates. */
+  sprawl: /* glsl */ `
+    /** How far out something is in a shape with so many straight sides. */
+    float sided(vec2 p, float sides, float turn) {
+      float a = atan(p.y, p.x) + turn, part = 6.28318 / sides;
+      return length(p) * cos(mod(a, part) - part * 0.5);
+    }
+    vec4 land(vec3 d) {
+      float lively = smoothstep(0.34, 0.62, fbm(d * 2.2 + uSeed + 7.0, 4));
+      float level = 0.0, lines = 0.0, rim = 9.0, tower = 0.0, own = 0.0, glow = 0.3;
+      vec2 at2 = vec2(0.0); float across = 1.0;
+      // Plates with straight sides, laid over each other from the largest to the smallest.
+      for (int layer = 0; layer < 3; layer++) {
+        float freq = layer == 0 ? 2.3 : layer == 1 ? 4.6 : 9.5;
+        Cell c = cells(d * freq + uSeed + float(layer) * 23.0);
+        vec3 who = hash3(c.id + 5 + layer), what = hash3(c.id + 50 + layer);
+        if (layer > 0 && who.x > (layer == 1 ? 0.2 + 0.7 * uRocks : 0.45 * uRocks)) continue;
+        vec3 up = normalize(c.at - uSeed - float(layer) * 23.0);
+        vec3 side = normalize(cross(up, abs(up.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0)));
+        vec2 p = vec2(dot(d, side), dot(d, cross(up, side)));
+        float size = (layer == 0 ? 0.215 : layer == 1 ? 0.098 : 0.043) * (0.8 + 0.45 * what.y);
+        float x = sided(p, 5.0 + floor(what.x * 3.0), who.y * 6.283) / size;
+        if (x > 1.0 || (layer == 0 && c.next - c.near < 0.02 + 0.05 * uCanyons)) {
+          rim = min(rim, (x - 1.0) * size);
+          continue;
+        }
+        // Steps that go down towards the edge, with a line of light along each.
+        float stepsIn = 3.0 + floor(what.z * 3.0);
+        float ledge = floor((1.0 - x) * stepsIn) / stepsIn, f = fract((1.0 - x) * stepsIn);
+        float edge = 1.0 - smoothstep(0.0, 0.006 / size, min(f, 1.0 - f) / stepsIn);
+        float higher = layer == 0 ? 0.3 + 0.22 * who.z : level + 0.1 + 0.13 * who.z;
+        level = higher + ledge * (layer == 0 ? 0.34 : 0.3) * (who.z > 0.3 ? 1.0 : -0.8);
+        lines = max(lines * 0.4 * step(0.5, x), edge * (0.55 + 0.45 * what.x) * (layer == 2 ? 0.62 : 0.9));
+        rim = min(rim, (1.0 - x) * size);
+        glow = 0.35 + 0.65 * what.y;
+        own = what.z; at2 = p; across = size;
+        tower = (1.0 - smoothstep(0.08, 0.11, x)) * step(0.45, what.x);
+      }
+      bool ground = level > 0.0;
+      // Streets and pipes that run along the plate they are on.
+      float turn = own * 6.283;
+      vec2 s = vec2(at2.x * cos(turn) - at2.y * sin(turn), at2.x * sin(turn) + at2.y * cos(turn));
+      vec2 cell = floor(s * vec2(96.0, 47.0)), f2 = fract(s * vec2(96.0, 47.0));
+      vec3 block = hash3(ivec3(ivec2(cell), int(own * 4000.0)));
+      float gap = 1.0 - smoothstep(0.1, 0.22, min(min(f2.x, 1.0 - f2.x), min(f2.y, 1.0 - f2.y) * 1.6));
+      vec2 main1 = abs(fract(s * 13.0 + own) - 0.5);
+      float road = (1.0 - smoothstep(0.018, 0.045, min(main1.x, main1.y))) * step(0.3, own);
+      if (ground) {
+        level += (0.035 * block.x + 0.26 * step(0.96, block.y) * block.z) * (1.0 - gap) - 0.015 * gap - 0.06 * road;
+        lines = max(lines, road * 0.75 * step(0.35, glow));
+        level += tower * 0.42;
+      } else {
+        // The bottom, where whatever is lit shines up from below.
+        Cell heap = cells(d * 44.0 + uSeed);
+        level = 0.05 * hash3(heap.id).x;
+        lines = (1.0 - smoothstep(0.03, 0.12, heap.next - heap.near)) * smoothstep(0.45, 0.62, fbm(d * 7.0 + uSeed + 3.0, 4)) * 0.9;
+        glow = 0.25;
+      }
+      float ruin = smoothstep(0.62 - 0.4 * uCraters, 0.7 - 0.36 * uCraters, fbm(d * 2.6 + uSeed + 33.0, 5)) * step(0.001, uCraters);
+      level = mix(level, level * 0.4 * fbm(d * 40.0 + uSeed, 4) + 0.08, ruin);
+      lines *= (1.0 - 0.94 * ruin) * (0.35 + 0.65 * lively); glow *= 1.0 - 0.96 * ruin;
+      float h = 0.27 + level * (0.1 + 0.4 * uMountains) - (ground ? 0.0 : 0.02 + 0.2 * uCanyons);
+      h += craters(d, uCraters * 0.6) * 0.3 * step(0.001, uCraters);
+      return vec4(h, lines, glow * (0.3 + 0.7 * lively), ground ? max(0.35 * gap, 0.7 * road) : 1.0);
+    }
+  `,
 };
 
 export const landShader = (kind: WorldKind) => /* glsl */ `
@@ -625,15 +773,14 @@ const PAINT: Record<WorldKind, string> = {
     void paint(vec3 d, vec4 g, float slope, inout vec3 color, inout float gloss, inout float light) {
       float tint = fbm(bend(d, 2.0, 0.2) * 3.4 + uSeed + 71.0, 5);
       float grain = fbm(d * 70.0 + uSeed, 3);
-      vec3 leaves = uMid * mix(vec3(0.42, 0.5, 0.72), vec3(1.5, 1.25, 0.7), smoothstep(0.3, 0.72, tint));
-      leaves *= 0.7 + 0.6 * grain;
-      vec3 stone = uHigh * (0.65 + 0.6 * grain);
-      color = mix(leaves, stone, smoothstep(0.42, 0.8, g.z * 1.3 + slope * 0.5));
-      color = mix(color, uLow * 1.1, g.w * 0.85);
-      gloss = g.w * 0.7;
+      vec3 leaves = uMid * mix(vec3(0.45, 0.62, 0.95), vec3(1.55, 1.4, 0.75), smoothstep(0.34, 0.68, tint));
+      // Black down between the trees, and what light there is on top of them.
+      leaves *= mix(0.22, 1.5, smoothstep(0.08, 0.62, g.w)) * (0.75 + 0.5 * grain);
+      vec3 stone = uHigh * (0.5 + 0.8 * grain) * mix(vec3(0.9, 0.95, 1.12), vec3(1.0), tint);
+      color = mix(leaves, stone, smoothstep(0.4, 0.62, g.z + slope * 0.16));
       if (g.y > 0.0) {
         float deep = (g.y - 0.25) / 0.75;
-        color = mix(mix(uLow, uMid, 0.3) * 1.25, uLow * 0.75, smoothstep(0.0, 0.35, deep));
+        color = mix(uLow * 1.7, uLow * 0.6, smoothstep(0.0, 0.3, deep));
         gloss = 1.0;
       }
     }
@@ -683,18 +830,23 @@ const PAINT: Record<WorldKind, string> = {
     void paint(vec3 d, vec4 g, float slope, inout vec3 color, inout float gloss, inout float light) {
       float tint = fbm(bend(d, 2.0, 0.3) * 2.4 + uSeed + 71.0, 6);
       float grain = fbm(d * 60.0 + uSeed, 4);
-      float moss = smoothstep(0.4, 0.62, fbm(bend(d, 6.0, 0.06) * 7.0 + uSeed + 5.0, 5));
-      vec3 mud = mix(uHigh * 0.8, uHigh * vec3(1.25, 1.02, 0.7), smoothstep(0.35, 0.7, tint));
-      color = mix(mud, mix(uMid, uMid * vec3(1.5, 1.2, 0.5), tint), moss * 0.85);
-      color *= 0.55 + 0.8 * grain;
-      color = mix(color, uMid * 0.42, smoothstep(0.2, 0.7, g.z) * 0.7);
+      float moss = smoothstep(0.42, 0.62, fbm(bend(d, 6.0, 0.06) * 8.0 + uSeed + 5.0, 5));
+      vec3 mud = mix(uHigh * 0.5, uHigh * vec3(1.2, 1.12, 0.95), smoothstep(0.34, 0.68, tint));
+      color = mix(mud, mix(uMid * 0.8, uMid * vec3(1.55, 1.25, 0.5), tint), moss * 0.7);
+      color *= 0.5 + 0.9 * grain;
+      // Bark and rot, with a little that is still green.
+      vec3 rot = mix(uMid * vec3(0.12, 0.17, 0.2), uMid * vec3(0.42, 0.52, 0.32), smoothstep(0.4, 0.7, grain));
+      color = mix(color, rot, smoothstep(0.15, 0.5, g.z) * 0.92);
+      color = mix(color, mud * 0.45, smoothstep(0.3, 0.7, slope) * 0.6);
       if (g.y > 0.0) {
-        float deep = (g.y - 0.2) / 0.8;
-        color = mix(uLow * 1.7, uLow * 0.55, smoothstep(0.0, 0.5, deep));
-        vec3 scum = mix(uMid * vec3(1.6, 1.5, 0.5), uHigh * 1.2, tint);
-        float skin = g.w * smoothstep(0.35, 0.6, grain + 0.1);
-        color = mix(color, scum, skin * 0.75);
-        gloss = 0.95 - skin * 0.7;
+        float deep = (g.y - 0.25) / 0.75;
+        color = mix(uLow * 1.9, uLow * 0.38, smoothstep(0.0, 0.7, deep));
+        // No two pools have gone off in the same way.
+        vec3 scum = g.w < 0.4 ? uLow * 0.7 : g.w < 0.66 ? uMid * vec3(1.5, 1.6, 0.45) : g.w < 0.85 ? uHigh * vec3(1.3, 0.95, 0.4) : mix(uHigh, uLow, 0.35) * vec3(1.3, 0.7, 0.5);
+        float skin = smoothstep(0.38, 0.6, fbm(bend(d, 7.0, 0.09) * 9.0 + uSeed + 40.0, 5) + 0.12 * (1.0 - deep));
+        skin *= step(0.02, g.w);
+        color = mix(color, scum * (0.7 + 0.6 * grain), skin * 0.85);
+        gloss = 1.0 - skin * 0.75;
       }
     }
   `,
@@ -781,6 +933,37 @@ const PAINT: Record<WorldKind, string> = {
       color = mix(color, uLow * vec3(1.35, 0.7, 0.5), smoothstep(0.35, 1.0, g.z) * 0.75);
       color = mix(color, mix(uHigh, vec3(1.0), 0.45), g.w * 0.55);
       color *= mix(1.0, 0.7, smoothstep(0.7, 1.0, abs(d.y)));
+    }
+  `,
+  badlands: /* glsl */ `
+    void paint(vec3 d, vec4 g, float slope, inout vec3 color, inout float gloss, inout float light) {
+      float tint = fbm(bend(d, 2.0, 0.25) * 2.2 + uSeed + 71.0, 6);
+      float grain = fbm(d * 60.0 + uSeed, 3);
+      vec3 sand = mix(uLow * vec3(0.72, 0.62, 0.6), mix(uLow, uHigh, 0.55) * 1.1, smoothstep(0.3, 0.7, tint));
+      sand = mix(sand * 0.86, mix(sand, uHigh, 0.55) * 1.15, smoothstep(0.1, 0.75, g.w));
+      vec3 stone = mix(uMid * 0.6, uMid * 1.5, smoothstep(0.3, 0.75, grain * 0.6 + tint * 0.4));
+      color = mix(sand, stone, smoothstep(0.2, 0.55, g.y));
+      // Layer upon layer in the walls of the rift, some of them pale.
+      float bands = 0.5 + 0.5 * sin(g.x * 210.0 + 2.0 * noise(d * 8.0 + uSeed));
+      vec3 wall = mix(uMid * 0.7, mix(uLow, uHigh, 0.6), bands * bands);
+      color = mix(color, wall, smoothstep(0.06, 0.3, g.z) * smoothstep(0.12, 0.45, slope));
+      color = mix(color, uMid * 0.42, smoothstep(0.55, 0.95, g.z) * (1.0 - smoothstep(0.2, 0.5, slope)) * 0.85);
+      color *= 0.8 + 0.4 * grain;
+    }
+  `,
+  sprawl: /* glsl */ `
+    void paint(vec3 d, vec4 g, float slope, inout vec3 color, inout float gloss, inout float light) {
+      float tint = fbm(bend(d, 2.0, 0.2) * 3.0 + uSeed + 71.0, 5);
+      vec3 pick = hash3(cells(d * 95.0 + uSeed).id + 3);
+      float high = smoothstep(0.26, 0.62, g.x);
+      vec3 plate = mix(uMid * 0.55, uHigh * 1.35, high) * mix(0.62, 1.2, smoothstep(0.32, 0.68, tint));
+      plate *= mix(0.75, 1.2, pick.y);
+      color = mix(plate, uLow * 0.8, smoothstep(0.3, 0.95, g.w) * 0.92);
+      color *= 1.0 - 0.5 * smoothstep(0.25, 0.75, slope);
+      gloss = 0.4 * step(0.7, pick.z) * (1.0 - g.w);
+      vec3 window = hash3(ivec3(floor(d * 300.0)) + 11);
+      float lit = step(1.0 - 0.3 * g.z, window.x) * (0.3 + 0.7 * window.y);
+      light = clamp(g.y * 0.95 + lit * 0.5, 0.0, 1.0);
     }
   `,
 };

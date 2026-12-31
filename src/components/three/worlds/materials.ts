@@ -111,8 +111,8 @@ export const createRingMaterial = (uniforms: Shared, layer: number) =>
     side: THREE.DoubleSide,
   });
 
-/** Their light comes from the ground, not from lamps that are lit at night. */
-const GLOWS_BY_DAY: WorldKind[] = ['lava', 'ice', 'crystal', 'broken'];
+/** Their light comes from the ground, or from so deep down that the sun never gets there. */
+const GLOWS_BY_DAY: WorldKind[] = ['sprawl', 'lava', 'ice', 'crystal', 'broken'];
 
 /** Everything that needs no new pictures. */
 export function showLook(u: Shared, look: Detailed) {

@@ -9,8 +9,10 @@ import { clamp } from '@/utils/math';
 
 export const WORLD_KINDS = [
   'canyon',
+  'badlands',
   'jungle',
   'city',
+  'sprawl',
   'forest',
   'swamp',
   'ice',
@@ -76,7 +78,6 @@ const NOTHING: Record<WorldSetting, number> = {
 export interface WorldPreset {
   id: string;
   label: string;
-  description: string;
   planetType: PlanetType;
   appearance: PlanetAppearance & { world: DetailedWorld };
 }
@@ -100,7 +101,6 @@ export const WORLD_PRESETS: WorldPreset[] = [
   {
     id: 'canyon-desert',
     label: 'Canyon desert',
-    description: 'Dune seas, dark mesas and deep gorges, like Tatooine',
     planetType: 'desert',
     appearance: {
       ...PLAIN,
@@ -126,29 +126,28 @@ export const WORLD_PRESETS: WorldPreset[] = [
   {
     id: 'storm-jungle',
     label: 'Storm jungle',
-    description: 'Black jungle under a sky that never clears, like Dromund Kaas',
     planetType: 'jungle',
     appearance: {
       ...PLAIN,
       surface: 'landmass',
-      colorLow: '#081522',
-      colorMid: '#142722',
-      colorHigh: '#3e434c',
-      waterLevel: 0.42,
-      clouds: 0.74,
-      cloudColor: '#7d86b4',
+      colorLow: '#060d14',
+      colorMid: '#142a1c',
+      colorHigh: '#4a4e58',
+      waterLevel: 0.32,
+      clouds: 0.54,
+      cloudColor: '#666c93',
       atmosphere: 0.85,
-      atmosphereColor: '#3a78d6',
+      atmosphereColor: '#5168b8',
       nightLightColor: '#c3b2ff',
       roughness: 0.95,
       world: {
         ...NOTHING,
         kind: 'jungle',
-        mountains: 0.6,
+        mountains: 0.7,
         canyons: 0.35,
-        cloudHeight: 0.6,
-        storms: 0.75,
-        lightning: 0.7,
+        cloudHeight: 0.7,
+        storms: 0.7,
+        lightning: 0.9,
         haze: 0.4,
       },
     },
@@ -156,7 +155,6 @@ export const WORLD_PRESETS: WorldPreset[] = [
   {
     id: 'city-world',
     label: 'City world',
-    description: 'Ring districts, towers and street canyons without end, like Coruscant',
     planetType: 'city',
     appearance: {
       ...PLAIN,
@@ -183,7 +181,6 @@ export const WORLD_PRESETS: WorldPreset[] = [
   {
     id: 'red-tombs',
     label: 'Red desert',
-    description: 'Rust-red gorges and worn peaks, like Korriban',
     planetType: 'desert',
     appearance: {
       ...PLAIN,
@@ -197,11 +194,11 @@ export const WORLD_PRESETS: WorldPreset[] = [
       atmosphereColor: '#e88a50',
       world: {
         ...NOTHING,
-        kind: 'canyon',
-        mountains: 0.85,
-        canyons: 0.8,
-        craters: 0.35,
-        rocks: 0.4,
+        kind: 'badlands',
+        mountains: 0.65,
+        canyons: 0.6,
+        craters: 0.2,
+        rocks: 0.6,
         cloudHeight: 0.35,
         haze: 0.5,
       },
@@ -210,36 +207,34 @@ export const WORLD_PRESETS: WorldPreset[] = [
   {
     id: 'smugglers-moon',
     label: 'Neon city',
-    description: 'Stacked towers and amber smog, like Nar Shaddaa',
     planetType: 'city',
     appearance: {
       ...PLAIN,
       surface: 'urban',
-      colorLow: '#1d1712',
-      colorMid: '#4d3d2c',
-      colorHigh: '#86704c',
-      clouds: 0.42,
+      colorLow: '#14100e',
+      colorMid: '#43362a',
+      colorHigh: '#7d6c50',
+      clouds: 0.34,
       cloudColor: '#d8a95a',
       atmosphere: 0.8,
       atmosphereColor: '#e0a040',
-      nightLights: 1,
+      nightLights: 0.9,
       nightLightColor: '#ff9a2a',
       roughness: 0.4,
       world: {
         ...NOTHING,
-        kind: 'city',
-        mountains: 0.9,
-        canyons: 0.9,
-        rocks: 0.35,
+        kind: 'sprawl',
+        mountains: 0.7,
+        canyons: 0.7,
+        rocks: 0.7,
         cloudHeight: 0.3,
-        haze: 0.6,
+        haze: 0.42,
       },
     },
   },
   {
     id: 'forest-mountains',
     label: 'Forests and peaks',
-    description: 'Snowy ranges, green valleys and bright seas, like Alderaan',
     planetType: 'terrestrial',
     appearance: {
       ...PLAIN,
@@ -268,29 +263,27 @@ export const WORLD_PRESETS: WorldPreset[] = [
   {
     id: 'bog',
     label: 'Swamp',
-    description: 'Slime pools and rotting mounds, like Hutta',
     planetType: 'jungle',
     appearance: {
       ...PLAIN,
       surface: 'landmass',
-      colorLow: '#2c3a14',
-      colorMid: '#6f7a24',
-      colorHigh: '#a5742c',
-      waterLevel: 0.5,
-      clouds: 0.4,
+      colorLow: '#26331a',
+      colorMid: '#626e2c',
+      colorHigh: '#8a6a35',
+      waterLevel: 0.62,
+      clouds: 0.36,
       cloudColor: '#e6d690',
       atmosphere: 0.75,
-      atmosphereColor: '#c8b848',
+      atmosphereColor: '#b3ab5c',
       roughness: 0.6,
       world: {
         ...NOTHING,
         kind: 'swamp',
-        mountains: 0.2,
-        canyons: 0.25,
-        craters: 0.1,
-        rocks: 0.6,
+        mountains: 0.25,
+        canyons: 0.45,
+        rocks: 0.7,
         cloudHeight: 0.25,
-        haze: 0.6,
+        haze: 0.35,
         moons: 1,
       },
     },
@@ -298,7 +291,6 @@ export const WORLD_PRESETS: WorldPreset[] = [
   {
     id: 'glaciers',
     label: 'Ice fields',
-    description: 'Split glaciers and buried peaks, like Hoth',
     planetType: 'ice',
     appearance: {
       ...PLAIN,
@@ -328,7 +320,6 @@ export const WORLD_PRESETS: WorldPreset[] = [
   {
     id: 'lava-rivers',
     label: 'Lava rivers',
-    description: 'Black crust, volcanoes and running fire, like Mustafar',
     planetType: 'volcanic',
     appearance: {
       ...PLAIN,
@@ -356,7 +347,6 @@ export const WORLD_PRESETS: WorldPreset[] = [
   {
     id: 'island-chains',
     label: 'Island chains',
-    description: 'Open ocean, reefs and steep green islands, like Manaan',
     planetType: 'ocean',
     appearance: {
       ...PLAIN,
@@ -385,7 +375,6 @@ export const WORLD_PRESETS: WorldPreset[] = [
   {
     id: 'crystal-world',
     label: 'Crystal world',
-    description: 'Leaning crystal forests that glow from within, like Ilum',
     planetType: 'ice',
     appearance: {
       ...PLAIN,
@@ -414,7 +403,6 @@ export const WORLD_PRESETS: WorldPreset[] = [
   {
     id: 'shattered-world',
     label: 'Shattered world',
-    description: 'Torn open, with its core still burning, like Malachor V',
     planetType: 'destroyed',
     appearance: {
       ...PLAIN,
@@ -443,7 +431,6 @@ export const WORLD_PRESETS: WorldPreset[] = [
   {
     id: 'storm-giant',
     label: 'Storm giant',
-    description: 'Streaming bands and storm eyes, like Yavin',
     planetType: 'gas_giant',
     appearance: {
       ...PLAIN,
@@ -496,14 +483,20 @@ export const WORLD_WORDS: Record<
   }
 > = {
   canyon: {
-    land: { canyons: 'Canyons', rocks: 'Mesas', mountains: 'Mountains', craters: 'Craters' },
+    land: { canyons: 'Canyons', rocks: 'Flat hills', mountains: 'Mountains', craters: 'Craters' },
     fine: { iceCaps: 'Ice caps' },
     colors: ['Sand', 'Rock', 'Cliffs'],
     storms: true,
   },
+  badlands: {
+    land: { canyons: 'Big canyon', mountains: 'Ridges', rocks: 'Rock spikes', craters: 'Craters' },
+    fine: { iceCaps: 'Ice caps' },
+    colors: ['Sand', 'Rock', 'Dune tops'],
+    storms: true,
+  },
   jungle: {
     land: { waterLevel: 'Sea level', mountains: 'Mountains', canyons: 'Valleys' },
-    fine: { craters: 'Craters', iceCaps: 'Ice caps' },
+    fine: { iceCaps: 'Ice caps' },
     colors: ['Water', 'Jungle', 'Rock'],
     shine: true,
     storms: true,
@@ -511,13 +504,27 @@ export const WORLD_WORDS: Record<
   city: {
     land: {
       mountains: 'Tall buildings',
-      canyons: 'Street canyons',
+      canyons: 'Deep streets',
       rocks: 'Ring districts',
       nightLights: 'City lights',
       craters: 'Ruins',
     },
     fine: { iceCaps: 'Ice caps' },
     colors: ['Streets', 'Buildings', 'Roofs'],
+    light: 'City lights',
+    shine: true,
+    storms: true,
+  },
+  sprawl: {
+    land: {
+      mountains: 'Tall buildings',
+      canyons: 'Gaps',
+      rocks: 'Platforms',
+      nightLights: 'City lights',
+      craters: 'Ruins',
+    },
+    fine: { iceCaps: 'Ice caps' },
+    colors: ['Deep down', 'Buildings', 'Roofs'],
     light: 'City lights',
     shine: true,
     storms: true,
@@ -537,17 +544,17 @@ export const WORLD_WORDS: Record<
   swamp: {
     land: {
       waterLevel: 'Swamp water',
-      rocks: 'Mounds',
+      rocks: 'Hills',
       mountains: 'Mountains',
       canyons: 'Channels',
     },
-    fine: { craters: 'Craters', iceCaps: 'Ice caps' },
+    fine: { iceCaps: 'Ice caps' },
     colors: ['Water', 'Moss', 'Mud'],
     shine: true,
     storms: true,
   },
   ice: {
-    land: { canyons: 'Crevasses', mountains: 'Mountains', craters: 'Craters' },
+    land: { canyons: 'Cracks', mountains: 'Mountains', craters: 'Craters' },
     fine: { nightLights: 'Glow in the ice' },
     colors: ['Deep ice', 'Bare ice', 'Snow'],
     light: 'Glow in the ice',
@@ -571,7 +578,7 @@ export const WORLD_WORDS: Record<
   crystal: {
     land: {
       rocks: 'Crystals',
-      canyons: 'Glowing rifts',
+      canyons: 'Glowing cracks',
       mountains: 'Mountains',
       nightLights: 'Inner glow',
     },
@@ -594,7 +601,7 @@ export const WORLD_WORDS: Record<
     light: 'Core',
   },
   gas: {
-    land: { canyons: 'Bands', rocks: 'Storm eyes', mountains: 'Turbulence' },
+    land: { canyons: 'Bands', rocks: 'Big storms', mountains: 'Swirls' },
     fine: {},
     colors: ['Dark bands', 'Middle bands', 'Bright bands'],
   },
