@@ -224,6 +224,13 @@ export interface FleetStatsUpdate {
   commander?: string;
   composition?: FleetShipEntry[];
 }
+/**
+ * What to change, or how to work that out from the latest version. A part of a larger value, such as
+ * one ship of a list, goes the second way. Otherwise two of them would each bring the rest as it was,
+ * and the second would undo the first.
+ */
+export type Update<T, Patch> = Patch | ((latest: T) => Patch);
+
 export interface GalaxySelectionStore {
   viewMode: ViewMode;
   selectedSystemId: string | null;
@@ -484,7 +491,7 @@ export interface GalaxyDataStore {
   updatePlanetStats: (
     systemId: string,
     planetId: string,
-    stats: PlanetStatsUpdate,
+    stats: Update<Planet, PlanetStatsUpdate>,
     contested?: boolean,
     seen?: StarSystem,
   ) => Refused;
@@ -507,7 +514,7 @@ export interface GalaxyDataStore {
   /** `seen` is the version this change was begun on, if someone else changed the same since. */
   updateFleetStats: (
     id: string,
-    updates: FleetStatsUpdate,
+    updates: Update<Fleet, FleetStatsUpdate>,
     contested?: boolean,
     seen?: Fleet,
   ) => Refused;

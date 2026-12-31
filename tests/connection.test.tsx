@@ -1300,6 +1300,514 @@ describe('while something is being saved', () => {
   });
 });
 
+/** The page of the datapad and the part of it where something is edited, if it has to be opened. */
+const PLACES: Array<[RegExp, page: string, part?: string]> = [
+  [/^(Climate|Terrain)$/, 'The world', 'The world'],
+  [/^Points of interest$/, 'The world', 'Points of interest'],
+  [/ count$|^Ships in total$/, 'Ships', 'Ships'],
+  [/^(Commander|Type)$/, 'Overview'],
+];
+const reveal = (label: string) => {
+  const [, tab, part] = PLACES.find(([name]) => name.test(label)) ?? [];
+  if (!tab) return;
+  fireEvent.click(screen.getByRole('tab', { name: tab }));
+  const closed = part
+    ? screen.queryByRole('button', { name: `Edit ${part}` })
+    : screen.queryByRole('button', { name: new RegExp(`^${label}: `) });
+  if (closed) fireEvent.click(closed);
+};
+
+/** Types into a field and leaves it. */
+const type = (label: string, value: string) => {
+  reveal(label);
+  const field = screen.getByLabelText<HTMLInputElement>(label, { selector: 'input, textarea' });
+  act(() => field.focus());
+  fireEvent.change(field, { target: { value } });
+  act(() => field.blur());
+};
+
+describe('several things typed into one item while it is being saved', () => {
+  const dawn = { kind: 'fleet', id: 'dawn' } as const;
+  const commander = () => act(() => void data().updateFleetStats('dawn', { commander: 'Mine' }));
+  const ship = (name: string, quantity: number, more = {}) => ({
+    ...{ catalogId: name, name, shipClass: 'Cruiser', modelType: null, quantity },
+    ...more,
+  });
+  const numbers = (list: unknown) => (list as Array<{ quantity: number }>).map((s) => s.quantity);
+  const openShips = async (look: MapLook, composition: unknown[]) => {
+    Object.assign(row()!, { composition });
+    await openMap(look);
+    await openPanel(dawn);
+    reveal('Ships in total');
+  };
+
+  it.each(['console', 'modern'] as const)('keeps every number of ships (%s)', async (look) => {
+    await openShips(look, [ship('Valor', 10), ship('Swift', 2), ship('Nova', 5)]);
+    commander();
+    const held = holdSave();
+    await save();
+    type('Valor count', '13');
+    type('Swift count', '7');
+    // Whoever thinks again means the last one.
+    type('Swift count', '8');
+    held.answer();
+    await wait(500);
+    expect(data().conflicts).toEqual([]);
+    expect(numbers(fleet()?.composition)).toEqual([13, 8, 5]);
+    // Each is a step of its own to take back.
+    act(undo);
+    expect(numbers(fleet()?.composition)).toEqual([13, 2, 5]);
+    type('Swift count', '8');
+    await save(500);
+    expect(data().pendingChanges).toEqual([]);
+    expect(numbers(row()?.composition)).toEqual([13, 8, 5]);
+  });
+
+  it('keeps them next to what someone else changed, and tells two of the same ship apart', async () => {
+    const twice = [
+      ship('Wasp', 2, { catalogId: 'red', isCustomEntry: true }),
+      ship('Wasp', 3, { catalogId: 'blue', isCustomEntry: true }),
+      ship('Valor', 9),
+    ];
+    await openShips('console', twice);
+    commander();
+    const held = holdSave();
+    await save();
+    held.arrive();
+    const [first, second] = screen.getAllByLabelText('Wasp count', { selector: 'input' });
+    for (const [field, value] of [
+      [second, '30'],
+      [first, '20'],
+    ] as const) {
+      act(() => field.focus());
+      fireEvent.change(field, { target: { value } });
+      act(() => field.blur());
+    }
+    type('Valor count', '90');
+    server.edit('custom_fleets', 'dawn', { name: 'Theirs' });
+    await wait(500);
+    held.answer();
+    await wait(500);
+    expect(numbers(fleet()?.composition)).toEqual([20, 30, 90]);
+    expect(page()).toContain('Someone else also changed');
+    await press('Keep mine');
+    await save(500);
+    expect(row()).toMatchObject({ name: 'Theirs', commander: 'Mine' });
+    expect(numbers(row()?.composition)).toEqual([20, 30, 90]);
+  });
+
+  it('keeps a number typed in the panel next to one from the builder', async () => {
+    await openShips('console', [ship('Valor', 10), ship('Swift', 2)]);
+    commander();
+    const held = holdSave();
+    await save();
+    type('Valor count', '13');
+    act(() => outfitFleet(fleet()!));
+    const { builder, setBuilder } = useGalaxyUIStore.getState();
+    if (builder?.kind !== 'fleet') throw new Error('No builder');
+    const composition = builder.draft.composition.map((s) =>
+      s.name === 'Swift' ? { ...s, quantity: 7 } : s,
+    );
+    act(() => setBuilder({ ...builder, draft: { ...builder.draft, composition } }));
+    act(() => finishBuilder());
+    held.answer();
+    await wait(500);
+    expect(numbers(fleet()?.composition)).toEqual([13, 7]);
+  });
+
+  it('keeps every tag, also when the panel was closed in between', async () => {
+    server.tables.custom_systems[0].planets = [
+      { id: 'vhal-1', name: 'Vhal', type: 'ice', faction: 'neutral', notable: ['Port'] },
+    ];
+    await openMap('console');
+    const vhal = { kind: 'system', id: 'vhal' } as const;
+    await openPanel(vhal);
+    act(() => void data().updatePlanetStats('vhal', 'vhal-1', { climate: 'Cold' }));
+    const held = holdSave();
+    await save();
+    type('Points of interest', 'Mine');
+    type('Climate', 'Wet');
+    act(() => choose(dawn, true));
+    await wait(1000);
+    act(() => choose(vhal, true));
+    await wait(1000);
+    type('Points of interest', 'Dock');
+    type('Climate', 'Windy');
+    held.answer();
+    await wait(500);
+    expect(data().conflicts).toEqual([]);
+    await save(500);
+    const [planet] = server.tables.custom_systems[0].planets as Array<Record<string, unknown>>;
+    expect(planet).toMatchObject({
+      notable: ['Port', 'Mine', 'Dock'],
+      climate: 'Cold, Wet, Windy',
+    });
+  });
+
+  it('keeps what was typed about every planet of a system', async () => {
+    const planet = (id: string) => ({ id, name: id, type: 'ice', faction: 'neutral' });
+    server.tables.custom_systems[0].planets = [planet('one'), planet('two')];
+    await openMap('console');
+    act(() => void data().renameCustomSystem('vhal', 'Pair'));
+    const held = holdSave();
+    await save();
+    for (const planetId of ['one', 'two']) {
+      act(() => choose({ kind: 'system', id: 'vhal', planetId }, true));
+      await wait(500);
+      type('Terrain', `${planetId} hills`);
+      type('Type', `${planetId} moon`);
+      act(() => choose(dawn, true));
+      await wait(1000);
+    }
+    held.answer();
+    await wait(500);
+    await save(500);
+    expect(server.tables.custom_systems[0]).toMatchObject({
+      name: 'Pair',
+      planets: [
+        { terrain: 'one hills', customType: 'one moon' },
+        { terrain: 'two hills', customType: 'two moon' },
+      ],
+    });
+  });
+
+  it('asks when they typed what was there before their save, and someone else a third number', async () => {
+    await openMap('console');
+    await wait(16_000);
+    await openPanel(dawn);
+    act(() => void data().updateFleetStats('dawn', { shipCount: 89, commander: 'Mine' }));
+    const held = holdSave();
+    await save();
+    held.arrive();
+    await wait(500);
+    type('Ships in total', '12');
+    server.edit('custom_fleets', 'dawn', { ship_count: 40, commander: 'Old' });
+    await wait(500);
+    held.lose();
+    await wait(6000);
+    expect(fleet()).toMatchObject({ shipCount: 12, commander: 'Mine' });
+    expect(page()).toMatch(/12 ships without a list in all instead of 40/);
+    await press('Keep mine');
+    await save(500);
+    expect(row()).toMatchObject({ ship_count: 12, commander: 'Mine' });
+  });
+
+  it('asks as well when they typed the old total and someone else listed the ships', async () => {
+    await openMap('console');
+    await wait(16_000);
+    await openPanel(dawn);
+    act(() => void data().updateFleetStats('dawn', { shipCount: 89 }));
+    const held = holdSave();
+    await save();
+    type('Ships in total', '12');
+    server.edit('custom_fleets', 'dawn', { composition: [ship('Valor', 8)], ship_count: 8 });
+    await wait(500);
+    held.lose();
+    await wait(6000);
+    expect(fleet()).toMatchObject({ shipCount: 12 });
+    expect(page()).toMatch(/Keeping yours replaces their ships.*12 ships without a list/);
+    await press('Keep mine');
+    await save(500);
+    expect(row()).toMatchObject({ ship_count: 12, composition: [] });
+  });
+
+  it('asks when their save and what someone else made of it are heard of together', async () => {
+    await openMap('console');
+    await wait(16_000);
+    await openPanel(dawn);
+    commander();
+    const held = holdSave();
+    await save();
+    held.lose();
+    await wait(100);
+    type('Commander', 'Typed');
+    // The first message shows at once, and those right after it all together.
+    server.edit('custom_fleets', 'dusk', { name: 'Other' });
+    held.arrive();
+    server.edit('custom_fleets', 'dawn', { commander: 'Theirs' });
+    await wait(500);
+    expect(fleet()?.commander).toBe('Typed');
+    expect(page()).toContain('Someone else also changed');
+    await press('Keep mine');
+    await save(500);
+    expect(row()?.commander).toBe('Typed');
+  });
+
+  it('shows the faction someone else gave a planet with its marker, whatever is asked', async () => {
+    await openMap('console');
+    await wait(16_000);
+    await openPanel({ kind: 'system', id: 'vhal' });
+    act(() => void data().updatePlanetStats('vhal', 'vhal-1', { climate: 'Cold' }));
+    const held = holdSave();
+    await save();
+    held.arrive();
+    type('Climate', 'Wet');
+    const [planet] = server.tables.custom_systems[0].planets as Array<Record<string, unknown>>;
+    server.edit('custom_systems', 'vhal', { planets: [{ ...planet, faction: 'sith_empire' }] });
+    await wait(500);
+    held.answer();
+    await wait(500);
+    expect(page()).toContain('Someone else also changed');
+    expect(system()?.faction).toBe(system()?.planets[0].faction);
+    await press('Keep mine');
+    await save(500);
+    const [stored] = server.tables.custom_systems[0].planets as Array<Record<string, unknown>>;
+    expect(stored).toMatchObject({ faction: 'sith_empire', climate: 'Cold, Wet' });
+  });
+
+  it('does the same about the year', async () => {
+    await openMap('console');
+    await wait(16_000);
+    act(() => void data().setCurrentYear(195));
+    const held = holdSave();
+    await save();
+    type('Year', '190');
+    expect(data().pendingChanges).toMatchObject([{ lock: 'saving' }]);
+    server.edit('app_settings', 'current_year', { value: 200 });
+    act(() => data().applyRemoteYear(200));
+    held.lose();
+    await wait(8000);
+    expect(data().currentYear).toBe(190);
+    expect(data().conflicts).toMatchObject([{ kind: 'timeline' }]);
+    await press('Keep mine');
+    await save(500);
+    expect(server.tables.app_settings[0].value).toBe(190);
+  });
+
+  it('puts it in the version to download if someone else deleted the fleet', async () => {
+    await openMap();
+    await wait(16_000);
+    const field = await openName();
+    commander();
+    const held = holdSave();
+    await save();
+    held.arrive();
+    await wait(500);
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: 'Long new name' } });
+    act(() => field.blur());
+    server.remove('custom_fleets', 'dawn');
+    await wait(500);
+    held.answer();
+    await wait(500);
+    expect(page()).toContain('Someone else deleted Dawn');
+    expect(data().conflicts[0].savedCopy).toMatchObject({
+      name: 'Long new name',
+      commander: 'Mine',
+    });
+  });
+});
+
+describe('a place on the map with more digits than the server gives back', () => {
+  // The server says 92.2783876719382 and -33.3333333333333.
+  const spot = { x: 92.27838767193818, z: -33.333333333333336 };
+  const drag = (kind: 'system' | 'fleet', id: string, to = spot, from = { x: 1, z: 1 }) =>
+    act(() => void commitMarkerMove(kind, id, to, from));
+  const asked = () => /Someone else|clashes with/.test(page()) || data().conflicts.length > 0;
+
+  it.each([
+    ['fleet', 'dawn'],
+    ['system', 'vhal'],
+  ] as const)('blames nobody for moving a %s when the answer gets lost', async (kind, id) => {
+    await openMap();
+    await wait(16_000);
+    drag(kind, id);
+    const held = holdSave();
+    await save();
+    held.arrive();
+    held.lose();
+    await wait(8000);
+    expect(asked()).toBe(false);
+    expect(data().pendingChanges).toEqual([]);
+  });
+
+  it('nor for placing a new one that arrives after the page gave up', async () => {
+    await openMap();
+    await wait(16_000);
+    const position = fleet()!.position.clone().set(spot.x, 0, spot.z);
+    act(() => void data().addCustomFleet({ ...fleet()!, id: 'new', name: 'New', position }));
+    const held = holdSave();
+    await save();
+    held.lose();
+    await wait(8000);
+    expect(page()).toContain('may have been saved already');
+    held.arrive();
+    await wait(1000);
+    expect(asked()).toBe(false);
+    expect(data().pendingChanges).toEqual([]);
+    expect(server.tables.custom_fleets.filter((f) => f.id === 'new')).toHaveLength(1);
+  });
+
+  it('nor for picking a marker up while its last move is being saved', async () => {
+    await openMap();
+    await wait(16_000);
+    drag('fleet', 'dawn');
+    const held = holdSave();
+    await save();
+    const { x, z } = fleet()!.position;
+    held.answer();
+    await wait(500);
+    drag('fleet', 'dawn', { x: 5, z: 5 }, { x, z });
+    expect(asked()).toBe(false);
+    await save(500);
+    expect(row()).toMatchObject({ position_x: 5, position_z: 5 });
+  });
+
+  it('still counts the smallest move', async () => {
+    Object.assign(row()!, { position_x: spot.x, position_z: spot.z });
+    await openMap();
+    const from = { x: fleet()!.position.x, z: fleet()!.position.z };
+    drag('fleet', 'dawn', { x: from.x + 1e-9, z: from.z }, from);
+    expect(data().pendingChanges).toMatchObject([{ id: 'dawn', fields: ['position'] }]);
+    await save(500);
+    expect(row()?.position_x).not.toBe(spot.x);
+    expect(row()?.position_x).toBeCloseTo(spot.x + 1e-9, 12);
+  });
+
+  it('leaves the stored place alone when something else is saved', async () => {
+    Object.assign(row()!, { position_x: spot.x, position_z: spot.z });
+    await openMap();
+    act(() => void data().updateFleetStats('dawn', { commander: 'Mine' }));
+    server.edit('custom_fleets', 'dawn', { name: 'Theirs' });
+    await wait(500);
+    await press('Keep mine');
+    await save(500);
+    expect(row()).toMatchObject({
+      ...{ commander: 'Mine', name: 'Theirs' },
+      ...{ position_x: spot.x, position_z: spot.z },
+    });
+  });
+});
+
+describe('when it cannot be found out who is saving', () => {
+  const LOOKUPS: Array<[string, () => Promise<Response>]> = [
+    ['gets no answer', () => new Promise(() => {})],
+    ['fails', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['is refused', async () => new Response('{"msg":"no"}', { status: 403 })],
+  ];
+  const lookup = (how: () => Promise<Response>, ms = 0) => {
+    const ask = global.fetch;
+    vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+      if (!String(args[0]).endsWith('/auth/v1/user')) return ask(...args);
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      return how();
+    });
+    return () => void vi.stubGlobal('fetch', ask);
+  };
+
+  it.each(
+    LOOKUPS.flatMap(([says, how]) => [
+      { says, how, work: 'a change' },
+      { says, how, work: 'a deletion' },
+    ]),
+  )('asks about $work that someone else outran when that $says', async ({ how, work }) => {
+    await openMap();
+    await wait(16_000);
+    act(() => {
+      if (work === 'a deletion') remove({ kind: 'fleet', fleet: fleet()! });
+      else void data().updateFleetStats('dawn', { commander: 'Mine' });
+      void data().updateFleetStats('dusk', { commander: 'Mine' });
+    });
+    const restore = lookup(how, 1000);
+    await save(500);
+    server.edit('custom_fleets', 'dawn', { name: 'Theirs' });
+    await wait(10_000);
+    restore();
+    expect(data().pendingChanges.map(({ lock }) => lock)).toEqual([undefined, undefined]);
+    expect(data().conflicts).toMatchObject([{ id: 'dawn' }]);
+    await save(500);
+    expect(row()).toMatchObject({ name: 'Theirs', commander: 'Old' });
+    await press(work === 'a deletion' ? 'Bring theirs back' : 'Keep mine');
+    await save(500);
+    expect(data().pendingChanges).toEqual([]);
+    expect(row()).toMatchObject({
+      name: 'Theirs',
+      commander: work === 'a deletion' ? 'Old' : 'Mine',
+    });
+    expect(row('dusk')?.commander).toBe('Mine');
+  });
+
+  it.each(LOOKUPS)('says so and saves on the next try when it %s', async (_, how) => {
+    await openMap();
+    act(() => void data().updateFleetStats('dawn', { commander: 'Mine' }));
+    const restore = lookup(how);
+    await save(9000);
+    restore();
+    expect(page()).toContain('Could not confirm that you are signed in');
+    await press('Try again');
+    await wait(500);
+    expect(data().pendingChanges).toEqual([]);
+    expect(row()?.commander).toBe('Mine');
+  });
+});
+
+describe('coming back to the map while one read gets no answer', () => {
+  const TABLES = ['custom_systems', 'custom_fleets', 'custom_factions', 'app_settings'];
+  /** Stops the next `times` whole reads of this table. */
+  const stall = (table: string, times = Infinity) => {
+    server.intercept = (request, answer) =>
+      request.table === table && request.method === 'GET' && times-- > 0
+        ? new Promise(() => {})
+        : answer();
+  };
+  const comeBack = async (table: string, times?: number) => {
+    await openMap();
+    await wait(16_000);
+    act(() => void data().updateFleetStats('dusk', { commander: 'Mine' }));
+    await visit('/');
+    stall(table, times);
+    await visit('/map');
+  };
+
+  it.each(TABLES)('offers to try again and keeps the work (%s)', async (table) => {
+    await comeBack(table);
+    await wait(31_000);
+    expect(data().isLoading).toBe(false);
+    expect(page()).toMatch(/Try again/);
+    expect(data().pendingChanges).toMatchObject([{ id: 'dusk' }]);
+    server.intercept = null;
+    await press('Try again');
+    await wait(500);
+    expect(data()).toMatchObject({ isLoading: false, loadError: null });
+    await press('Save');
+    await wait(500);
+    expect(row('dusk')?.commander).toBe('Mine');
+    expect(data().pendingChanges).toEqual([]);
+  });
+
+  it('comes back by itself as well, and finds out about a save without an answer', async () => {
+    await openMap();
+    await wait(16_000);
+    act(() => void data().updateFleetStats('dawn', { commander: 'Mine' }));
+    const held = holdSave();
+    await save();
+    held.lose();
+    await wait(300);
+    await visit('/');
+    stall('custom_systems', 1);
+    await visit('/map');
+    await wait(60_000);
+    expect(data()).toMatchObject({ isLoading: false, loadError: null });
+    expect(data().pendingChanges).toMatchObject([{ id: 'dawn' }]);
+    expect(data().pendingChanges[0].lock).toBeUndefined();
+    await save(500);
+    expect(row()?.commander).toBe('Mine');
+  });
+
+  it('lets a slow map take its time', async () => {
+    await openMap();
+    await wait(16_000);
+    await visit('/');
+    server.intercept = (request, answer) =>
+      request.table === 'custom_systems'
+        ? new Promise((resolve) => setTimeout(() => resolve(answer()), 25_000))
+        : answer();
+    await visit('/map');
+    await wait(26_000);
+    expect(data()).toMatchObject({ isLoading: false, loadError: null });
+  });
+});
+
 describe('a page that is out of date', () => {
   const outdated = () => {
     server.intercept = (request, answer) =>

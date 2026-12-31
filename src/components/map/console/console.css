@@ -575,7 +575,12 @@
   display: grid;
   align-content: start;
   gap: 8px;
-  width: 104px;
+  flex: none;
+  width: 108px;
+}
+
+.con-side > .con-key {
+  white-space: normal;
 }
 
 .con-note {

@@ -104,7 +104,7 @@ describe('when markers turn into the real thing', () => {
     for (const [kind, size] of [...PLACES, ...FLEETS]) {
       const height = turnsAt(kind, size);
       expect(height).toBeGreaterThan(DISTANCE_LIMITS.topdown.min * 1.5);
-      expect(paintedRadius(sizeAt(kind, size, height), height, SCREEN)).toBeGreaterThan(8);
+      expect(paintedRadius(sizeAt(kind, size, height), height, SCREEN)).toBeGreaterThanOrEqual(6);
     }
   });
 

@@ -45,10 +45,9 @@ export function Tooltips() {
       tip.showPopover?.();
       const box = control.getBoundingClientRect();
       const [w, h] = [tip.offsetWidth, tip.offsetHeight];
-      const beside = control.closest('[data-tips="right"]') !== null;
       const above = box.top - GAP - h;
-      const x = beside ? box.right + GAP : box.left + (box.width - w) / 2;
-      const y = beside ? box.top + (box.height - h) / 2 : above < EDGE ? box.bottom + GAP : above;
+      const x = box.left + (box.width - w) / 2;
+      const y = above < EDGE ? box.bottom + GAP : above;
       tip.style.left = `${Math.min(window.innerWidth - w - EDGE, Math.max(EDGE, x))}px`;
       tip.style.top = `${y}px`;
       tip.dataset.open = '';

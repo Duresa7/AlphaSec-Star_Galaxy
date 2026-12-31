@@ -6,6 +6,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { Pencil } from 'lucide-react';
 import { useDraft, type Commit } from '../core/useDraft';
 import './inline.css';
 
@@ -85,6 +86,7 @@ function InlineEdit({
         onClick={() => setEditing(true)}
       >
         {draft.value || placeholder}
+        <Pencil className="in-pencil" aria-hidden="true" />
       </button>
     );
   }

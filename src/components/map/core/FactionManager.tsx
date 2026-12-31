@@ -260,7 +260,7 @@ function FactionForm({
                     ? ` ${count(affected.planets, 'planet')} and ${count(affected.fleets, 'fleet')} pass to Neutral.`
                     : ''
                 }`
-              : 'Everyone sees this right away, without waiting for Save.'}
+              : 'Everyone sees this right away.'}
           </span>
           <button
             type="button"
@@ -315,7 +315,6 @@ function FactionForm({
           )}
         </div>
       )}
-      {builtin && <p className="p-hint">Built-in factions cannot be deleted.</p>}
     </div>
   );
 }

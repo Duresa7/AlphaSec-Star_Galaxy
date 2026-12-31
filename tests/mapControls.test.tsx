@@ -270,7 +270,7 @@ describe('Modern', () => {
     const words = within(bar())
       .getAllByRole('button')
       .map((b) => b.textContent?.trim());
-    expect(words.slice(1)).toEqual(['Filters', 'Year', 'Add', 'Menu']);
+    expect(words.slice(1)).toEqual(['Filters', 'Factions', 'Year', 'Add', 'Menu']);
   });
 
   it('offers a visitor only what they can use, and still tells them the year', () => {

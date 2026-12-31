@@ -57,15 +57,14 @@ const spot = (key: string, left: number, top: number, right: number, bottom: num
 const SCREEN = { width: 1000, height: 800 };
 
 describe('the list of ships', () => {
-  it('knows which of them fly in the picture, and says why the others do not', () => {
+  it('knows which of them fly in the picture', () => {
     const [lead, terminus, fury] = rosterOf(FLEET);
-    expect(lead).toMatchObject({ type: 'sith', leads: true, absent: null });
-    expect(terminus).toMatchObject({ type: 'terminus', leads: false, absent: null });
-    expect(fury).toMatchObject({ type: null, still: null, absent: 'Has no 3D model to show' });
+    expect(lead).toMatchObject({ type: 'sith', leads: true });
+    expect(terminus).toMatchObject({ type: 'terminus', leads: false });
+    expect(fury).toMatchObject({ type: null, still: null });
     const crowd = rosterOf({ ...FLEET, composition: shipCatalog.map((s) => of(s.modelType, 9)) });
-    const absent = crowd.filter((e) => !e.type);
-    expect(absent.length).toBeGreaterThan(0);
-    expect(absent.every((e) => e.absent === 'Not among the 6 ships shown')).toBe(true);
+    expect(crowd.some((e) => e.type)).toBe(true);
+    expect(crowd.some((e) => !e.type)).toBe(true);
   });
 
   it('has one lead ship, also when a ship is listed twice, is unknown or was never counted', () => {
@@ -240,10 +239,10 @@ describe.each(Object.entries(looks))('a fleet up close in %s', (_, Look) => {
     expect(button(/^140 Terminus/).hasAttribute('data-lit')).toBe(true);
   });
 
-  it('says so for a ship that is not in the picture, and does not offer to point it out', () => {
+  it('does not offer to point out a ship that is not in the picture', () => {
     show(Look);
     openList();
-    expect(screen.getByText('Has no 3D model to show')).toBeTruthy();
+    expect(screen.getByText('Fury Interceptors')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Fury Interceptors/ })).toBeNull();
     expect(document.querySelector('.up-class')).toBeTruthy();
   });

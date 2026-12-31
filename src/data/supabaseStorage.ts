@@ -1,5 +1,6 @@
 import { MapConflictError, UnreadableListError } from './mapConflict';
 import { equalJSON } from '@/utils/equalJSON';
+import { asStored } from '@/utils/asStored';
 import { shipTotal } from '@/utils/fleetComposition';
 import { starSystems } from './galaxyData';
 import * as THREE from 'three';
@@ -236,7 +237,7 @@ export function dbToSystem(row: DbSystem): StarSystem {
   return {
     id: row.id,
     name: row.name,
-    position: new THREE.Vector3(row.position_x, row.position_y, row.position_z),
+    position: asStored(new THREE.Vector3(row.position_x, row.position_y, row.position_z)),
     stored: { createdBy: row.created_by, updatedAt: row.updated_at, planets: row.planets },
     faction: planets[0]?.faction || 'neutral',
     starType: base?.starType ?? 'white',
@@ -270,7 +271,7 @@ export function dbToFleet(row: DbFleet): Fleet {
   return {
     id: row.id,
     name: row.name,
-    position: new THREE.Vector3(row.position_x, row.position_y, row.position_z),
+    position: asStored(new THREE.Vector3(row.position_x, row.position_y, row.position_z)),
     faction: row.faction,
     stored: {
       createdBy: row.created_by,
@@ -432,13 +433,17 @@ const PAGE = 1000;
  * Every row of a table, page by page. A page starts after the last ID of the one before, so rows
  * that come or go in the meantime shift nothing. It is all of them or an error, never a part.
  */
-async function loadAll<T extends { id: string }>(table: MapTable, columns = '*'): Promise<T[]> {
+async function loadAll<T extends { id: string }>(
+  table: MapTable,
+  { columns = '*', signal }: { columns?: string; signal?: AbortSignal } = {},
+): Promise<T[]> {
   const rows = new Map<string, T>();
   let last: string | undefined;
   let left = 0;
   for (;;) {
     let query = supabase.from(table).select(columns, { count: 'exact' });
     if (last !== undefined) query = query.gt('id', last);
+    if (signal) query = query.abortSignal(signal);
     const { data, error, count } = await query.order('id').limit(PAGE).returns<T[]>();
     if (error) throw error;
     for (const row of data) {
@@ -458,7 +463,9 @@ const tableOf = (kind: 'system' | 'fleet') =>
 
 /** The version of every planet or fleet, which is a small part of what they weigh themselves. */
 export async function loadVersions(kind: 'system' | 'fleet') {
-  const rows = await loadAll<{ id: string; updated_at: string }>(tableOf(kind), 'id, updated_at');
+  const rows = await loadAll<{ id: string; updated_at: string }>(tableOf(kind), {
+    columns: 'id, updated_at',
+  });
   return new Map(rows.map((row) => [row.id, row.updated_at]));
 }
 
@@ -484,9 +491,9 @@ export async function loadMapRows(kind: 'system' | 'fleet', ids: string[]) {
   return items;
 }
 
-export async function loadCustomSystems(): Promise<StarSystem[]> {
+export async function loadCustomSystems(signal?: AbortSignal): Promise<StarSystem[]> {
   if (!supabaseConfigured) return [];
-  return (await loadAll<DbSystem>('custom_systems')).map(dbToSystem);
+  return (await loadAll<DbSystem>('custom_systems', { signal })).map(dbToSystem);
 }
 
 // Preserve unrecognised legacy JSON and avoid rewriting defaults introduced by
@@ -594,9 +601,9 @@ export async function deleteCustomSystem(id: string, updatedAt: string | undefin
   );
 }
 
-export async function loadCustomFleets(): Promise<Fleet[]> {
+export async function loadCustomFleets(signal?: AbortSignal): Promise<Fleet[]> {
   if (!supabaseConfigured) return [];
-  return (await loadAll<DbFleet>('custom_fleets')).map(dbToFleet);
+  return (await loadAll<DbFleet>('custom_fleets', { signal })).map(dbToFleet);
 }
 
 export async function insertCustomFleet(fleet: Fleet, userId: string) {
@@ -902,9 +909,9 @@ function factionError(error: { code?: string; message: string }) {
   return missing && /\bicon\b/.test(error.message) ? new IconsNotStoredError(error.message) : error;
 }
 
-export async function loadFactions(): Promise<FactionConfig[]> {
+export async function loadFactions(signal?: AbortSignal): Promise<FactionConfig[]> {
   if (!supabaseConfigured) return [];
-  const factions = (await loadAll<DbFaction>('custom_factions')).map(dbToFactionConfig);
+  const factions = (await loadAll<DbFaction>('custom_factions', { signal })).map(dbToFactionConfig);
   return factions.sort((a, b) => a.sortOrder - b.sortOrder);
 }
 

@@ -171,13 +171,6 @@
   color: var(--p-muted);
 }
 
-.b-ships p {
-  grid-column: 2 / -1;
-  font-size: 13.5px;
-  line-height: 1.4;
-  color: var(--p-muted);
-}
-
 .p-ship-preview {
   display: grid;
   place-items: center;
@@ -247,9 +240,6 @@
   .b-caption {
     inset: auto 12px 8px;
     font-size: 13px;
-  }
-  .b-caption > span:first-child {
-    display: none;
   }
   .b-side > header {
     padding: 14px 10px 8px 16px;

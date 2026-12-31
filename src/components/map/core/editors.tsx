@@ -9,9 +9,10 @@ import {
   addCatalogShip,
   addOrIncrementCustomShipEntry,
   clampCustomShipQuantity,
+  countShip,
   CUSTOM_SHIP_QUANTITY_MAX,
   CUSTOM_SHIP_QUANTITY_MIN,
-  replaceShip,
+  type ShipsChange,
 } from '@/utils/fleetComposition';
 import { largestShare, SMALLEST_SHARE } from '@/utils/factionControl';
 import { capitalizeFirst } from '@/utils/format';
@@ -33,12 +34,13 @@ import {
   Stepper,
   TextArea,
   TextField,
+  type ListChange,
 } from './fields';
 import { passFocus } from './focus';
 import { useHolders } from './hooks';
 import type { Commit } from './useDraft';
 import type { Resolved } from './selection';
-import { count, splitList, unknownFaction, writtenRecord } from './text';
+import { count, saysClass, splitList, unknownFaction, writtenRecord } from './text';
 
 /* What a planet, system or fleet shows and how it is edited. Each look arranges these its own way. */
 
@@ -132,13 +134,13 @@ function ControllerSelect({
           </Marked>
         )}
       </Field>
-      <p className="p-hint">
-        {own === undefined
-          ? `${name} holds no share. It keeps the planet until you pick someone else.`
-          : own < most
-            ? `${name} holds less than another. The next change to a share gives the planet to whoever holds the most.`
-            : 'Whoever holds the most controls the planet. A tie changes nothing.'}
-      </p>
+      {(own === undefined || own < most) && (
+        <p className="p-hint">
+          {own === undefined
+            ? `${name} holds no share. It keeps the planet until you pick someone else.`
+            : `${name} holds less than another. The next change to a share gives the planet to whoever holds the most.`}
+        </p>
+      )}
     </>
   );
 }
@@ -202,7 +204,12 @@ export function ControlEditor({ planet }: { planet: Planet }) {
 
 /* ── Planets ─────────────────────────────────────────────── */
 
-const text = (items: string[]) => items.join(', ') || null;
+/** The same change to a list that is kept as one line of text. */
+const inText = (change: ListChange, text?: string) => change(splitList(text)).join(', ') || null;
+const inList = (change: ListChange, list: string[] = []) => {
+  const next = change(list);
+  return next.length ? next : null;
+};
 
 export function PlanetNameFields({ planet, system }: { planet: Planet; system: StarSystem }) {
   return (
@@ -236,26 +243,36 @@ export function PlanetWorldFields({ planet }: { planet: Planet }) {
         label="Climate"
         items={splitList(planet.climate)}
         placeholder="Such as temperate"
-        onChange={(v, contested) => editPlanet(planet, { climate: text(v) }, contested)}
+        onChange={(change, contested) =>
+          editPlanet(planet, (p) => ({ climate: inText(change, p.climate) }), contested)
+        }
       />
       <ListField
         label="Terrain"
         items={splitList(planet.terrain)}
         placeholder="Such as forests"
-        onChange={(v, contested) => editPlanet(planet, { terrain: text(v) }, contested)}
+        onChange={(change, contested) =>
+          editPlanet(planet, (p) => ({ terrain: inText(change, p.terrain) }), contested)
+        }
       />
       <ListField
         label="Inhabitants"
         items={splitList(planet.nativeInhabitants)}
         placeholder="Who lives here"
-        onChange={(v, contested) => editPlanet(planet, { nativeInhabitants: text(v) }, contested)}
+        onChange={(change, contested) =>
+          editPlanet(
+            planet,
+            (p) => ({ nativeInhabitants: inText(change, p.nativeInhabitants) }),
+            contested,
+          )
+        }
       />
       <ListField
         label="Hyperlanes"
         items={planet.hyperlanes ?? []}
         placeholder="Routes that pass by"
-        onChange={(v, contested) =>
-          editPlanet(planet, { hyperlanes: v.length ? v : null }, contested)
+        onChange={(change, contested) =>
+          editPlanet(planet, (p) => ({ hyperlanes: inList(change, p.hyperlanes) }), contested)
         }
       />
     </>
@@ -268,7 +285,9 @@ export function NotablePlacesField({ planet }: { planet: Planet }) {
       label="Points of interest"
       items={planet.notable ?? []}
       placeholder="Such as a city or ruin"
-      onChange={(v, contested) => editPlanet(planet, { notable: v.length ? v : null }, contested)}
+      onChange={(change, contested) =>
+        editPlanet(planet, (p) => ({ notable: inList(change, p.notable) }), contested)
+      }
     />
   );
 }
@@ -322,9 +341,7 @@ export function LookEditor({ planet, system }: { planet: Planet; system: StarSys
   return (
     <div className="p-look">
       {hasPlanetModel(planet.id) ? (
-        <p className="p-hint">
-          This planet uses its own 3D model, so its surface cannot be restyled.
-        </p>
+        <p className="p-hint">This planet has its own 3D model.</p>
       ) : (
         <>
           <PresetPicker
@@ -458,7 +475,9 @@ export function FleetShipsFields({ fleet }: { fleet: Fleet }) {
             <Stepper
               label="Ships in total"
               value={fleet.shipCount}
-              onChange={(shipCount, contested) => editFleet(fleet, { shipCount }, contested)}
+              onChange={(shipCount, contested) =>
+                editFleet(fleet, { shipCount, composition: undefined }, contested)
+              }
             />
           </div>
           <UnlistedShips total={fleet.shipCount} />
@@ -466,7 +485,9 @@ export function FleetShipsFields({ fleet }: { fleet: Fleet }) {
       )}
       <ShipsEditor
         entries={entries}
-        onChange={(composition, contested) => editFleet(fleet, { composition }, contested)}
+        onChange={(change, contested) =>
+          editFleet(fleet, (f) => ({ composition: change(f.composition ?? []) }), contested)
+        }
       />
       <button type="button" className="p-button" onClick={() => outfitFleet(fleet)}>
         Open fleet builder
@@ -478,12 +499,12 @@ export function FleetShipsFields({ fleet }: { fleet: Fleet }) {
 /** An older fleet can have a total without saying which ships. The first one listed replaces it. */
 export function UnlistedShips({ total }: { total: number }) {
   if (!total) return null;
-  return (
-    <p className="p-hint">
-      {count(total, 'ship')} in total, with no list of which. Listing ships here replaces that
-      total.
-    </p>
-  );
+  return <p className="p-hint">Adding ships here replaces the total of {count(total, 'ship')}.</p>;
+}
+
+/** What kind of ship it is, unless its name says so already. */
+function ShipClass({ of: ship }: { of: FleetShipEntry }) {
+  return saysClass(nameOfShip(ship), ship.shipClass) ? null : <small>{ship.shipClass}</small>;
 }
 
 const nameOfShip = ({ name, catalogId }: FleetShipEntry) =>
@@ -513,7 +534,7 @@ export function ShipList({ fleet }: { fleet: Fleet }) {
         <li key={keys[i]}>
           <span>
             {nameOfShip(entry)}
-            <small>{entry.shipClass}</small>
+            <ShipClass of={entry} />
           </span>
           <b>
             {Number.isFinite(entry.quantity) ? entry.quantity.toLocaleString('en-US') : 'Unknown'}
@@ -531,11 +552,7 @@ export function ShipRows({
 }: {
   entries: FleetShipEntry[];
   /** Null takes the ship out of the fleet. */
-  onChange: (
-    entry: FleetShipEntry,
-    next: FleetShipEntry | null,
-    contested?: boolean,
-  ) => Refused | void;
+  onChange: (ship: FleetShipEntry, quantity: number | null, contested?: boolean) => Refused | void;
 }) {
   const keys = shipKeys(entries);
   const list = useRef<HTMLUListElement>(null);
@@ -556,13 +573,13 @@ export function ShipRows({
         <li key={keys[i]} data-spot={entry.modelType ?? undefined}>
           <span>
             {nameOfShip(entry)}
-            <small>{entry.shipClass}</small>
+            <ShipClass of={entry} />
           </span>
           <Stepper
             label={`${nameOfShip(entry)} count`}
             value={entry.quantity}
             min={1}
-            onChange={(quantity, contested) => onChange(entry, { ...entry, quantity }, contested)}
+            onChange={(quantity, contested) => onChange(entry, quantity, contested)}
           />
           <IconButton label={`Remove ${nameOfShip(entry)}`} onClick={() => remove(entry, i)}>
             <X aria-hidden="true" />
@@ -573,7 +590,7 @@ export function ShipRows({
   );
 }
 
-export function OwnShipForm({ onAdd }: { onAdd: (add: AddShip) => Refused | void }) {
+export function OwnShipForm({ onAdd }: { onAdd: (add: ShipsChange) => Refused | void }) {
   const [name, setName] = useState('');
   const [shipClass, setShipClass] = useState<string>(CUSTOM_SHIP_CLASSES[0]);
   const [quantity, setQuantity] = useState(CUSTOM_SHIP_QUANTITY_MIN);
@@ -629,14 +646,12 @@ export function OwnShipForm({ onAdd }: { onAdd: (add: AddShip) => Refused | void
   );
 }
 
-type AddShip = (entries: FleetShipEntry[]) => FleetShipEntry[];
-
 export function ShipsEditor({
   entries,
   onChange,
 }: {
   entries: FleetShipEntry[];
-  onChange: Commit<FleetShipEntry[]>;
+  onChange: Commit<ShipsChange>;
 }) {
   const [adding, setAdding] = useState(false);
   return (
@@ -644,8 +659,8 @@ export function ShipsEditor({
       {entries.length > 0 && (
         <ShipRows
           entries={entries}
-          onChange={(entry, next, contested) =>
-            onChange(replaceShip(entries, entry, next), contested)
+          onChange={(ship, quantity, contested) =>
+            onChange(countShip(entries, ship, quantity), contested)
           }
         />
       )}
@@ -657,7 +672,7 @@ export function ShipsEditor({
               key={ship.id}
               type="button"
               className="p-pill"
-              onClick={() => onChange(addCatalogShip(entries, ship))}
+              onClick={() => onChange((ships) => addCatalogShip(ships, ship))}
             >
               <Plus aria-hidden="true" />
               {ship.name}
@@ -676,7 +691,7 @@ export function ShipsEditor({
       {adding && (
         <OwnShipForm
           onAdd={(add) => {
-            const refused = onChange(add(entries));
+            const refused = onChange(add);
             if (!refused) setAdding(false);
             return refused;
           }}

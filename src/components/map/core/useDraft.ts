@@ -5,7 +5,8 @@ import { handOverLater } from '@/store/mapLocks';
 /**
  * Hands over what was typed. `contested` says that someone else changed the value while it was
  * being typed over, so that the change is not made behind their back. While the same planet or fleet
- * is being saved this is refused, and the text stays in its field until that is done.
+ * is being saved this is refused, and the text stays in its field until that is done. Several fields
+ * can wait like that, so one that holds part of a larger value hands over what to do to that value.
  */
 export type Commit<T> = (next: T, contested?: boolean) => Refused | void;
 

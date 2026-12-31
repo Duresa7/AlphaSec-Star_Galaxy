@@ -4,7 +4,7 @@ import { useFactionStore } from '@/store/factionStore';
 import { TOPDOWN_MARKER_MAX_SIZE, TOPDOWN_MARKER_MIN_SIZE } from '@/config/topDownMarkerConfig';
 import { FactionIcon } from './FactionIcon';
 import { useFaction } from './hooks';
-import { unknownFaction } from './text';
+import { splitList, unknownFaction } from './text';
 import { useDraft, useHandOver, type Commit } from './useDraft';
 
 /* Small controls both looks and both builders use. They carry no layout of their own. */
@@ -247,6 +247,17 @@ export function Stepper({
   );
 }
 
+/** Something done to a list, whatever is in it by then. */
+export type ListChange = (items: string[]) => string[];
+
+/** Takes out one item, which is mostly still where it was. */
+const without =
+  (item: string, at: number): ListChange =>
+  (items) => {
+    const spot = items[at] === item ? at : items.indexOf(item);
+    return items.filter((_, i) => i !== spot);
+  };
+
 /** A list you add to with Enter, in place of typing everything into one comma-separated line. */
 export function ListField({
   label,
@@ -256,16 +267,15 @@ export function ListField({
 }: {
   label: string;
   items: string[];
-  onChange: Commit<string[]>;
+  onChange: Commit<ListChange>;
   placeholder: string;
 }) {
   const [draft, setDraft] = useState('');
   const { now: add, wait } = useHandOver((changed) => {
-    const next = draft
-      .split(',')
-      .map((t) => t.trim())
-      .filter((t) => t && !items.includes(t));
-    const refused = next.length > 0 && onChange([...items, ...next], changed);
+    const typed = splitList(draft);
+    const missing = (list: string[]) => typed.filter((t) => !list.includes(t));
+    const refused =
+      missing(items).length > 0 && onChange((list) => [...list, ...missing(list)], changed);
     if (refused) return refused;
     setDraft('');
   });
@@ -279,7 +289,7 @@ export function ListField({
               <button
                 type="button"
                 aria-label={`Remove ${item}`}
-                onClick={() => onChange(items.filter((_, i) => i !== at))}
+                onClick={() => onChange(without(item, at))}
               >
                 <X aria-hidden="true" />
               </button>
@@ -299,7 +309,8 @@ export function ListField({
                 e.preventDefault();
                 add();
               }
-              if (e.key === 'Backspace' && !draft && items.length) onChange(items.slice(0, -1));
+              if (e.key !== 'Backspace' || draft || !items.length) return;
+              onChange(without(items[items.length - 1], items.length - 1));
             }}
           />
         </div>

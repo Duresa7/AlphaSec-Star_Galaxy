@@ -83,7 +83,7 @@ import {
   zoomOut,
 } from '../core/selection';
 import { clamp } from '@/utils/math';
-import { count } from '../core/text';
+import { holdings } from '../core/text';
 import { Tour, type TourStep } from '../core/Tour';
 import { useMapHandlers } from '../scene/handlers';
 import { Datapad } from '../datapad/Datapad';
@@ -126,28 +126,28 @@ const LIP = 24;
 
 const TOUR: TourStep[] = [
   {
-    title: 'Take the helm',
-    body: 'Drag to steer across the galaxy and scroll to zoom. Everything else is worked from the desk below.',
+    title: 'The map',
+    body: 'Drag to move, scroll to zoom. Click a planet or fleet to see it.',
   },
   {
     target: '[data-tour="stations"]',
-    title: 'Stations',
-    body: 'Each key puts a different station on the main screen: finding places, factions, what is shown, and the menu.',
+    title: 'Buttons',
+    body: 'Pick what you want to do here.',
   },
   {
     target: '[data-tour="screen"]',
-    title: 'Main screen',
-    body: 'Whatever station you choose appears here. Click a planet or fleet, here or on the map, to fly to it.',
+    title: 'Screen',
+    body: 'What you picked shows up here.',
   },
   {
     target: '[data-tour="helm"]',
-    title: 'Helm',
+    title: 'Zoom',
     body: 'Zoom in and out, or see the whole galaxy.',
   },
   {
     target: '[data-tour="fold"]',
-    title: 'Fold it away',
-    body: 'Lowers the desk for a full view of the galaxy. The same key brings it back, and this device remembers how you left it.',
+    title: 'Fold away',
+    body: 'Hides the desk. Press it again to bring it back.',
   },
 ];
 
@@ -599,7 +599,7 @@ function PlacingPlate({ placement, onCancel }: { placement: Placement; onCancel:
     <>
       <p role="status">
         <b>Position {placedName(placement)}</b>
-        <small>Drag the map until the crosshair is where you want it.</small>
+        <small>Drag the map to aim the crosshair.</small>
       </p>
       <button
         type="button"
@@ -683,7 +683,6 @@ function Navigate({ onPick }: { onPick: () => void }) {
   const setQuery = useGalaxyUIStore((s) => s.setSearchQuery);
   const systems = useGalaxyDataStore((s) => s.systems);
   const fleets = useGalaxyDataStore((s) => s.fleets);
-  const { isAdmin: admin } = useRole();
   const searching = query.trim().length > 1;
   const hits = useMemo(() => {
     if (searching) return findPlaces(query, systems, fleets);
@@ -711,15 +710,7 @@ function Navigate({ onPick }: { onPick: () => void }) {
             placeholder="Planet, system or fleet"
           />
         </div>
-        <p>
-          {searching
-            ? `${count(hits.length, 'match', 'matches')} for “${query.trim()}”`
-            : hits.length
-              ? 'Capitals and the largest fleets are listed until you type.'
-              : admin
-                ? 'The galaxy is empty. Use the Build key to add the first planet or fleet.'
-                : 'Nothing has been charted yet.'}
-        </p>
+        {hits.length === 0 && <p>{searching ? 'Nothing found.' : 'Nothing on the map yet.'}</p>}
       </div>
       <Command.List className="con-hits">
         {hits.map((hit) => (
@@ -761,7 +752,6 @@ function Factions({
       <Columns className="con-manage">
         <Column>
           <PanelHeading focusKey="manage">Manage factions</PanelHeading>
-          <p>Edit a name or colour, add a faction, or delete one you made.</p>
           <button type="button" className="con-key" onClick={() => onManage(false)}>
             <ArrowLeft aria-hidden="true" />
             Done
@@ -792,11 +782,7 @@ function Factions({
                 <FactionIcon faction={f} />
                 <span>
                   {f.label}
-                  <small>
-                    {f.planets + f.fleets
-                      ? `${count(f.planets, 'planet')}, ${count(f.fleets, 'fleet')}, ${count(f.ships, 'ship')}`
-                      : 'Nothing yet'}
-                  </small>
+                  <small>{holdings(f)}</small>
                 </span>
               </button>
               <button
@@ -817,7 +803,7 @@ function Factions({
         </button>
         {admin && (
           <button type="button" className="con-key" onClick={() => onManage(true)}>
-            Manage
+            Manage factions
           </button>
         )}
       </div>
@@ -828,20 +814,15 @@ function Factions({
 function Display() {
   const ui = useGalaxyUIStore();
   const { setUiHidden } = ui;
-  const layers: Array<[string, string, boolean, () => void]> = [
-    ['Fleets', 'Every fleet marker', ui.showFleets, ui.toggleFleets],
-    ['Names', 'Names of planets and fleets', ui.showLabels, ui.toggleLabels],
-    [
-      'Civilian traffic',
-      'Freighters moving between systems',
-      ui.showCivilianTraffic,
-      ui.toggleCivilianTraffic,
-    ],
+  const layers: Array<[string, boolean, () => void]> = [
+    ['Fleets', ui.showFleets, ui.toggleFleets],
+    ['Names', ui.showLabels, ui.toggleLabels],
+    ['Civilian traffic', ui.showCivilianTraffic, ui.toggleCivilianTraffic],
   ];
   return (
     <div className="con-switchboard">
       <ul className="con-big">
-        {layers.map(([label, detail, on, toggle]) => (
+        {layers.map(([label, on, toggle]) => (
           <li key={label}>
             <button
               type="button"
@@ -851,20 +832,14 @@ function Display() {
               onClick={toggle}
             >
               <i aria-hidden="true" />
-              <span>
-                {label}
-                <small>{detail}</small>
-              </span>
+              <span>{label}</span>
             </button>
           </li>
         ))}
         <li>
           <button type="button" className="con-toggle" onClick={() => setUiHidden(true)}>
             <EyeOff aria-hidden="true" />
-            <span>
-              Hide everything
-              <small>Only the map. Press H to bring it back</small>
-            </span>
+            <span>Hide everything</span>
           </button>
         </li>
       </ul>
@@ -884,33 +859,25 @@ function ShipMenu({ admin, onTour }: { admin: boolean; onTour: () => void }) {
         <li>
           <Link to="/" className="con-toggle">
             <Home aria-hidden="true" />
-            <span>
-              AlphaSec
-              <small>Back to the main site</small>
-            </span>
+            <span>Main site</span>
           </Link>
         </li>
         <Action icon={<Download aria-hidden="true" />} onClick={account.download}>
           Download map
-          <small>Save this view as a picture</small>
         </Action>
         <Action icon={<HelpCircle aria-hidden="true" />} onClick={onTour}>
           Replay tour
-          <small>A short walk around the desk</small>
         </Action>
         <Action icon={<MessageSquareText aria-hidden="true" />} onClick={account.openFeedback}>
           Send feedback
-          <small>Tell us what to fix</small>
         </Action>
         {admin && (
           <Action icon={<Settings aria-hidden="true" />} onClick={account.openAdmin}>
             Admin page
-            <small>Users and history</small>
           </Action>
         )}
         <Action icon={<LogOut aria-hidden="true" />} onClick={account.signOut}>
           Sign out
-          <small>{account.name}</small>
         </Action>
       </ul>
     </div>
@@ -1014,18 +981,15 @@ function Build() {
         ) : (
           <ShipsEditor
             entries={fleet.composition}
-            onChange={(composition) =>
-              setFleet({
-                ...fleet,
-                composition,
-                modelType: leadModel(composition, fleet.faction),
-              })
-            }
+            onChange={(change) => {
+              const composition = change(fleet.composition);
+              const modelType = leadModel(composition, fleet.faction);
+              setFleet({ ...fleet, composition, modelType });
+            }}
           />
         )}
       </Column>
       <Column title="Position">
-        <p>Next you steer the map until the crosshair is where it belongs.</p>
         <button
           type="submit"
           className="con-key con-tall"
@@ -1070,7 +1034,7 @@ function Placing({
   return (
     <div className="con-notice" role="status">
       <h2 className="p-heading">Position {placedName(placement)}</h2>
-      <p>Drag the map, or use the arrow keys, until the crosshair is where you want it.</p>
+      <p>Drag the map to aim the crosshair.</p>
       <div className="con-row">
         <button
           type="button"

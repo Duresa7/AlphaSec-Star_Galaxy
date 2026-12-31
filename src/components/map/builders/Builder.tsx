@@ -16,9 +16,9 @@ import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import {
   addCatalogShip,
+  countShip,
   escortModels,
   leadModel,
-  replaceShip,
   shipTotal,
   shipTotalAfter,
 } from '@/utils/fleetComposition';
@@ -45,7 +45,7 @@ import {
 } from '../core/fields';
 import { passFocus } from '../core/focus';
 import { useLockNote } from '../core/hooks';
-import { count } from '../core/text';
+import { count, saysClass } from '../core/text';
 import { shipLabel } from '../upclose/roster';
 import { TargetLines } from '../upclose/TargetLines';
 import { pointsAt, stageTargets, useMark } from '../upclose/targets';
@@ -206,7 +206,6 @@ function PlanetBuilder({
       }
       caption={
         <>
-          <span>Drag to turn it, scroll to come closer</span>
           <button
             type="button"
             className="p-button"
@@ -388,12 +387,10 @@ function PlanetBuilder({
               value={(draft.color ?? factionColor(draft.faction)).toLowerCase()}
               onChange={(color) => onChange({ color })}
             />
-            {draft.color ? (
+            {draft.color && (
               <button type="button" className="p-link" onClick={() => onChange({ color: null })}>
-                Follow the faction
+                Use the faction colour
               </button>
-            ) : (
-              <span className="p-hint">Follows the faction</span>
             )}
           </div>
         </Section>
@@ -436,8 +433,8 @@ function FleetBuilder({
         `[data-row="${id}"] :is(.p-stepper button:last-child, .p-button)`,
       ),
     );
-  const setShip = (entry: FleetShipEntry, next: FleetShipEntry | null, contested?: boolean) =>
-    update({ composition: replaceShip(composition, entry, next) }, contested);
+  const setShip = (ship: FleetShipEntry, quantity: number | null, contested?: boolean) =>
+    update({ composition: countShip(composition, ship, quantity)(composition) }, contested);
   const escorts = useMemo(() => escortModels(composition, modelType), [composition, modelType]);
   const flying = new Set([modelType, ...escorts]);
   const lit = useMark(stageTargets).key ?? modelType;
@@ -461,7 +458,6 @@ function FleetBuilder({
       }
       caption={
         <>
-          <span>Drag to turn it, scroll to come closer</span>
           <b>{count(total, 'ship')}</b>
           <span>Led by {shipName(modelType)}</span>
         </>
@@ -510,7 +506,7 @@ function FleetBuilder({
                   <ShipPreview ship={ship} />
                   <div>
                     <h4>{ship.name}</h4>
-                    <small>{ship.shipClass}</small>
+                    {!saysClass(ship.name, ship.shipClass) && <small>{ship.shipClass}</small>}
                   </div>
                   {entry ? (
                     <Stepper
@@ -518,7 +514,7 @@ function FleetBuilder({
                       label={`${ship.name} count`}
                       value={entry.quantity}
                       onChange={(quantity, contested) => {
-                        setShip(entry, quantity ? { ...entry, quantity } : null, contested);
+                        setShip(entry, quantity || null, contested);
                         if (!quantity) passFocusTo(ship.id);
                       }}
                     />
@@ -536,13 +532,12 @@ function FleetBuilder({
                       Add
                     </button>
                   )}
-                  <p>{ship.description}</p>
                 </li>
               );
             })}
           </ul>
         </LivePreviews>
-        <Field label="Lead ship, shown up close">
+        <Field label="Lead ship">
           {(id) => (
             <select
               id={id}
@@ -554,7 +549,7 @@ function FleetBuilder({
                 onChange({ modelType: ship?.modelType ?? leadModel(composition, faction) });
               }}
             >
-              <option value="">Whichever there are most of</option>
+              <option value="">The most common ship</option>
               {picked && !shipCatalog.some((ship) => ship.modelType === modelType) && (
                 <option value={modelType}>{shipName(modelType)}</option>
               )}
