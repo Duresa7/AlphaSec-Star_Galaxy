@@ -1222,7 +1222,7 @@ async function play(seed: number, moves: number, seen: Record<string, number>, f
       const what = of(['commander', 'share', 'ships', 'undo'].filter(may));
       if (what) {
         say += ` and at once ${what}`;
-        if (fields) vi.setSystemTime(Date.now() + 1000);
+        vi.setSystemTime(Date.now() + 1000);
         actions[what](p);
         check(p);
       }
@@ -1500,7 +1500,7 @@ async function play(seed: number, moves: number, seen: Record<string, number>, f
         say += ` ${what}`;
         count(what);
         // Not in the moment in which something they typed earlier has just counted.
-        if (fields) vi.setSystemTime(Date.now() + 1000);
+        vi.setSystemTime(Date.now() + 1000);
         actions[what](p);
       } else if (roll < (p.session ? 85 : 74)) {
         say += ' hears of a change';
