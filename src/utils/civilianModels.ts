@@ -1,8 +1,10 @@
-export const CIVILIAN_FREIGHTER_PATH = '/models/ships/civilian_freighter.glb';
-export const CIVILIAN_CORVETTE_PATH = '/models/ships/civilian_corvette.glb';
-export const CIVILIAN_TRANSPORT_PATH = '/models/ships/civilian_transport.glb';
-export const CIVILIAN_MODEL_PATHS = [
-  CIVILIAN_FREIGHTER_PATH,
-  CIVILIAN_CORVETTE_PATH,
-  CIVILIAN_TRANSPORT_PATH,
+// Traffic models are centred, nose along +Z. Scale is the longest dimension in map units.
+export const SHIP_VARIANTS = [
+  { path: '/models/traffic/v1/freighter.glb', scale: 3 },
+  { path: '/models/traffic/v1/courier.glb', scale: 1.85 },
+  { path: '/models/traffic/v1/corvette.glb', scale: 2.25 },
+  { path: '/models/traffic/v1/hauler.glb', scale: 3.3 },
+  { path: '/models/traffic/v1/transport.glb', scale: 1.35 },
+  { path: '/models/traffic/v1/patrol.glb', scale: 1.55 },
 ];
+export const CIVILIAN_MODEL_PATHS = SHIP_VARIANTS.map(({ path }) => path);

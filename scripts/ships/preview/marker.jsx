@@ -4,7 +4,7 @@ import { Suspense, useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { MotionConfig } from 'framer-motion';
 import * as THREE from 'three';
-import { shipCatalog } from '/src/data/shipCatalog.ts';
+import { ships } from './ships.js';
 import { LiveShip } from '/src/components/three/liveShip/LiveShip.tsx';
 import { PlanetUpClose } from '/src/components/three/models.tsx';
 import { Lights } from '/src/components/map/scene/Backdrop.tsx';
@@ -36,7 +36,7 @@ function Shutter({ taken }) {
 
 const subjects = {
   ...Object.fromEntries(
-    shipCatalog.map((ship) => [
+    ships.map((ship) => [
       shipFile(ship),
       {
         view: MARKER_VIEW.ship,

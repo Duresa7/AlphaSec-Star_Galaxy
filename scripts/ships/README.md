@@ -1,7 +1,8 @@
 # Fleet ship models
 
-Scripts that build the seven fleet ships on the map. The files are in `public/models/fleet/v1`. Every shape and texture is
-generated here. No third-party models or images are used.
+Seven capital ships and four original small craft live in `public/models/fleet/v1`.
+The six civilian traffic models live in `public/models/traffic/v1`. These scripts generate all
+geometry and paint. No third-party models or images are used.
 
 | File             | Job                                                             |
 | ---------------- | --------------------------------------------------------------- |
@@ -14,7 +15,7 @@ generated here. No third-party models or images are used.
 | `render.mjs`     | Renders ships under the app's own lights                        |
 | `live.mjs`       | Stills and clips with live engines and lamps at exact times     |
 | `measure.mjs`    | Frame time and memory on a chosen graphics chip                 |
-| `shapes/*.py`    | Plain grey forms of the six named ships, before any detail      |
+| `shapes/*.py`    | Plain grey forms of six capital ships and four small craft      |
 | `shapes.mjs`     | Renders those forms from exact cameras                          |
 | `compare.py`     | Lays them beside the private reference pictures                 |
 | `stills.mjs`     | Pictures for the fleet builder                                  |
@@ -30,13 +31,64 @@ Needs Blender 5.x, and Python 3 with numpy.
 ```bash
 cd scripts/ships
 npm install
-bash make.sh              # all seven
+bash make.sh              # all eleven
 bash make.sh harrower     # one ship
 DRAFT=1 bash make.sh hutt # faster shading while changing shapes
 ```
 
-`DETAIL="full light plain" bash make.sh` builds several versions at once into
+`DETAIL="full light plain" bash make.sh` builds several versions in sequence into
 `.cache/out/<version>`. `bash make.sh bench` builds a test block with every outlet shape.
+
+### Civilian traffic
+
+From `scripts/ships`, run `bash traffic.sh` to rebuild the six traffic GLBs. Supply names to
+rebuild a subset, for example `bash traffic.sh courier hauler`. The default destination is
+`public/models/traffic/v1`. Use `OUT=.cache/check bash traffic.sh` for a scratch build.
+The three legacy files in `public/models/ships` stay available to older clients.
+
+`traffic/yard.py` builds hull sections, raised decks, cargo, cabins and engine collars with the
+same Blender kit and ambient occlusion bake as the fleet. `traffic/pack.mjs` combines the paint
+and shading into vertex colours and compresses the result with meshopt. Each ship uses two
+draw calls, one for the hull and one for the fixed engine glow. It needs no textures, effect
+points or live flames. The packer rejects a model over 120,000 bytes or three draw calls.
+
+The map loads one version of each ship. The freighter, corvette and transport keep the
+outlines of the original traffic. The courier, port survey launch (`patrol`) and container
+hauler are original designs. `src/utils/civilianModels.ts` sets their sizes. The ships face
++Z like the fleet, so their heading follows the route tangent directly.
+
+### Small craft
+
+The four small craft are original designs. Their shapes are shared between the plain studies and the
+finished models. The shape files set the stations for the hull, wings and cockpit. The fleet files add
+fittings, plate seams, engines and lamps. The build uses half-width textures for both versions of these
+ships. There are no rows of cabin windows.
+
+| Module     | Model file stem    | Side        | Role           | Design length |
+| ---------- | ------------------ | ----------- | -------------- | ------------- |
+| `sunlance` | `sunlance_fighter` | Republic    | Strike fighter | 12 m          |
+| `glaive`   | `glaive_fighter`   | Sith Empire | Fighter        | 10 m          |
+| `kiln`     | `kiln_bomber`      | Sith Empire | Bomber         | 17 m          |
+| `ward`     | `ward_shuttle`     | Sith Empire | Transport      | 24 m          |
+
+Lengths are suggested roleplay scales. GLBs still use a longest side of one unit. The picture scripts use
+`preview/ships.js` to include the new models before the app catalogue and database add them. To build
+and photograph just these four, from this directory with the app and script dependencies installed:
+
+```bash
+DETAIL="full light" bash make.sh sunlance glaive kiln ward
+bash publish.sh sunlance_fighter glaive_fighter kiln_bomber ward_shuttle
+SHIPS=shapes DRAFT=1 blender -b -P build.py -- .cache/raw/shapes sunlance glaive kiln ward
+```
+
+The measurement script also accepts a group of twelve light ships. Ships of the same type share files.
+The default view keeps all twelve in frame. Set `MEASURE_PORT` if port 5191 is busy.
+
+```bash
+node measure.mjs '[{"group":["sunlance_fighter","glaive_fighter","kiln_bomber","ward_shuttle","sunlance_fighter","glaive_fighter","kiln_bomber","ward_shuttle","sunlance_fighter","glaive_fighter","kiln_bomber","ward_shuttle"]}]' 3
+```
+
+### Capital ships
 
 To check the plain shapes against the reference pictures:
 
@@ -49,7 +101,7 @@ python3 compare.py jobs .cache/shapes.json && node shapes.mjs .cache/shapes.json
 After a planet's model changed, take its picture for the map with `node markers.mjs korriban`.
 A map that is open keeps the ships it has, so once a version is live, changed ships need a new folder (`v2`).
 
-Set `BLENDER` to the Blender to use. The ships were built with 5.3.0. The browser scripts run on Windows and
+Set `BLENDER` to the Blender to use. The capital ships used Blender 5.3.0 and the small craft used 5.3.1. The browser scripts run on Windows and
 Linux. `GPU=integrated` makes them draw on the processor's own chip on Linux. Paint colours are in `SCHEMES` in `atlas.py`.
 
 ## Using the ships on the map
@@ -73,14 +125,16 @@ Linux. `GPU=integrated` makes them draw on the processor's own chip on Linux. Pa
 - **Versions.** `full` for a ship seen up close, `light` for lists, escorts and crowds. Only the version
   asked for is loaded. `model` also takes one address, used for both. The addresses are in
   `src/data/shipCatalog.ts`.
-- **Memory.** One open ship takes about 200 MB on the graphics chip. `useShipFile` in
+- **Memory.** A full capital ship takes about 200 MB on the graphics chip. A full small craft and its
+  two light escorts together use about 47 MB. `useShipFile` in
   `src/components/three/shipFiles.ts` lets go of ships nobody looks at. Use it wherever one is shown.
 - **Loading and failure.** `fallback` stands in while the file loads, and stays if it cannot be loaded.
   `onError` is then called once. The other ships carry on. It has its own loading and error handling, so
   it needs no `Suspense` around it. A failed address is remembered: to try it again, call
   `useGLTF.clear(url)` and mount the ship again.
 - **Many ships.** Ships of one class share their hull and textures. Each has its own rhythm, so they do
-  not flicker together. One light ship is about 7 draw calls. Nothing is left behind when a ship goes.
+  not flicker together. A live small craft takes 6 draw calls and a capital ship about 7.
+  Nothing is left behind when a ship goes.
 - **Stillness.** With reduced motion everything stays lit and holds still. Effects move only when the
   canvas draws, so a canvas that is hidden should use `frameloop="never"`.
 - **Looks.** Flame colours, lamp rhythms and window habits are in `looks.ts`, by the ship's name inside

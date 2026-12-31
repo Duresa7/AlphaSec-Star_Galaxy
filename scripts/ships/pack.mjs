@@ -40,12 +40,12 @@ const PAINT_SCALE = 4; // plating.py stores a quarter of the repeat, so it fits 
 // Paint for the large plates. It repeats, so it needs no space for tiles.
 const PAINT = { base: 82, normal: 84, orm: 76 };
 const maps = {};
-function paint(scheme, detail, sheet) {
-  maps[`${scheme}/${sheet}/${detail}`] ??= Promise.all(
+function paint(scheme, detail, sheet, scale) {
+  maps[`${scheme}/${sheet}/${detail}/${scale}`] ??= Promise.all(
     Object.entries(PAINT).map(async ([kind, quality]) => {
       // The accent coat covers less of the ship, so only its colour is kept at full size.
       const small = kind === 'orm' || (sheet === 'coat' && kind === 'normal');
-      const size = (small ? 1024 : 2048) / (detail === 'light' ? 4 : 1);
+      const size = (scale * (small ? 1024 : 2048)) / (detail === 'light' ? 4 : 1);
       const image = sharp(path.join(atlasDir, `${scheme}_${sheet}_${kind}.png`));
       return [
         kind,
@@ -56,23 +56,23 @@ function paint(scheme, detail, sheet) {
       ];
     }),
   ).then(Object.fromEntries);
-  return maps[`${scheme}/${sheet}/${detail}`];
+  return maps[`${scheme}/${sheet}/${detail}/${scale}`];
 }
 
-function atlas(scheme, detail) {
+function atlas(scheme, detail, scale) {
   const set = detail === 'full' ? `${scheme}_full` : scheme;
-  maps[`${set}/${detail}`] ??= Promise.all(
+  maps[`${set}/${detail}/${scale}`] ??= Promise.all(
     Object.entries(WEBP).map(async ([kind, options]) => {
       let image = sharp(path.join(atlasDir, `${set}_${kind}.png`));
-      if (detail === 'light')
-        image = image.resize(LIGHT[kind], LIGHT[kind], { kernel: 'lanczos3' });
+      const size = scale * (detail === 'light' ? LIGHT[kind] : 2048);
+      if (size < 2048) image = image.resize(size, size, { kernel: 'lanczos3' });
       return [
         kind,
         await image.webp(detail === 'light' ? { ...options, quality: 76 } : options).toBuffer(),
       ];
     }),
   ).then(Object.fromEntries);
-  return maps[`${set}/${detail}`];
+  return maps[`${set}/${detail}/${scale}`];
 }
 
 async function pack(name) {
@@ -93,7 +93,8 @@ async function pack(name) {
   const doc = await io.read(path.join(rawDir, `${name}.glb`));
   doc.setLogger(new Logger(Logger.Verbosity.WARN));
   if (CLAY) return clay(doc, io, info, name);
-  const images = await atlas(info.scheme, info.detail);
+  const scale = info.textureScale ?? 1;
+  const images = await atlas(info.scheme, info.detail, scale);
   const texture = (kind) =>
     doc.createTexture(`${info.scheme}_${kind}`).setImage(images[kind]).setMimeType('image/webp');
 
@@ -123,7 +124,7 @@ async function pack(name) {
         );
     } else if (['plates', 'accent'].includes(material.getName())) {
       const sheet = material.getName() === 'plates' ? 'paint' : 'coat';
-      const set = await paint(info.scheme, info.detail, sheet);
+      const set = await paint(info.scheme, info.detail, sheet, scale);
       const map = (kind) =>
         doc.createTexture(`${sheet}_${kind}`).setImage(set[kind]).setMimeType('image/webp');
       const [base, orm] = [map('base'), map('orm')];

@@ -109,14 +109,26 @@ globalThis.measure = async (v, seconds) => {
   await globalThis.ready;
   if (shown) scene.remove(shown.object);
   shown = null;
-  const fleet = [
-    [v.url, v.quality ?? 'full', 1, [0, 0, 0]],
-    [v.escort, 'light', 0.4, [-1.5, 0.25, -1.25]],
-    [v.escort, 'light', 0.4, [1.5, -0.25, -1.25]],
-  ];
+  // A four-column formation seen head on keeps all twelve craft in the frustum.
+  const fleet = v.group
+    ? v.group.map((url, i) => [
+        url,
+        'light',
+        0.41,
+        [((i % 4) - 1.5) * 0.55, (1 - Math.floor(i / 4)) * 0.46, 0],
+      ])
+    : [
+        [v.url, v.quality ?? 'full', 1, [0, 0, 0]],
+        [v.escort, 'light', 0.4, [-1.5, 0.25, -1.25]],
+        [v.escort, 'light', 0.4, [1.5, -0.25, -1.25]],
+      ];
   const live = [];
+  const scenes = new Map();
   for (const [url, quality, scale, position] of fleet) {
-    const ship = createLiveShip((await loader.loadAsync(url)).scene, quality);
+    // The app shares geometry and textures among ships of one type.
+    if (!scenes.has(url)) scenes.set(url, (await loader.loadAsync(url)).scene);
+    const ship = createLiveShip(scenes.get(url), quality);
+    if (v.group) ship.object.rotation.set(0.52, 2.54, 0);
     ship.object.scale.setScalar(scale);
     ship.object.position.set(...position);
     ship.setEffects(v.effects ?? true);
@@ -127,11 +139,11 @@ globalThis.measure = async (v, seconds) => {
   }
   renderer.setSize(v.w ?? 1920, v.h ?? 1080);
   const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.004, 50);
-  const az = THREE.MathUtils.degToRad(v.az ?? -21);
-  const el = THREE.MathUtils.degToRad(v.el ?? 19);
+  const az = THREE.MathUtils.degToRad(v.az ?? (v.group ? 0 : -21));
+  const el = THREE.MathUtils.degToRad(v.el ?? (v.group ? 0 : 19));
   cam.position
     .set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el))
-    .multiplyScalar(v.dist ?? 1.05);
+    .multiplyScalar(v.dist ?? (v.group ? 1.5 : 1.05));
   cam.lookAt(0, 0, 0);
   const gl = renderer.getContext();
   const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
