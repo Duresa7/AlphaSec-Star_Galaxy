@@ -27,29 +27,38 @@ import {
 
 /*
  * Several people work at random on the same planet system and the same fleet, each with a map of
- * their own, down to the live messages and the database client. Messages come late or not at all,
- * and saves are refused, never arrive or get no answer. What everyone sees, what they are asked
- * and what is stored is compared after every move with a model that knows none of the app's code.
+ * their own, down to the live messages and the database client. Messages come late or not at all.
+ * Saves are refused, never arrive, take long, get no answer, or arrive long after everyone gave up on
+ * them. What everyone sees, what they are asked and what is stored is compared after every move with
+ * a model that knows none of the app's code.
  *
  * What a person may expect, apart from what the model says about keeping one's own:
  *
  *   Undo          takes back the last thing they did. Once their work was put on top of a newer
  *                 version it is one thing, and taking it back leads to that version exactly.
- *   No answer     what was sent may be on the shared map, so it stays as it is and nothing takes it
- *                 back: not Undo, not discarding, not a later edit. A look at the shared map that
- *                 works decides it. One that fails decides nothing. Later work goes on as usual.
+ *   A save        nothing about the item changes from the moment it is sent until it is known what
+ *                 became of it, whatever anyone tries. It counts as unsaved for as long. Everything
+ *                 else goes on as usual, saving too.
+ *   Its outcome   an answer tells, or after half a minute without one a look at the shared map. If
+ *                 all they did is there, nothing is left to save. If not, all of it is still here,
+ *                 step by step, and if the item is another by now, they are asked.
+ *   Arriving late like any change by someone else: in sight, and a question if they did more since.
  *   In a builder  whatever they did not touch is as shared. The list of ships and the total are one
  *                 thing. If they and someone else changed the same thing, they are asked.
  *   An old tab    changes nothing.
  *
- * SEEDS=1 FROM=<seed> plays one game again. ONLY=share,save leaves out all other moves.
+ * LENIENT=1 lets an app take changes while it saves. Then each of them has to count: nothing chosen
+ * may be gone in the end without a word.
+ *
+ * SEEDS=1 FROM=<seed> plays one game again. ONLY=share,save leaves out all other moves, and
+ * ENDS=late,none all other ends of a save.
  */
 
 const server = fakeSupabase({});
 // An app from before the update does not say that it checks, and would be refused altogether.
 server.guarded = !process.env.OLD;
-/** Whose looks at a single planet or fleet get no answer. */
-const cutOff = new Set<string>();
+/** Whose looks at a single planet or fleet get no answer: at once, or not until they give up. */
+const cutOff = new Map<string, 'lost' | 'stalled'>();
 type Intercept = typeof server.intercept;
 /** What happens to the requests of a game, and to those looks in any case. */
 const intercept = (more: Intercept = null) => {
@@ -57,12 +66,16 @@ const intercept = (more: Intercept = null) => {
     const { method, table, params, user } = request;
     const isItem = KINDS.some((kind) => TABLE[kind] === table);
     const looks = isItem && method === 'GET' && /^eq\./.test(params.get('id') ?? '');
-    if (looks && user && cutOff.has(user)) throw new TypeError('Failed to fetch');
+    const how = looks && user && cutOff.get(user);
+    if (how === 'lost') throw new TypeError('Failed to fetch');
+    if (how) return new Promise(() => {});
     return more ? more(request, go) : go();
   };
 };
 /** How long it takes until a page has looked what became of a save, with every try of it. */
-const LOOKED = 13_000;
+const LOOKED = 16_000;
+/** How long a page waits for the answer to a save. */
+const PATIENCE = 15_000;
 const FACTIONS = ['neutral', 'sith_empire', 'galactic_republic', 'hutt_cartel'];
 const PLANETS = ['vhal', 'ord'];
 const TAGS = ['Port', 'Mine', 'Dock', 'Gate'];
@@ -82,8 +95,31 @@ interface Work {
   steps: Step[];
   /** Whether someone else changed the item, so that the person has to choose. */
   asked: boolean;
-  /** A save that got no answer. */
-  sent?: { state: State; turn: number };
+  /** The save it went out with, until it is known what became of that. */
+  sent?: Sent;
+}
+interface Sent {
+  state: State;
+  turn: number;
+  /** The version it was sent for. */
+  stamp: string;
+  phase: 'saving' | 'checking';
+  until: number;
+}
+/** A change on its way to the server and back. */
+interface Flight {
+  p: Person;
+  kind: Kind;
+  sent: Sent;
+  answer?: Answer;
+  /** The version it made, if it was stored. */
+  made?: Version;
+  /** What this person chose on top of it, and was told is all there is to it. */
+  chosen?: State;
+  /** Tells whoever waits, unless they were told something already. */
+  reply?: (answer: Answer) => void;
+  /** Told, but not yet by the model. */
+  told?: 'answer' | 'nothing';
 }
 interface Version {
   stamp: string;
@@ -95,8 +131,10 @@ interface Message {
   row: Row;
 }
 type Listener = (payload: unknown) => void;
-type Fault = 'none' | 'refused' | 'unreached' | 'unanswered';
-const FAULTS: Fault[] = ['none', 'none', 'none', 'refused', 'unreached', 'unanswered'];
+type Fault = 'none' | 'refused' | 'unreached' | 'unanswered' | 'late' | 'slow';
+const ALL: Fault[] = ['none', 'none', 'none', 'refused', 'unreached', 'unanswered', 'late', 'late', 'slow', 'slow']; // prettier-ignore
+const ends = process.env.ENDS?.split(',');
+const FAULTS = ALL.filter((end) => !ends || ends.includes(end));
 /** What is open in a builder. `total` goes with the list in `start`. */
 type Fitting = Pick<FleetState, 'name' | 'commander' | 'faction' | 'ships'>;
 interface Session {
@@ -105,6 +143,10 @@ interface Session {
   total: number;
   draft: Fitting | string;
   planet: string;
+  /** It was finished while the item was being saved. */
+  waits?: boolean;
+  /** That is over. */
+  ready?: boolean;
 }
 
 /* ── One person ──────────────────────────────────────────── */
@@ -320,12 +362,21 @@ const last = <T>(items: T[]): T | undefined => items[items.length - 1];
 const only = process.env.ONLY?.split(',');
 /** OLD=1 is for an app from before the questions said what they replace: only results count. */
 const asksPlainly = !process.env.OLD;
+const lenient = Boolean(process.env.LENIENT);
 
 async function play(seed: number, moves: number, seen: Record<string, number>) {
   const random = dice(seed);
   const { upTo, of } = random;
   const count = (what: string) => (seen[what] = (seen[what] ?? 0) + 1);
-  const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  let clock = 0;
+  const wait = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms);
+    clock += ms;
+    people.forEach(giveUp);
+  };
+  const flights: Flight[] = [];
+  /** What went wrong inside a request, where nobody would hear of it. */
+  let broken: unknown;
   let turn = 0;
   const trail: string[] = [];
   let say = '';
@@ -354,7 +405,7 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
     p.enter();
     p.connect(true);
   }
-  await wait(11_000);
+  await vi.advanceTimersByTimeAsync(11_000);
   for (const p of people) for (const kind of KINDS) p.known[kind] = newest(kind);
 
   /* What the model says. */
@@ -376,49 +427,133 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
     if (!work.steps.length) p.work.delete(kind);
   }
 
+  const isLocked = (p: Person, kind: Kind) => Boolean(p.work.get(kind)?.sent) && !lenient;
+
   function news(p: Person, kind: Kind, version: Version) {
     p.known[kind] = version;
+    const flight = flights.find((f) => f.made === version && f.p === p && f.chosen);
     const work = p.work.get(kind);
-    if (work) meetNews(p, kind, work, version);
+    if (flight && !work) {
+      const late = `${say}: an old save of the ${kind} undid what ${p.name} chose later`;
+      expect(comparable(version.state), late).toEqual(comparable(flight.chosen));
+    }
+    if (!work) return;
+    if (!work.sent) return meetNews(p, kind, work);
+    // While it is being saved, the answer tells what became of it.
+    if (work.sent.phase === 'checking') known(p, kind);
   }
 
-  function meetNews(p: Person, kind: Kind, work: Work, version: Version) {
-    const { sent } = work;
-    // Another version than the one it was sent for, so either way it is known by now.
-    delete work.sent;
-    if (sent && equal(sent.state, version.state)) {
-      work.steps = work.steps.filter((step) => step.turn > sent.turn);
-      work.base = version.state;
-      return putOnTop(p, kind, work);
-    }
-    const all = last(work.steps)!.state;
+  /** The shared version is not the one that this work was done on. */
+  function meetNews(p: Person, kind: Kind, work: Work) {
+    const theirs = p.known[kind].state;
+    const all = last(work.steps)?.state ?? work.base;
     // Everything this person did is there, whoever did it.
     const done =
-      equal(keepMine(work.base, all, version.state).state, version.state) &&
-      !worksOnNothing(work.base, all, version.state);
+      equal(keepMine(work.base, all, theirs).state, theirs) &&
+      !worksOnNothing(work.base, all, theirs);
     if (!isOpen(work) || done) p.work.delete(kind);
     else work.asked = true;
   }
 
-  /** What a look at the shared map says about a save that got no answer. */
-  function look(p: Person, kind: Kind) {
+  /** It is known what became of a save, by an answer or by the version that is there now. */
+  function known(p: Person, kind: Kind) {
     const work = p.work.get(kind);
-    if (!work?.sent) return;
-    if (newest(kind).stamp !== p.known[kind].stamp) news(p, kind, newest(kind));
-    else delete work.sent;
+    const sent = work?.sent;
+    if (!work || !sent) return;
+    delete work.sent;
+    const flight = flights.find((f) => f.sent === sent);
+    const later = work.steps.filter((step) => step.turn > sent.turn);
+    if (later.length) {
+      // Only an app that takes changes while it saves comes here.
+      const made = flight?.made;
+      if (made && age(kind, p.known[kind].stamp) >= age(kind, made.stamp)) {
+        Object.assign(work, { base: sent.state, steps: later });
+        if (p.known[kind] === made) return dropNothing(p, kind, work);
+      } else if (flight) flight.chosen = last(later)!.state;
+    }
+    if (p.known[kind].stamp !== sent.stamp) meetNews(p, kind, work);
+    else dropNothing(p, kind, work);
+    opened(p, kind);
+  }
+  function dropNothing(p: Person, kind: Kind, work: Work) {
+    if (!isOpen(work)) p.work.delete(kind);
   }
 
-  /** The last thing this person did, unless it may be shared already. */
+  /** What was finished in a builder meanwhile is done now, unless the design went on. */
+  function opened(p: Person, kind: Kind) {
+    if (p.session?.waits && p.session.kind === kind) p.session.ready = true;
+  }
+  /** All that came together shows together, and only then does a builder go by it. */
+  function shown(p: Person) {
+    followWithBuilder(p);
+    if (p.session?.ready) finish(p, p.session);
+  }
+
+  /** Nobody waits for an answer for ever. */
+  function giveUp(p: Person) {
+    for (const [kind, { sent }] of [...p.work]) {
+      if (sent?.phase !== 'saving' || clock < sent.until) continue;
+      count('gave up waiting');
+      unanswered(p, kind, sent);
+      shown(p);
+    }
+  }
+  function unanswered(p: Person, kind: Kind, sent: Sent) {
+    sent.phase = 'checking';
+    if (p.known[kind].stamp !== sent.stamp) known(p, kind);
+  }
+
+  /** What a look at the shared map says about a save that got no answer. */
+  function look(p: Person, kind: Kind) {
+    if (p.work.get(kind)?.sent?.phase !== 'checking') return;
+    count('found out');
+    if (newest(kind).stamp !== p.known[kind].stamp) news(p, kind, newest(kind));
+    else known(p, kind);
+    shown(p);
+  }
+
+  /** What an answer says about a save. */
+  function hearBack({ p, kind, sent, answer, made, told }: Flight) {
+    const work = p.work.get(kind);
+    // Nobody listens any more once they gave up on it.
+    if (work?.sent !== sent || sent.phase !== 'saving') return;
+    if (told === 'nothing') return unanswered(p, kind, sent);
+    if (answer!.status >= 400) return known(p, kind);
+    if (!made) {
+      // The server wanted it for another version, so it is looked for at once.
+      unanswered(p, kind, sent);
+      if (!cutOff.has(p.name)) look(p, kind);
+      return;
+    }
+    if (age(kind, made.stamp) > age(kind, p.known[kind].stamp)) p.known[kind] = made;
+    if (work.steps.some((step) => step.turn > sent.turn)) return known(p, kind);
+    p.work.delete(kind);
+    opened(p, kind);
+  }
+  /** Everything that was answered by now. */
+  function settle() {
+    const told = flights.filter((f) => f.told);
+    for (const flight of told) {
+      hearBack(flight);
+      shown(flight.p);
+    }
+    for (const flight of told) delete flight.told;
+  }
+
+  /** The last thing this person did, apart from what is being saved. */
   function lastOf(p: Person) {
-    const turnOf = ([, { steps }]: [Kind, Work]) => last(steps)?.turn ?? 0;
+    const turnOf = ([, { steps, sent }]: [Kind, Work]) => {
+      const { turn: at = 0 } = last(steps) ?? {};
+      return sent && (!lenient || at <= sent.turn) ? 0 : at;
+    };
     const [entry] = [...p.work].sort((a, b) => turnOf(b) - turnOf(a));
-    if (!entry || turnOf(entry) <= (entry[1].sent?.turn ?? 0)) return;
-    return entry;
+    return entry && turnOf(entry) > 0 ? entry : undefined;
   }
 
   function edit(p: Person, kind: Kind, next: State, act: () => void) {
     const before = goal(p, kind);
     act();
+    if (isLocked(p, kind)) return count('refused while it was saved');
     if (equal(before, next)) return;
     const work = p.work.get(kind) ?? { base: p.known[kind].state, steps: [], asked: false };
     work.steps.push({ state: next, turn: ++turn });
@@ -433,6 +568,7 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
   }
 
   function check(p: Person) {
+    if (broken) throw broken;
     for (const kind of KINDS) {
       const work = p.work.get(kind);
       const open = Boolean(work && isOpen(work));
@@ -444,6 +580,10 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
       expect(Boolean(conflict), `${where}: whether there is something to choose`).toBe(
         open && work!.asked,
       );
+      if (!lenient) {
+        const lock = p.store().pendingChanges.find((c) => c.kind === kind)?.lock;
+        expect(lock, `${where}: whether it is being saved`).toBe(work?.sent?.phase);
+      }
       if (!work || !conflict) continue;
       expect(conflict.deleted, `${where}: whether a changed planet is gone`).toBe(
         isStuck(p, kind, work),
@@ -453,7 +593,8 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
       const says = told(conflict);
       expect(says, `${where}: what the question says is replaced`).toEqual(replaced);
     }
-    if (asksPlainly) {
+    // An app that takes changes while it saves may well let nobody undo them until then.
+    if (asksPlainly && !lenient) {
       expect(p.store().canUndo, `${say}: whether ${p.name} can undo`).toBe(Boolean(lastOf(p)));
     }
     expect(p.system().faction, `${say}: the marker follows the first planet`).toBe(
@@ -462,7 +603,7 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
   }
   const told = ({ clashes = [] }: MapConflict) =>
     clashes.map((clash) =>
-      clash.about === 'ships' ? 'ships' : `${clash.about} ${idOf(clash.planet)}`,
+      'planet' in clash ? `${clash.about} ${idOf(clash.planet)}` : clash.about,
     );
   // The names of the planets change during a game, but never to that of the other.
   const idOf = (name: string) => PLANETS.find((id) => name.startsWith(id)) ?? name;
@@ -624,7 +765,7 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
       if (!found) return;
       const [kind, work] = found;
       work.steps.pop();
-      if (!work.steps.length) p.work.delete(kind);
+      if (!work.steps.length && !work.sent) p.work.delete(kind);
       else dropIfNothing(p, kind);
     },
     revert(p) {
@@ -655,6 +796,7 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
     );
     // Back where it began while someone else moved on, there is nothing left to show of it.
     const dropped = work?.asked && !p.store().pendingChanges.some((c) => c.kind === 'system');
+    if (isLocked(p, 'system')) return count('refused while it was saved');
     const now = (dropped ? work.base : p.sees('system')) as SystemState;
     const shown = now.planets.find((q) => q.id === id)!;
     const alone = Object.keys(held).every((other) => other === faction);
@@ -705,7 +847,8 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
     if (typeof session.start === 'string') {
       const live = liveLook(p, session.planet);
       const untouched = session.start === session.draft || session.draft === live;
-      if (live !== undefined && untouched) session.start = session.draft = live;
+      if (live === undefined || !untouched || session.start === live) return;
+      session.start = session.draft = live;
       return;
     }
     const live = fleetOf(p);
@@ -716,9 +859,12 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
       if (key === 'ships') session.total = live.total;
     }
   }
+  /** How a planet looks to this person by now. One without a look of its own has that of its type. */
   const liveLook = (p: Person, id: string) => {
-    const planet = p.system().planets.find((q) => q.id === id);
-    return planet && lookOf(planetSurface(planet));
+    const look = systemOf(p).planets.find((q) => q.id === id)?.look;
+    const { planets } = p.system();
+    const bare = { ...planets[0], ...planets.find((q) => q.id === id), appearance: undefined };
+    return look === 'plain' ? lookOf(planetSurface(bare)) : look;
   };
 
   function build(p: Person, session: Session) {
@@ -732,9 +878,13 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
     }
     if (roll < 4) {
       say += ' uses the design';
-      return finish(p, session);
+      if (!isLocked(p, session.kind)) return finish(p, session);
+      p.actions.finishBuilder();
+      session.waits = true;
+      return count('finished while it was saved');
     }
     say += ' goes on building';
+    session.waits = false;
     if (builder.kind === 'planet') {
       const key = of(['waterLevel', 'clouds'] as const);
       const appearance = { ...builder.draft.appearance, [key]: of([0, 0.25, 0.5]) };
@@ -801,17 +951,18 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
       // Older news than what this person has already changes nothing.
       if (at > age(kind, p.known[kind].stamp)) news(p, kind, versions[kind][at]);
     }
-    // They show together, so a builder never follows one that was not the last.
-    followWithBuilder(p);
+    shown(p);
   }
   function readAll(p: Person) {
     for (const kind of KINDS) {
       if (newest(kind).stamp !== p.known[kind].stamp) news(p, kind, newest(kind));
     }
-    followWithBuilder(p);
+    shown(p);
   }
 
   async function hear(p: Person) {
+    // Not in the very moment in which they stop waiting for an answer.
+    if ([...p.work.values()].some(({ sent }) => sent && Math.abs(sent.until - clock) < 200)) return;
     const messages = p.mail.splice(0, 1 + upTo(4));
     if (!messages.length) return;
     // The first one shows at once, the others a moment later and together.
@@ -895,85 +1046,118 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
 
   /* Saving. */
 
+  /** The server takes it, or not, whenever it gets there. */
+  function arrive(flight: Flight, go: () => Answer) {
+    const { p, kind, sent } = flight;
+    const [was, row] = [newest(kind), structuredClone(rowOf(kind))];
+    flight.answer = go();
+    const now = newest(kind);
+    if (now === was) return;
+    flight.made = now;
+    count('saved');
+    const work = p.work.get(kind);
+    if (work?.sent !== sent) count(work ? 'arrived late, with work on it' : 'arrived late');
+    try {
+      const where = `${say}: the ${kind} of ${p.name}`;
+      expect(was.stamp, `${where} replaces only what they saw`).toBe(sent.stamp);
+      expect(comparable(now.state), `${where} as it is stored`).toEqual(comparable(sent.state));
+      leavesTheRest(kind, row, rowOf(kind), was.state, sent.state);
+    } catch (error) {
+      broken ??= error;
+    }
+  }
+
+  const waiting = new Map<Flight, () => Answer>();
+  function put(flight: Flight, go: () => Answer, fault: Fault): Answer | Promise<Answer> {
+    const { p } = flight;
+    flights.push(flight);
+    const lose = () => {
+      flight.told = 'nothing';
+      return new TypeError('Failed to fetch');
+    };
+    if (fault !== 'none' && fault !== 'refused') cutOff.set(p.name, of(['lost', 'stalled']));
+    if (fault === 'refused')
+      flight.answer = { status: 400, body: { code: '23514', message: 'no' } };
+    if (fault === 'none' || fault === 'unanswered') arrive(flight, go);
+    if (fault === 'none' || fault === 'refused') {
+      flight.told = 'answer';
+      return flight.answer!;
+    }
+    if (fault === 'unanswered' || fault === 'unreached') throw lose();
+    waiting.set(flight, go);
+    if (fault === 'late') throw lose();
+    return new Promise((resolve) => (flight.reply = resolve));
+  }
+
+  /** Something that is on its way gets a step further. */
+  async function goOn() {
+    const flight = of([...waiting.keys()]);
+    const { p, kind, sent, reply } = flight;
+    // Mostly not before everyone has given up on it.
+    if (!reply && p.work.get(kind)?.sent === sent) {
+      say += ` waits, and ${p.name} looks again`;
+      if (upTo(6) && !isAnyone(p, 'saving')) return lookAgain(p);
+    }
+    say += ` waits, and the ${kind} of ${p.name} gets further`;
+    if (!flight.answer) arrive(flight, waiting.get(flight)!);
+    if (reply && upTo(3) === 0) return;
+    waiting.delete(flight);
+    if (!reply) return;
+    count('answered slowly');
+    flight.told = 'answer';
+    reply(flight.answer!);
+    await wait(50);
+    settle();
+  }
+
+  const isAnyone = (p: Person, phase: Sent['phase']) =>
+    [...p.work.values()].some(({ sent }) => sent?.phase === phase);
+
+  /** The connection is back, so it can be found out what became of the last save. */
+  async function lookAgain(p: Person) {
+    cutOff.delete(p.name);
+    if (!isAnyone(p, 'checking')) return;
+    await wait(LOOKED);
+    for (const kind of KINDS) look(p, kind);
+  }
+
   async function save(p: Person) {
-    const works = [...p.work];
-    const before = new Map(KINDS.map((kind) => [kind, structuredClone(rowOf(kind))]));
-    const faults = new Map<Kind, Fault>(
-      KINDS.map((kind) => [kind, may('faults') ? of(FAULTS) : 'none']),
-    );
-    // Sometimes the connection is back, so it can be found out what became of the last save.
-    const blocked = works.some(([, work]) => work.asked);
-    if (upTo(2) && !blocked) cutOff.delete(p.name);
-    const looks = !cutOff.has(p.name);
-    intercept(({ method, table }, go): Answer => {
-      const kind = KINDS.find((k) => TABLE[k] === table);
-      const fault = method === 'PATCH' && kind ? faults.get(kind) : 'none';
-      // Whoever gets no answer to that gets none to a look either, for now.
-      if (fault === 'unreached' || fault === 'unanswered') cutOff.add(p.name);
-      if (fault === 'refused') return { status: 400, body: { code: '23514', message: 'no' } };
-      if (fault === 'unreached') throw new TypeError('Failed to fetch');
-      const answer = go();
-      if (fault === 'unanswered') throw new TypeError('Failed to fetch');
-      return answer;
-    });
-    const order = works.sort(([, a], [, b]) => (a.steps[0]?.turn ?? 0) - (b.steps[0]?.turn ?? 0));
-    const start = new Map(KINDS.map((kind) => [kind, newest(kind)]));
-    void p.store().saveAllChanges();
-    await wait(looks || blocked || !works.some(([, work]) => work.sent) ? 50 : 8000);
-    intercept();
-    let reload = false;
-    const written = new Set<Kind>();
-    for (const [kind, work] of blocked ? [] : order) {
-      const shared = start.get(kind)!;
-      if (work.sent) {
-        if (!looks) continue;
-        count('found out');
-        if (shared.stamp !== p.known[kind].stamp) news(p, kind, shared);
-        else delete work.sent;
-        followWithBuilder(p);
-        if (!p.work.has(kind) || work.asked) continue;
-      }
+    if (upTo(2) && !isAnyone(p, 'saving')) await lookAgain(p);
+    const before = KINDS.map(newest);
+    const blocked = [...p.work.values()].some((work) => work.asked);
+    for (const [kind, work] of blocked ? [] : [...p.work]) {
+      if (work.sent) continue;
       if (!isOpen(work)) {
         p.work.delete(kind);
         continue;
       }
       const { state, turn: at } = last(work.steps)!;
-      const fault = faults.get(kind)!;
+      const { stamp } = p.known[kind];
+      work.sent = { state, turn: at, stamp, phase: 'saving', until: clock + PATIENCE };
+    }
+    const sending = KINDS.flatMap((kind) => {
+      const sent = p.work.get(kind)?.sent;
+      const isNew = sent?.until === clock + PATIENCE && !flights.some((f) => f.sent === sent);
+      return isNew ? [{ kind, sent }] : [];
+    });
+    intercept(({ method, table }, go) => {
+      const kind = KINDS.find((k) => TABLE[k] === table);
+      const next = sending.find((s) => s.kind === kind);
+      if (method !== 'PATCH' || !next) return go();
+      sending.splice(sending.indexOf(next), 1);
+      const fault = may('faults') ? of(FAULTS) : 'none';
       count(`a save with an end: ${fault}`);
-      if (fault === 'refused') continue;
-      const fits = shared.stamp === p.known[kind].stamp;
-      if (fault === 'unreached' || fault === 'unanswered') {
-        work.sent = { state, turn: at };
-        if (fault === 'unanswered' && fits) written.add(kind);
-        continue;
-      }
-      if (!fits) {
-        reload = true;
-        continue;
-      }
-      written.add(kind);
-      p.work.delete(kind);
-      p.known[kind] = newest(kind);
+      return put({ p, ...next }, go, fault);
+    });
+    void p.store().saveAllChanges();
+    await wait(50);
+    intercept();
+    expect(sending, `${say}: everything is sent`).toEqual([]);
+    settle();
+    for (const [i, kind] of KINDS.entries()) {
+      if (flights.some((f) => f.made && f.made === newest(kind))) continue;
+      expect(newest(kind), `${say}: the ${kind} is not written`).toBe(before[i]);
     }
-    for (const kind of KINDS) {
-      if (!written.has(kind)) {
-        expect(newest(kind), `${say}: the ${kind} is not written`).toBe(start.get(kind));
-        continue;
-      }
-      count('saved');
-      const work = order.find(([k]) => k === kind)![1];
-      const { state } = last(work.steps)!;
-      expect(comparable(newest(kind).state), `${say}: what is stored of the ${kind}`).toEqual(
-        comparable(state),
-      );
-      leavesTheRest(kind, before.get(kind)!, rowOf(kind), start.get(kind)!.state, state);
-    }
-    if (!reload) return;
-    // Everything was read again, which says as much as a look.
-    for (const kind of KINDS) look(p, kind);
-    readAll(p);
-    // The app makes sure that it missed nothing while it read everything again.
-    if (p.online) await wait(11_000);
   }
   /** Whatever nobody changed is stored as it was, with all that the map does not know. */
   function leavesTheRest(kind: Kind, old: Row, row: Row, was: State, now: State) {
@@ -1011,7 +1195,8 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
     const conflict = p.store().conflicts[0];
     const roll = upTo(100);
     try {
-      if (p.session && roll < 45) build(p, p.session);
+      if (waiting.size && upTo(5) === 0) await goOn();
+      else if (p.session && roll < 45) build(p, p.session);
       else if (!p.session && conflict && roll < 40) {
         const kind = conflict.kind as Kind;
         const mine = roll < 26;
@@ -1056,12 +1241,9 @@ async function play(seed: number, moves: number, seen: Record<string, number>) {
         }
       } else if (roll < 90) {
         if (!may('offline')) continue;
-        if (upTo(2) && [...p.work.values()].some((work) => work.sent)) {
+        if (upTo(2) && isAnyone(p, 'checking') && !isAnyone(p, 'saving')) {
           say += ' can look again';
-          count('found out');
-          cutOff.delete(p.name);
-          await wait(LOOKED);
-          for (const kind of KINDS) look(p, kind);
+          await lookAgain(p);
         } else {
           say += p.online ? ' loses the connection' : ' is back';
           await toggle(p);
@@ -1103,6 +1285,9 @@ async function comeAndGo(seed: number, moves: number, seen: Record<string, numbe
   /** Deleted from the shared map, and not placed again since by someone who was asked. */
   const deleted = new Set<string>();
   const mayReturn = new Set<string>();
+  /** Someone was asked and wants it there. That holds for whatever they send next. */
+  const placedAgain = new Set<string>();
+  const sentTwice = new Set<string>();
   const cameBack: string[] = [];
   const returned = new Set<string>();
   server.tell = (table, type, row) => {
@@ -1114,7 +1299,6 @@ async function comeAndGo(seed: number, moves: number, seen: Record<string, numbe
       deleted.delete(id);
       returned.add(id);
     }
-    mayReturn.delete(id);
     for (const p of people) if (p.online) p.post.push({ type, row: structuredClone(row) });
   };
   for (const p of people) {
@@ -1124,27 +1308,71 @@ async function comeAndGo(seed: number, moves: number, seen: Record<string, numbe
   }
   await wait(11_000);
 
+  /** What is still on its way to the server, or its answer on the way back. */
+  const waiting: Array<() => void> = [];
+  function goOn() {
+    const [next] = waiting.splice(upTo(waiting.length), 1);
+    say += ' waits, and something gets there';
+    next();
+  }
+
   async function save(p: Person, faults: boolean) {
-    const fault = new Map(
+    const fault = new Map<string, Fault>(
       ['POST', 'PATCH', 'DELETE'].map((m) => [m, faults ? of(FAULTS) : 'none']),
     );
     const history = faults && upTo(2) === 0;
-    if (faults && upTo(2)) cutOff.add(p.name);
+    if (faults && upTo(2)) cutOff.set(p.name, of(['lost', 'stalled']));
     else cutOff.delete(p.name);
-    intercept(({ method, table }, go): Answer => {
+    intercept(({ method, table, params, body }, go) => {
       if (table === 'audit_logs' && history) return { status: 503, body: { message: 'no' } };
       const end = table === TABLE.fleet ? fault.get(method) : 'none';
+      const lost = new TypeError('Failed to fetch');
       if (end === 'refused') return { status: 400, body: { code: '23514', message: 'no' } };
-      if (end === 'unreached') throw new TypeError('Failed to fetch');
-      const answer = go();
+      if (end === 'unreached') throw lost;
+      const id = String(params.get('id')?.replace('eq.', '') ?? (body as Row | undefined)?.id);
+      const wanted = method === 'POST' && placedAgain.has(id);
+      if (wanted) sentTwice.add(id);
+      /** Whoever sent it chose this once, and it shows, whatever they chose since. */
+      const arrive = () => {
+        const before = there();
+        // Once a look did not find it, only a live message tells that something new arrived after all.
+        const isWaitedFor = p.store().pendingChanges.some((c) => c.id === id && c.lock);
+        // The same goes for what was sent before or after it was placed again.
+        if (method === 'POST' && (!isWaitedFor || wanted || sentTwice.has(id))) {
+          mayReturn.add(id);
+          returned.add(id);
+        }
+        if (wanted) placedAgain.delete(id);
+        const answer = go();
+        mayReturn.delete(id);
+        if (before.includes(id) && !there().includes(id)) oppose(p, id);
+        return answer;
+      };
+      if (end === 'late') {
+        waiting.push(() => {
+          count('arrived late');
+          arrive();
+        });
+        throw lost;
+      }
+      if (end === 'slow') {
+        return new Promise((resolve) => {
+          waiting.push(() => {
+            const answer = arrive();
+            if (upTo(2)) resolve(answer);
+            else waiting.push(() => resolve(answer));
+          });
+        });
+      }
+      const answer = table === TABLE.fleet && method !== 'GET' ? arrive() : go();
       if (end !== 'unanswered') return answer;
       count('unanswered');
-      throw new TypeError('Failed to fetch');
+      throw lost;
     });
     void p.store().saveAllChanges();
-    await wait(8000);
+    await wait(of([50, 8000]));
     intercept();
-    await wait(LOOKED);
+    if (upTo(2) || !faults) await wait(LOOKED);
   }
 
   function choose(p: Person, conflict: MapConflict, atLast = false) {
@@ -1154,7 +1382,7 @@ async function comeAndGo(seed: number, moves: number, seen: Record<string, numbe
     if (conflict.unsure) {
       count(again ? 'placed again' : 'left out');
       say += again ? ` places ${id} again` : ` leaves ${id} out`;
-      if (again) mayReturn.add(id);
+      if (again) placedAgain.add(id);
       else oppose(p, id);
     } else say += ` decides about ${id}`;
     // Whoever deleted something stands by it, and what is gone is let go.
@@ -1177,7 +1405,8 @@ async function comeAndGo(seed: number, moves: number, seen: Record<string, numbe
       const roll = upTo(100);
       const own = p.store().fleets.filter(isNew);
       const [conflict] = p.store().conflicts;
-      if (conflict && roll < 50) choose(p, conflict);
+      if (waiting.length && upTo(5) === 0) goOn();
+      else if (conflict && roll < 50) choose(p, conflict);
       else if (roll < 22) {
         const id = `new-${seed}-${move}`;
         say += ` makes ${id}`;
@@ -1187,9 +1416,12 @@ async function comeAndGo(seed: number, moves: number, seen: Record<string, numbe
       } else if (roll < 38 && own.length) {
         const fleet = of(own);
         say += ` deletes ${fleet.id}`;
+        const isLocked = p.store().pendingChanges.some((c) => c.id === fleet.id && c.lock);
         p.actions.remove({ kind: 'fleet', fleet });
-        oppose(p, fleet.id);
-        count('deleted');
+        const isGone = !p.store().fleets.some(({ id }) => id === fleet.id);
+        expect(isGone, `${say}, unless it is being saved`).toBe(!isLocked);
+        if (isGone) oppose(p, fleet.id);
+        count(isGone ? 'deleted' : 'refused while it was saved');
       } else if (roll < 46 && own.length) {
         const { id } = of(own);
         say += ` renames ${id}`;
@@ -1206,7 +1438,10 @@ async function comeAndGo(seed: number, moves: number, seen: Record<string, numbe
         );
         // Nothing but what the map now shows says what this person wants.
         for (const id of before) if (!after.has(id)) oppose(p, id);
-        for (const id of after) if (!before.has(id)) against.delete(`${p.name} ${id}`);
+        // Taking back a deletion that arrived in the meantime changes nothing about it.
+        for (const id of after) {
+          if (!before.has(id) && !deleted.has(id)) against.delete(`${p.name} ${id}`);
+        }
         if (after.size !== before.size) count('undone');
       } else if (roll < 62) {
         say += ' hears of a change';
@@ -1224,7 +1459,8 @@ async function comeAndGo(seed: number, moves: number, seen: Record<string, numbe
       expect(cameBack, `${say}: nothing comes back unless someone wants that`).toEqual([]);
       trail.push(say);
     }
-    // In the end everybody is there, and saves until nothing is left.
+    // In the end all that was on its way is there, and so is everybody, saving until nothing is left.
+    while (waiting.length) goOn();
     for (let round = 0; round < 12; round++) {
       for (const p of people) {
         say = `seed ${seed}, at the end, ${p.name}`;
@@ -1278,8 +1514,18 @@ describe('several people on one map', () => {
     }
     expect(seen['found out'], 'found out').toBeGreaterThan(20);
     expect(seen['an old tab'], 'an old tab').toBeGreaterThan(20);
-    for (const end of ['none', 'refused', 'unreached', 'unanswered']) {
+    expect(seen['arrived late'], 'arrived late').toBeGreaterThan(0);
+    for (const end of new Set(FAULTS)) {
       expect(seen[`a save with an end: ${end}`], end).toBeGreaterThan(20);
+    }
+    for (const what of [
+      'refused while it was saved',
+      'finished while it was saved',
+      'gave up waiting',
+      'arrived late, with work on it',
+      'answered slowly',
+    ]) {
+      expect(seen[what], what).toBeGreaterThan(10);
     }
   }, 600_000);
 
@@ -1291,7 +1537,16 @@ describe('several people on one map', () => {
     for (const p of people) p.leave();
     if (process.env.SEEDS) process.stdout.write(`${JSON.stringify(seen)}\n`);
     if (!usual) return;
-    for (const what of ['unanswered', 'placed again', 'left out', 'deleted', 'made', 'undone']) {
+    for (const what of [
+      'unanswered',
+      'arrived late',
+      'refused while it was saved',
+      'placed again',
+      'left out',
+      'deleted',
+      'made',
+      'undone',
+    ]) {
       expect(seen[what], what).toBeGreaterThan(10);
     }
   }, 600_000);
