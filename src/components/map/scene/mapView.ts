@@ -131,15 +131,28 @@ export function framedView(): { sight: Sight; pixelsPerUnit: number } {
 
 const EDGE = 14;
 const FARTHEST = 420;
+/** Nothing this close to the middle half counts as far away, however tight that half is. */
+const LEAST_REACH = 200;
 
-/** Straight above everything that has been charted, close enough to fill the uncovered area. */
+/**
+ * From where to where most things lie along one axis. Something far beyond the rest, such as a
+ * fleet someone parked in deep space, would otherwise shrink the galaxy into a corner.
+ */
+function extent(values: number[]): [number, number] {
+  const sorted = [...values].sort((a, b) => a - b);
+  const at = (share: number) => sorted[Math.round(share * (sorted.length - 1))];
+  const reach = Math.max(2 * (at(0.75) - at(0.25)), LEAST_REACH);
+  const near = sorted.filter((v) => v >= at(0.25) - reach && v <= at(0.75) + reach);
+  return [near[0], near[near.length - 1]];
+}
+
+/** Straight above the charted galaxy, close enough to fill the uncovered area. */
 export function homePose(): CameraPose {
   const { systems, fleets } = useGalaxyDataStore.getState();
   const points = [...systems, ...fleets].map((item) => item.position);
   if (!points.length) return DEFAULT_MAP_POSE;
-  const xs = points.map((p) => p.x);
-  const zs = points.map((p) => p.z);
-  const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+  const [x0, x1] = extent(points.map((p) => p.x));
+  const [z0, z1] = extent(points.map((p) => p.z));
   const free = freeArea(mapView.insets);
   const perPixel = Math.max((x1 - x0 + EDGE * 2) / free.width, (z1 - z0 + EDGE * 2) / free.height);
   return {
