@@ -859,7 +859,7 @@ select.p-input {
     transform: none;
   }
   .p-switch[aria-checked='true'] .p-switch-track span {
-    transform: translateX(16px);
+    transform: translateX(20px);
   }
   .map-root button:active {
     transform: none !important;

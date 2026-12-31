@@ -789,6 +789,14 @@
   top: 76px;
 }
 
+/* Beside the way out, not over the name of the place. */
+@media (min-width: 761px) {
+  .mod:has(aside.pad) .p-toast {
+    left: 148px;
+    top: 20px;
+  }
+}
+
 .mod:has(.mod-title-bar[data-open]) .p-stale {
   top: 76px;
 }
