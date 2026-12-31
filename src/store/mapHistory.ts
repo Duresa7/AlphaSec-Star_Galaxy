@@ -19,6 +19,8 @@ export interface Lock extends Draft {
   state: NonNullable<PendingChange['lock']>;
   /** The shared version it was sent for. The server takes it for no other. */
   base: Value;
+  /** Who sent it, as the sign-in server confirmed for this save. */
+  author?: string;
   /** The shared version it became. */
   made?: Value;
   /** Why it is not known whether it arrived. */

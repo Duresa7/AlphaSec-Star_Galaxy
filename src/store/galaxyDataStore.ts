@@ -116,16 +116,6 @@ const withPlanet = (system: StarSystem, id: string, change: (planet: Planet) => 
     system.planets.map((planet) => (planet.id === id ? change(planet) : planet)),
   );
 
-const auditLog = (
-  action: import('@/types').AuditAction,
-  entityType: 'system' | 'fleet' | 'user',
-  entityId: string,
-  entityName: string,
-  details?: Record<string, unknown>,
-) => {
-  logAction(action, entityType, entityId, entityName, details).catch(() => {});
-};
-
 const mergeById = <T extends { id: string }>(current: T[], incoming: T[]): T[] => {
   if (incoming.length === 0) return current;
 
@@ -239,9 +229,19 @@ function clearSelection({ kind, id }: Target) {
   if (kind === 'fleet' && selection.selectedFleetId === id) selection.setSelectedFleet(null);
 }
 
-function audit(draft: Draft) {
+function audit(draft: Lock) {
   const change = summarize(draft);
   if (!change) return;
+  // Not whoever saved last here: this one can have been sent by someone else.
+  const auditLog = (
+    action: import('@/types').AuditAction,
+    entityType: 'system' | 'fleet' | 'user',
+    entityId: string,
+    entityName: string,
+    details?: Record<string, unknown>,
+  ) => {
+    logAction(action, entityType, entityId, entityName, details, draft.author).catch(() => {});
+  };
   const { kind, id, name, fields } = change;
   if (kind === 'timeline') {
     auditLog('timeline_changed', 'system', id, name, { year: draft.after });
@@ -759,6 +759,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     if (isForgotten()) return;
     // The server would not take it any more, and it has not been sent yet.
     if (hasMoved(lock)) return refused([lock], '');
+    lock.author = uid;
     try {
       const value = await withTimeout(write(lock, uid), SAVE_MS, 'There was no answer in time.');
       if (!isForgotten()) saved(lock, value);
