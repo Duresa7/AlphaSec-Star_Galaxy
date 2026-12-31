@@ -1338,7 +1338,7 @@ function Changes({ phone }: { phone: boolean }) {
                     type="button"
                     className="p-link"
                     aria-label={`Revert ${changeName(c)}`}
-                    disabled={busy}
+                    disabled={busy || c.unanswered}
                     onClick={() => revertChange(c.kind, c.id)}
                   >
                     Revert

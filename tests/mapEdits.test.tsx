@@ -439,7 +439,9 @@ describe('keeping your own work after someone else saved', () => {
       choose({ kind: 'fleet', id: 'fleet-1' }, true);
       show(Look);
       theirFleet({ composition: [...twice, ship('C', 20)] });
-      expect(screen.getByText(/^Keeping yours replaces their ships, .*, with .*\./)).toBeTruthy();
+      expect(
+        screen.getByText(/^Keeping yours replaces their ships: .* instead of .*\./),
+      ).toBeTruthy();
       keep();
       expect(list()).toEqual([['Wasp', 9], ['Wasp', 3]]); // prettier-ignore
     },
