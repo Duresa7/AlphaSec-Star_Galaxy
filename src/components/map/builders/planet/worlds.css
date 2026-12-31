@@ -1,4 +1,4 @@
-/* The choices for planets with real relief. Every corner is square, in both looks. */
+/* The choices for planets with real relief. */
 
 .map-builder .w-tiles {
   display: grid;
@@ -12,7 +12,7 @@
   align-content: start;
   gap: 4px;
   padding: 5px 2px 7px;
-  border-radius: 0;
+  border-radius: var(--p-radius);
   font-size: 12.5px;
   line-height: 1.2;
   text-align: center;
@@ -43,10 +43,6 @@
   gap: 8px;
 }
 
-.map-builder .w-row .p-button {
-  border-radius: 0;
-}
-
 .map-builder .w-counts {
   display: grid;
   gap: 6px;
@@ -66,7 +62,7 @@
 
 .map-builder .w-counts button {
   min-height: 36px;
-  border-radius: 0;
+  border-radius: var(--p-radius);
   font-weight: 550;
   transition: background-color 140ms ease;
 }

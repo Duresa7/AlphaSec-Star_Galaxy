@@ -484,10 +484,8 @@ describe.each(['modern', 'console'] as const)('%s: focus after a builder closes'
   const open = () => {
     choose({ kind: 'fleet', id: 'f1' }, true);
     show(look);
-    if (look === 'modern') {
-      fireEvent.click(screen.getByRole('tab', { name: 'Ships' }));
-      press('Edit Ships');
-    } else fireEvent.click(screen.getByRole('switch', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Ships' }));
+    press('Edit Ships');
     const opener = screen.getByRole('button', { name: 'Open fleet builder' });
     opener.focus();
     fireEvent.click(opener);

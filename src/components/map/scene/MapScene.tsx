@@ -40,7 +40,8 @@ import { WarmUp } from './WarmUp';
 import { mapHandlers } from './handlers';
 import { MapMarker } from './MapMarker';
 import { chevron, disc, ring } from './markerShapes';
-import { drawnRadius } from './markerPictures';
+import { asideOf, findBerths, forgetAsides, stepAsides } from './berths';
+import { drawnRadius, sizeAt } from './markerPictures';
 import { PictureStudio } from './PictureStudio';
 import {
   frameListeners,
@@ -157,8 +158,16 @@ function labelCorner(spot: ScreenSpot, w: number, h: number, side: Side): [numbe
 }
 
 const LABEL_SORT_SECONDS = 0.14;
-/** Marker weight from which a name is shown even if it hides part of another marker. */
+/**
+ * Marker weight from which a name is shown even if it hides part of another marker. On a map of
+ * small markers it takes less to stand out.
+ */
 const NAMED_ANYWAY = 2;
+const STANDS_OUT = 1.5;
+function namedAnyway(ordered: Marker[]) {
+  const middle = ordered[ordered.length >> 1]?.weight ?? 0;
+  return Math.min(NAMED_ANYWAY, middle * STANDS_OUT);
+}
 
 /** Moves labels, the ring around the selection and anything else pinned to the map. */
 function Projector({
@@ -176,8 +185,10 @@ function Projector({
   const lastSort = useRef(0);
   const shown = useRef(new Map<string, Side>());
   const ordered = useMemo(() => [...markers].sort((a, b) => b.weight - a.weight), [markers]);
+  const enough = useMemo(() => namedAnyway(ordered), [ordered]);
+  const berths = useMemo(() => (plain ? [] : findBerths(markers)), [markers, plain]);
 
-  useFrame(({ camera, clock }) => {
+  useFrame(({ camera, clock }, dt) => {
     const { width: w, height: h } = mapView;
     const ui = useGalaxyUIStore.getState();
     const { selectedFleetId, selectedSystemId, viewMode } = useGalaxySelectionStore.getState();
@@ -195,9 +206,28 @@ function Projector({
       if (point.current.z > 1) return null;
       return { x: ((point.current.x + 1) / 2) * w, y: ((1 - point.current.y) / 2) * h, r, reach };
     };
+    const { y: height } = camera.position;
+    if (onMap) {
+      stepAsides(
+        berths,
+        height,
+        (m) => {
+          const size = sizeAt(m.kind, m.size, height);
+          const painted = paintedRadius(size, height, h);
+          return drawnRadius(painted, size, h) / painted;
+        },
+        {
+          dt,
+          carried: ui.carrying ? ui.hoveredId : null,
+          still: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        },
+      );
+    } else forgetAsides();
     screenSpots.clear();
     for (const m of markers) {
-      const spot = spotOf(m.x, m.z, m.size);
+      const aside = asideOf(m.id);
+      const size = plain ? m.size : sizeAt(m.kind, m.size, height);
+      const spot = spotOf(m.x + aside.x, m.z + aside.z, size);
       if (spot) screenSpots.set(m.id, spot);
     }
     if (ui.placement) {
@@ -244,8 +274,9 @@ function Projector({
           if (!choice || hides < choice.hides) choice = { box: [x, y, lw, lh], side, hides };
           if (!hides) break;
         }
-        // Lesser places wait for their name until there is room for it further in.
-        if (choice?.hides && !force && m.weight < NAMED_ANYWAY) return;
+        // Lesser places wait for their name until there is room for it further in, unless they are
+        // what someone is looking for.
+        if (choice?.hides && !force && !ui.searchQuery && m.weight < enough) return;
         if (!choice) return;
         taken.push(choice.box);
         next.set(m.id, choice.side);
@@ -575,7 +606,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
           : markers.map((marker, i) => (
               <MapMarker key={marker.id} marker={marker} rank={i + 1} plain={plain} />
             ))}
-        <PictureStudio />
+        <PictureStudio markers={markers} idle={charted && !plain && !closeUp} />
         {!closeUp && (
           <ModelBoundary files={CIVILIAN_MODEL_PATHS}>
             <Suspense fallback={null}>

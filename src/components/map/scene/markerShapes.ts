@@ -31,11 +31,7 @@ function arrowPoints(edge: number): THREE.Vector2[] {
   });
 }
 
-const arrow = (edge = 0, hole?: number) => {
-  const shape = new THREE.Shape(arrowPoints(edge));
-  if (hole !== undefined) shape.holes.push(new THREE.Path(arrowPoints(hole)));
-  return new THREE.ShapeGeometry(shape);
-};
+const arrow = (edge = 0) => new THREE.ShapeGeometry(new THREE.Shape(arrowPoints(edge)));
 
 export const chevron = arrow();
 export const disc = new THREE.CircleGeometry(1, 40);
@@ -43,34 +39,40 @@ export const ring = new THREE.RingGeometry(1.28, 1.42, 48);
 export const sheet = new THREE.PlaneGeometry(2, 2);
 
 /*
- * Close by, the thing itself stands on a dark plate with a line around it in the colour of its
- * side. The plate keeps that colour clear in front of the brightest part of the galaxy.
+ * Close by, the sign stays and the thing itself lies in it, so that whose it is can be told from
+ * just as far away as before. What is left of the sign is an even band around it.
  */
-const LINE = { from: 0.15, to: 0.235 };
-const PLATE = 0.34;
 
-/** Contested places have a broken line, so that colour is not all that says so. */
-const DASHES = 8;
-const DASHED = 0.7;
-const brokenLine = () => {
-  const [inner, outer] = [1 + LINE.from, 1 + LINE.to];
-  const turn = (Math.PI * 2) / DASHES;
-  const dashes = Array.from({ length: DASHES }, (_, i) => {
-    const shape = new THREE.Shape();
-    shape.absarc(0, 0, outer, i * turn, (i + DASHED) * turn, false);
-    shape.absarc(0, 0, inner, (i + DASHED) * turn, i * turn, true);
-    return shape;
-  });
-  return new THREE.ShapeGeometry(dashes, 10);
+/** How far the band reaches beyond the sign it grows out of. */
+export const BAND = 0.22;
+/** How far its dark backing reaches beyond that. */
+const BACKED = 0.14;
+
+/** Contested places have a broken band, so that colour is not all that says so. */
+const GAPS = 8;
+const GAP = 0.3;
+const gaps = () => {
+  const turn = (Math.PI * 2) / GAPS;
+  const outer = 1 + BAND + 0.02;
+  return new THREE.ShapeGeometry(
+    Array.from({ length: GAPS }, (_, i) => {
+      const shape = new THREE.Shape();
+      shape.absarc(0, 0, outer, (i - GAP / 2) * turn, (i + GAP / 2) * turn, false);
+      shape.lineTo(0, 0);
+      return shape;
+    }),
+    4,
+  );
 };
 
 export const base = {
   planet: {
-    plate: new THREE.CircleGeometry(1 + PLATE, 56),
-    line: new THREE.RingGeometry(1 + LINE.from, 1 + LINE.to, 72),
-    brokenLine: brokenLine(),
+    backing: new THREE.CircleGeometry(1 + BAND + BACKED, 56),
+    band: new THREE.CircleGeometry(1 + BAND, 64),
+    gaps: gaps(),
+    well: disc,
   },
-  fleet: { plate: arrow(PLATE), line: arrow(LINE.to, LINE.from), floor: arrow(LINE.from) },
+  fleet: { backing: arrow(BAND + BACKED), band: arrow(BAND), gaps: null, well: chevron },
 };
 
 export const BACKING = new THREE.Color('#04060a');

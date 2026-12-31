@@ -141,11 +141,17 @@ export function Holotable({
 
   const shown = useRef(0);
   const tone = useMemo(() => lightOf(barColor), [barColor]);
+  // Beside a planet the picture gets its screen colours at the end. Under ships it is drawn straight
+  // to the screen and brings them along, or orange would turn red.
+  const lines = useMemo(
+    () => (light < 1 ? tone : tone.clone().convertLinearToSRGB()),
+    [tone, light],
+  );
   useFrame((_, dt) => {
     const u = material.uniforms;
     if (arrived()) shown.current = Math.min(1, shown.current + dt / REVEAL_SECONDS);
     const eased = reduce ? Math.ceil(shown.current) : 1 - (1 - shown.current) ** 4;
-    u.uTone.value = tone;
+    u.uTone.value = lines;
     u.uSign.value = sign;
     u.uShares.value = ring;
     u.uShared.value = arcs ? 1 : 0;

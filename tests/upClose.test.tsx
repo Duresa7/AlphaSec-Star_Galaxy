@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import * as THREE from 'three';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,8 +14,7 @@ vi.mock('@/hooks/useAuth', () => ({
 import Console from '../src/components/map/console/Console';
 import { choose, clearSelection, isCloseUp } from '../src/components/map/core/selection';
 import Modern from '../src/components/map/modern/Modern';
-import { mapView } from '../src/components/map/scene/mapView';
-import { lightOf } from '../src/components/map/upclose/light';
+import { lightOf, strongOf } from '../src/components/map/upclose/light';
 import { rosterOf, shipLabel } from '../src/components/map/upclose/roster';
 import { overlap, routeTo } from '../src/components/map/upclose/routes';
 import { closeUpTargets, Targets, type Spot } from '../src/components/map/upclose/targets';
@@ -212,8 +211,8 @@ beforeEach(async () => {
 });
 afterEach(() => closeUpTargets.clear());
 
-describe.each(Object.entries(looks))('a fleet up close in %s', (name, Look) => {
-  const openList = () => name === 'Modern' && fireEvent.click(tab('Ships'));
+describe.each(Object.entries(looks))('a fleet up close in %s', (_, Look) => {
+  const openList = () => fireEvent.click(tab('Ships'));
 
   it('points out the ships of an entry by pointer, by keyboard and by pressing', () => {
     show(Look);
@@ -271,19 +270,44 @@ describe.each(Object.entries(looks))('a fleet up close in %s', (name, Look) => {
     show(Look);
     expect(screen.getAllByText('Darth Malgus').length).toBeGreaterThan(0);
     const pages = screen.queryAllByRole('tab').map((t) => t.textContent);
-    for (const page of name === 'Modern' ? pages : [null]) {
-      if (page) fireEvent.click(tab(page));
+    expect(pages).toEqual(['Overview', 'Ships']);
+    for (const page of pages) {
+      fireEvent.click(tab(page!));
       expect(screen.queryByRole('button', { name: /Edit|Delete|Move|builder/ })).toBeNull();
       expect(screen.queryByRole('switch', { name: 'Edit' })).toBeNull();
       expect(screen.queryByRole('slider')).toBeNull();
       expect(screen.queryByText('Click text to edit it')).toBeNull();
     }
-    if (name === 'Modern') expect(pages).toEqual(['Overview', 'Ships']);
     expect(button(/^140 Terminus/)).toBeTruthy();
-    if (name === 'Modern') fireEvent.click(tab('Overview'));
-    expect(button(name === 'Modern' ? 'See it on the map' : 'Back to map')).toBeTruthy();
+    fireEvent.click(tab('Overview'));
+    expect(button('See it on the map')).toBeTruthy();
+  });
+
+  it('has one way back, and leaves it to be found on the map', () => {
+    show(Look);
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    fireEvent.click(button('Galaxy'));
+    expect(isCloseUp()).toBe(false);
+    expect(useGalaxySelectionStore.getState().selectedFleetId).toBe('f');
+  });
+
+  it('goes back on Escape as well', () => {
+    show(Look);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(isCloseUp()).toBe(false);
   });
 });
+
+it.each(['#000197', '#560606', '#0000cf', '#cbcccc', '#0000ff'])(
+  'fills an area with %s so strongly that nobody takes it for another side',
+  (color) => {
+    const [before, after] = [new THREE.Color(color), strongOf(color)];
+    const { h, s } = before.getHSL({ h: 0, s: 0, l: 0 });
+    const now = after.getHSL({ h: 0, s: 0, l: 0 });
+    if (s > 0.1) expect(Math.abs(now.h - h)).toBeLessThan(0.02);
+    expect(after.r * 0.21 + after.g * 0.72 + after.b * 0.07).toBeGreaterThan(0.1);
+  },
+);
 
 describe('the datapad', () => {
   it('has its pages on tabs that the arrow keys go through', () => {
@@ -376,36 +400,55 @@ describe('a planet up close', () => {
   });
 });
 
-describe("Console's desk under a fleet", () => {
-  const covered = () => mapView.framed.bottom;
+describe('a planet among others', () => {
+  it.each(Object.entries(looks))('leads back to its system and to the galaxy in %s', (_, Look) => {
+    const [system] = data().systems;
+    const planets = ['one', 'two'].map((id) => ({ ...system.planets[0], id, name: id }));
+    useGalaxyDataStore.setState({ systems: [{ ...system, planets }] });
+    choose({ kind: 'system', id: system.id, planetId: 'two' }, true);
+    show(Look);
+    expect(button('Galaxy')).toBeTruthy();
+    fireEvent.click(button(`Back to the ${system.name} system`));
+    expect(isCloseUp()).toBe(true);
+    expect(useGalaxySelectionStore.getState().selectedPlanetId).toBeNull();
+  });
+});
 
-  it('gives the ships their room back above it when it grows for editing, and after', () => {
-    show(Console);
-    act(() => useGalaxySelectionStore.setState({ viewMode: 'fleet' }));
-    const edit = screen.getByRole('switch', { name: 'Edit' });
-    fireEvent.click(edit);
-    const tall = covered();
-    expect(tall).toBe(mapView.insets.bottom);
-    expect(mapView.easing).toBe(true);
-    fireEvent.click(edit);
-    expect(covered()).toBeLessThan(tall);
-    expect(covered()).toBe(mapView.insets.bottom);
+describe("Console's desk while something is open", () => {
+  const desk = () => screen.getByRole('region', { name: 'Control desk' });
+
+  it('is gone, and comes back as it was', () => {
+    for (const folded of [false, true]) {
+      useGalaxyUIStore.setState({ deskFolded: folded });
+      act(() => choose({ kind: 'fleet', id: 'f' }, true));
+      const { unmount } = show(Console);
+      expect(desk().hasAttribute('data-away')).toBe(true);
+      for (const name of ['Navigate', 'Build', 'Menu']) {
+        expect(button(name).closest('[inert]'), name).toBeTruthy();
+      }
+      fireEvent.click(button('Galaxy'));
+      expect(desk().hasAttribute('data-away')).toBe(false);
+      expect(desk().hasAttribute('data-folded')).toBe(folded);
+      unmount();
+    }
   });
 
-  it('leaves the galaxy alone when it grows on the map', () => {
-    act(() => choose({ kind: 'fleet', id: 'f' }, false));
+  it('leaves saving, zooming and the whole galaxy within reach', () => {
     show(Console);
-    const before = mapView.framed;
-    fireEvent.click(screen.getByRole('switch', { name: 'Edit' }));
-    expect(mapView.framed).toBe(before);
+    act(() => void data().updateFleetStats('f', { commander: 'Darth Jadus' }));
+    for (const name of ['Save', 'Undo', 'Discard']) {
+      expect(button(name).closest('[inert]'), name).toBeNull();
+    }
+    for (const name of ['Zoom in', 'Zoom out', 'Whole galaxy']) {
+      const usable = screen.getAllByRole('button', { name }).filter((b) => !b.closest('[inert]'));
+      expect(usable, name).toHaveLength(1);
+    }
   });
 
-  it('says what the line leads to on its edge while the list is folded away', () => {
-    useGalaxyUIStore.setState({ deskFolded: true });
+  it('comes back for a search', () => {
     show(Console);
-    const desk = within(screen.getByRole('region', { name: 'Control desk' }));
-    expect(desk.getByText('18 × Sith Dreadnought')).toBeTruthy();
-    act(() => closeUpTargets.pick('terminus', 'view'));
-    expect(desk.getByText('140 × Terminus-class Destroyer')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(isCloseUp()).toBe(false);
+    expect(screen.getByRole('combobox').closest('[inert]')).toBeNull();
   });
 });

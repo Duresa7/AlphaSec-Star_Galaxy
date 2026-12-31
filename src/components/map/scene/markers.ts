@@ -9,11 +9,11 @@ import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { useFactionStore } from '@/store/factionStore';
 import { count } from '../core/text';
-import { fleetPicture, planetPicture, type MarkerPicture } from './markerPictures';
+import { fleetPicture, planetPicture, type MarkerKind, type MarkerPicture } from './markerPictures';
 
 export interface Marker {
   id: string;
-  kind: 'system' | 'fleet';
+  kind: MarkerKind;
   name: string;
   /** Second line of a fleet's label. */
   detail: string;
@@ -117,7 +117,8 @@ export function useMarkers(charted: boolean): Marker[] {
         x: fleet.position.x,
         z: fleet.position.z,
         custom: Boolean(fleet.isCustom),
-        weight: size + 2,
+        // After the planets around it, which are what people find their way by.
+        weight: size * 1.5,
         contested: fleet.faction === 'contested',
         designed: false,
         picture: fleetPicture(fleet),

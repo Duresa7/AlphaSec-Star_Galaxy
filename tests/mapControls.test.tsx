@@ -14,10 +14,17 @@ vi.mock('@/hooks/useAuth', () => ({
 import Console from '../src/components/map/console/Console';
 import { startMoving } from '../src/components/map/core/actions';
 import type { LookProps } from '../src/components/map/core/look';
-import { choose, clearSelection, resolveSelection } from '../src/components/map/core/selection';
+import {
+  choose,
+  clearSelection,
+  isCloseUp,
+  resolveSelection,
+} from '../src/components/map/core/selection';
 import { Tooltips } from '../src/components/map/core/Tooltips';
 import Modern from '../src/components/map/modern/Modern';
+import { mapHandlers } from '../src/components/map/scene/handlers';
 import { mapView } from '../src/components/map/scene/mapView';
+import type { Marker } from '../src/components/map/scene/markers';
 import { useGalaxyDataStore } from '../src/store/galaxyDataStore';
 import { useGalaxyUIStore } from '../src/store/galaxyUIStore';
 
@@ -130,23 +137,6 @@ describe("Console's desk", () => {
     expect(usable(button('Open desk'))).toBe(true);
   });
 
-  it('stays folded when a place is chosen, names it and leads to its details', async () => {
-    useGalaxyUIStore.setState({ deskFolded: true });
-    render(page(Console));
-    act(() => choose(DAWN, false));
-    expect(isFolded()).toBe(true);
-    const details = button('Details');
-    expect(within(details.closest<HTMLElement>('.con-plate')!).getByText('Dawn')).toBeTruthy();
-    details.focus();
-    fireEvent.click(details);
-    expect(isFolded()).toBe(false);
-    await waitFor(() => expect(document.activeElement?.textContent).toBe('Dawn'));
-    // Only opened for this. What was chosen before still holds.
-    expect(ui().deskFolded).toBe(true);
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(isFolded()).toBe(true);
-  });
-
   it('takes the keyboard out of what is folded away', () => {
     useGalaxyUIStore.setState({ deskFolded: false });
     render(page(Console));
@@ -163,7 +153,9 @@ describe("Console's desk", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('combobox')));
     fireEvent.click(screen.getByRole('option', { name: /Dawn/ }));
     expect(isFolded()).toBe(true);
-    expect(document.activeElement).toBe(button('Details'));
+    // It is opened, and the keyboard goes along.
+    expect(isCloseUp()).toBe(true);
+    expect(document.activeElement).toBe(button('Galaxy'));
   });
 
   it('keeps unsaved changes and what is wrong with them in sight', () => {
@@ -204,6 +196,14 @@ describe("Console's desk", () => {
     expect(ui().placement).toBeNull();
   });
 
+  it('opens what is pressed on the map at once, without anything to approach first', () => {
+    render(page(Console));
+    expect(screen.queryByRole('button', { name: /Approach|Target/ })).toBeNull();
+    act(() => mapHandlers.current.onPick({ kind: 'fleet', id: fleet.id } as Marker, false));
+    expect(isCloseUp()).toBe(true);
+    expect(screen.getByRole('complementary', { name: 'Details' })).toBeTruthy();
+  });
+
   it('is open during the tour of it', () => {
     useGalaxyUIStore.setState({ deskFolded: true });
     const { rerender } = render(page(Console));
@@ -222,10 +222,6 @@ describe("Console's desk", () => {
     expect(mapView.insets.bottom).toBeGreaterThan(low);
     fireEvent.click(button('Navigate'));
     expect(desk().hasAttribute('data-tall')).toBe(false);
-    act(() => choose(DAWN, false));
-    fireEvent.click(screen.getByRole('switch', { name: 'Edit' }));
-    expect(desk().hasAttribute('data-tall')).toBe(true);
-    fireEvent.click(screen.getByRole('switch', { name: 'Edit' }));
     expect(mapView.insets.bottom).toBe(low);
   });
 
@@ -236,10 +232,9 @@ describe("Console's desk", () => {
     fireEvent.click(button('Fold away'));
     expect(mapView.insets.bottom).toBeLessThan(open);
     expect(mapView.framed).toBe(framed);
-    // Up close, what is being looked at moves over with the desk.
+    // Up close there is no desk, and the datapad needs its room at the side.
     act(() => choose(DAWN, true));
-    fireEvent.click(button('Open desk'));
-    expect(mapView.framed).toBe(mapView.insets);
+    expect(mapView.insets.right).toBeGreaterThan(300);
   });
 });
 

@@ -1,7 +1,7 @@
 // Renders ships under the app's lights with headless Chromium.
 //
 //   node render.mjs <outDir> <sheet,sheet> [ship...]      sheets: angles, close, detail, lights, hero
-//   node render.mjs <outDir> contact                all seven ships on one sheet
+//   node render.mjs <outDir> contact                all ships on one sheet
 //
 // Starts its own Vite server on port 5181 without database settings, then stops it.
 import { Buffer } from 'node:buffer';
@@ -16,7 +16,7 @@ import { launch } from './browser.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 const [outDir, sheetList, ...only] = process.argv.slice(2);
-const source = process.env.SHIPS_DIR ?? 'public/models/fleet/v1';
+const source = process.env.SHIPS_DIR ?? 'public/models/fleet/v1/full';
 
 const SHEETS = {
   angles: (url) => ({
@@ -74,6 +74,10 @@ const LABELS = {
   terminus_destroyer: 'Terminus-class Destroyer',
   interdictor_cruiser: 'Interdictor-class Cruiser',
   hutt_cartel_cruiser: 'Hutt Cartel Cruiser',
+  sunlance_fighter: 'Sunlance',
+  glaive_fighter: 'Glaive',
+  kiln_bomber: 'Kiln',
+  ward_shuttle: 'Ward',
 };
 /** Every ship once in Fleet View light and once in the proposed light. */
 const contact = () => ({

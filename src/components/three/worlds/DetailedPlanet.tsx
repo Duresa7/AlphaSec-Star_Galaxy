@@ -19,6 +19,8 @@ const FULL = { side: 768, pieces: 6 };
 const SMALL = { side: 256, pieces: 1 };
 /** Shown within a moment, while the full one is made and while someone moves a slider. */
 const ROUGH = { side: 128, pieces: 1, perFrame: 3 };
+/** The very first one is made all at once, so that nobody ever sees the planet without it. */
+const FIRST = { side: 96, pieces: 1 };
 /** Seconds nothing has changed before the full one is made. */
 const QUIET = 0.22;
 /** From here on a planet fills enough of the screen to be made in full. */
@@ -87,6 +89,7 @@ export function DetailedPlanet({
   const still = useReducedMotion();
   const whole = useRef<THREE.Group>(null);
   const spin = useRef<THREE.Group>(null);
+  const before = useRef<THREE.Group>(null);
   const [there, setThere] = useState(false);
   const [parts] = useState(() => {
     const shared = createShared();
@@ -149,6 +152,16 @@ export function DetailedPlanet({
     if (!workshopOf(gl).isReady(appearance.world.kind)) return;
 
     const now = progress.current;
+    const show = (loan: Loan) => {
+      now.shown?.giveBack();
+      now.shown = loan;
+      showPictures(shared, loan.bake.pictures, Math.round(detail * CORNERS));
+      // At once, and not only when React gets to it.
+      if (whole.current) whole.current.visible = true;
+      if (before.current) before.current.visible = false;
+      setThere(true);
+      if (loan.sharp) onReady?.();
+    };
     now.quiet = now.key === key ? now.quiet - dt : now.key ? QUIET : 0;
     now.key = key;
     const { making } = now;
@@ -164,17 +177,24 @@ export function DetailedPlanet({
       const change = dt < 0.027 ? 0.5 : dt > 0.031 ? -1 : 0;
       now.pace = Math.min(24, Math.max(1, now.pace + change));
       if (!making.bake.work(making.sharp ? Math.floor(now.pace) : ROUGH.perFrame)) return;
-      now.shown?.giveBack();
-      now.shown = making;
       now.making = undefined;
-      showPictures(shared, making.bake.pictures, Math.round(detail * CORNERS));
-      setThere(true);
-      if (making.sharp) onReady?.();
-      return;
+      return show(making);
     }
     const upToDate = now.shown?.key === key;
     if (upToDate && now.shown?.sharp) return;
     const size = large ? FULL : SMALL;
+    if (!now.shown) {
+      if (before.current) before.current.visible = false;
+      // Several planets that are opened together take turns.
+      if (!workshopOf(gl).isFirstNow()) return;
+      const sharp = isShelved(gl, appearance, size.side);
+      const { side, pieces } = sharp ? size : FIRST;
+      const first = { ...borrowBake(gl, appearance, side, pieces), key, sharp };
+      if (first.bake.work(Infinity)) show(first);
+      // Someone else is still at the table.
+      else first.giveBack();
+      return;
+    }
     const sharp = !large || (upToDate && now.quiet <= 0) || isShelved(gl, appearance, size.side);
     if (upToDate && !sharp) return;
     const { side, pieces } = sharp ? size : ROUGH;
@@ -186,7 +206,7 @@ export function DetailedPlanet({
   const { clouds, atmosphere, world } = appearance;
   return (
     <>
-      {!there && waiting}
+      {!there && <group ref={before}>{waiting}</group>}
       <group ref={whole} scale={radius} visible={there}>
         <group ref={spin}>
           <mesh geometry={ball} material={land} />

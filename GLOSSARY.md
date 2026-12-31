@@ -28,7 +28,7 @@ The glowing table under whatever is open in a close-up, with the **Faction Icon*
 _Avoid_: disc, platform
 
 **Datapad**:
-The panel beside a close-up in the Modern look, in a case that shows which faction made it. In the Console look the desk takes its place.
+The panel beside a close-up, in a case that shows which faction made it. Both looks use it. In the Console look the desk leaves while it is open, and returns with the galaxy map.
 _Avoid_: side panel, inspector (that is the plain panel on the galaxy map)
 
 **Lead Ship**:
@@ -39,7 +39,7 @@ The sign shown beside a faction's name, in the faction's colour. A Star Wars emb
 _Avoid_: logo, badge
 
 **Marker**:
-What stands for a system or fleet on the galaxy map. From afar a disc or an arrow in the faction's colour. Close by on a desktop it is the planet, or the **Lead Ship**, with a line in that colour around it. A contested planet has a broken line, and a fleet none of whose ships have a model shows the sign of their class.
+What stands for a system or fleet on the galaxy map. From afar a disc or an arrow in the faction's colour. Close by on a desktop it is the planet, with a band in that colour around it, or the **Lead Ship** over a base in that colour. A contested planet has gaps in its band. A fleet none of whose ships have a model shows the same ship as it does when opened.
 _Avoid_: icon, pin
 
 **Marker Size**:

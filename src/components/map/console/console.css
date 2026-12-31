@@ -15,7 +15,6 @@
   --p-field: #04141f;
   --p-line-strong: rgba(143, 216, 255, 0.4);
   --p-switch-off: #28495c;
-  --p-radius: 4px;
   --metal: #23262b;
   --metal-hi: #3a3e45;
   --metal-lo: #14161a;
@@ -47,7 +46,6 @@
 .con .map-reticle span {
   inset: -4px;
   border: 0;
-  border-radius: 0;
   --b: 2px solid var(--lit);
   background:
     linear-gradient(var(--lit) 0 0) 0 0 / 10px 2px,
@@ -99,19 +97,27 @@
   --move: 240ms;
 }
 
+/* Up close there is no desk. What stands on its edge comes down to the edge of the screen. */
+.con-desk[data-away] {
+  --now: 0px;
+  --move: 220ms;
+}
+
 .con-desk[data-instant],
 .con-desk[data-instant] * {
   transition-duration: 0s !important;
 }
 
 /* Out of sight, and out of the way of the strip a phone keeps free at the bottom. */
+.con-crown,
 .con-stations,
 .con-screen,
 .con-helm {
   transition: visibility 0s;
 }
 
-.con-desk[data-folded] > :is(.con-stations, .con-screen, .con-helm) {
+.con-desk[data-folded] > :is(.con-stations, .con-screen, .con-helm),
+.con-desk[data-away] > :is(.con-crown, .con-stations, .con-screen, .con-helm) {
   visibility: hidden;
   transition-delay: var(--move);
 }
@@ -198,7 +204,7 @@
   gap: 8px;
   min-height: 44px;
   padding: 0 12px;
-  border-radius: 5px;
+  border-radius: var(--p-radius);
   font-weight: 600;
   line-height: 1.1;
   white-space: nowrap;
@@ -233,9 +239,10 @@
   background: #2b2e34;
 }
 
-/* Three rows of keys on both sides, which is all the height the desk needs. */
+/* Three rows of keys, which is all the height the desk needs. */
 .con-stations,
-.con-helm {
+.con-helm,
+.con-view {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
@@ -254,19 +261,37 @@
   padding-left: 12px;
 }
 
+.con-stations .con-key:first-child,
+.con-stations .con-key:last-child:nth-child(even) {
+  grid-column: 1 / -1;
+}
+
+.con-helm .con-key {
+  height: calc((var(--open) - var(--top) - var(--foot) - 6px) / 2);
+}
+
+/* The same keys on their own, where the desk is not there to hold them. */
+.con-view {
+  position: absolute;
+  z-index: 6;
+  bottom: 20px;
+  left: 18px;
+}
+
+.con-view .con-key {
+  min-height: 40px;
+  font-size: 14px;
+}
+
 .con-stations svg,
-.con-helm svg {
+.con-helm svg,
+.con-view svg {
   width: 18px;
   height: 18px;
 }
 
-.con-approach,
 .con-wide {
   grid-column: 1 / -1;
-}
-
-.con-helm .con-approach {
-  font-size: 16px;
 }
 
 /* ── The main screen ── */
@@ -279,7 +304,7 @@
     visibility 0s,
     height 0s var(--move);
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: var(--p-radius);
   background:
     repeating-linear-gradient(rgba(143, 216, 255, 0.028) 0 1px, transparent 1px 3px),
     radial-gradient(120% 130% at 50% 110%, #0e3a52, #051a27 62%);
@@ -337,7 +362,7 @@
   flex: none;
 }
 
-.con h3 {
+.con-desk h3 {
   font-size: 16px;
   font-weight: 600;
   color: var(--p-accent-text);
@@ -349,36 +374,12 @@
   font-weight: 600;
 }
 
-.con-id {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-}
-
-.con-record {
-  font-family: 'Spline Sans', system-ui, sans-serif;
-  font-size: 15.5px;
-  line-height: 1.5;
-}
-
-.con-list {
-  display: grid;
-  gap: 7px;
-}
-
-.con .p-facts > div {
+.con-desk .p-facts > div {
   grid-template-columns: 96px minmax(0, 1fr);
 }
 
 .con .p-facts {
   gap: 5px;
-}
-
-.con-alert {
-  padding: 6px 10px;
-  border-radius: 4px;
-  color: #ffd9a1;
-  background: #5a3205;
 }
 
 .con-row,
@@ -426,22 +427,6 @@
   text-align: center;
 }
 
-.con-meter {
-  display: flex;
-  gap: 4px;
-}
-
-.con-meter span {
-  flex: 1;
-  height: 26px;
-  border-radius: 2px;
-  background: #16374a;
-}
-
-.con-meter span[data-on] {
-  background: var(--lit);
-}
-
 /* ── Navigate ── */
 .con-find {
   display: grid;
@@ -465,7 +450,7 @@
   gap: 10px;
   padding-left: 12px;
   border: 1px solid var(--p-line-strong);
-  border-radius: 4px;
+  border-radius: var(--p-radius);
   color: var(--p-ink);
   background: var(--p-field);
 }
@@ -502,7 +487,7 @@
   width: 100%;
   min-height: 46px;
   padding: 4px 14px;
-  border-radius: 4px;
+  border-radius: var(--p-radius);
   text-align: left;
   line-height: 1.2;
   background: var(--p-raised);
@@ -520,7 +505,7 @@
   box-shadow: inset 0 0 0 2px var(--p-accent);
 }
 
-.con small {
+.con-desk small {
   display: block;
   margin-top: 1px;
   font-size: 13px;
@@ -558,7 +543,7 @@
   width: 14px;
   height: 26px;
   flex: none;
-  border-radius: 3px;
+  border-radius: var(--p-radius);
   background: #0c202c;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
 }
@@ -580,7 +565,7 @@
 
 .con-only {
   padding: 0 11px;
-  border-radius: 4px;
+  border-radius: var(--p-radius);
   font-weight: 600;
   color: var(--p-accent-text);
   background: var(--p-raised);
@@ -608,22 +593,9 @@
   min-height: 46px;
 }
 
-.con-row .con-key:not(.con-tall),
-.con-row .con-arm {
+.con-row .con-key:not(.con-tall) {
   gap: 8px;
   padding-inline: 10px;
-}
-
-.con-arm {
-  width: auto;
-  min-height: 44px;
-  white-space: nowrap;
-  font-weight: 600;
-}
-
-.con-planets {
-  display: grid;
-  gap: 6px;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -640,13 +612,28 @@
 .con-plates {
   position: absolute;
   bottom: calc(100% + 10px);
-  left: 50%;
+  left: calc(50% - var(--beside) / 2);
   display: grid;
   justify-items: center;
   gap: 8px;
   width: max-content;
   transform: translateX(-50%);
   pointer-events: none;
+}
+
+/* Between the keys for zooming and the datapad. */
+@media (min-width: 1240px) {
+  .con-desk[data-away] .con-plates {
+    --taken: 264px;
+    left: calc((100% - var(--beside) + var(--taken)) / 2);
+  }
+}
+
+/* With less room it goes above those keys. */
+@media (min-width: 761px) and (max-width: 1239px) {
+  .con-desk[data-away] .con-plates {
+    bottom: calc(100% + 120px);
+  }
 }
 
 .con-plates > * {
@@ -659,13 +646,13 @@
   align-items: center;
   gap: 10px;
   /* One width whatever it says, so its buttons stay under the pointer. */
-  width: min(760px, calc(100vw - 36px));
+  width: min(760px, calc(100vw - 36px - var(--beside) - var(--taken, 0px)));
   padding: 8px 12px 11px 16px;
-  border-radius: 8px;
+  border-radius: var(--p-radius);
   background: var(--metal);
-  box-shadow:
-    inset 0 1px 0 var(--metal-hi),
-    0 10px 30px rgba(0, 0, 0, 0.5);
+  box-shadow: inset 0 2px 0 var(--metal-hi);
+  /* Cut like the crown they stand beside. */
+  clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%, 0 14px);
 }
 
 .con-plate {
@@ -708,7 +695,7 @@
   width: 12px;
   height: 26px;
   flex: none;
-  border-radius: 3px;
+  border-radius: var(--p-radius);
   background: var(--lit);
 }
 
@@ -795,6 +782,16 @@
   right: 20px;
 }
 
+/* Not over the datapad. */
+.con:has(aside.pad) .p-toast {
+  right: auto;
+  left: 24px;
+}
+
+.con .p-presets {
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+}
+
 .con-manage .con-col:first-child {
   flex: 0 0 250px;
 }
@@ -825,9 +822,6 @@
     gap: 2px;
     padding: 0 2px;
     font-size: 13px;
-  }
-  .con-helm .con-approach {
-    font-size: 15px;
   }
 }
 
@@ -907,9 +901,8 @@
   .con-helm .con-zoom {
     display: none;
   }
-  .con-helm .con-approach,
   .con-helm .con-wide {
-    height: calc((var(--open) - var(--top) - var(--foot) - 6px) / 2);
+    height: calc(var(--open) - var(--top) - var(--foot));
     flex-direction: column;
     gap: 4px;
   }
@@ -1028,11 +1021,6 @@
   }
   .con-find-side p {
     display: none;
-  }
-  .con-id > span:last-child {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
   .con-input input {
     height: 42px;

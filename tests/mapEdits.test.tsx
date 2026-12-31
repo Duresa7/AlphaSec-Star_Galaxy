@@ -140,14 +140,11 @@ function show(Look: Look) {
       <ToastHost />
     </MemoryRouter>,
   );
-  if (Look === (Console as Look)) fireEvent.click(screen.getByRole('switch', { name: 'Edit' }));
 }
 
-/** Opens a text field the way each look does it. */
-function openField(Look: Look, name: string) {
-  if (Look === (Modern as Look)) {
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${name}: .*Edit$`) }));
-  }
+/** Opens a text field on the datapad. */
+function openField(name: string) {
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${name}: .*Edit$`) }));
   const field = screen.getByRole('textbox', { name });
   fireEvent.focus(field);
   return field;
@@ -191,7 +188,7 @@ describe.each(Object.entries(looks))('%s: text fields', (_, Look) => {
 
   it("leaves someone else's edit alone when nothing was typed", () => {
     show(Look);
-    const field = openField(Look, 'Commander');
+    const field = openField('Commander');
     theirFleet({ commander: 'New Commander' });
     fireEvent.blur(field);
     expect(fleet().commander).toBe('New Commander');
@@ -200,7 +197,7 @@ describe.each(Object.entries(looks))('%s: text fields', (_, Look) => {
 
   it('asks when the same text changed on both sides', () => {
     show(Look);
-    const field = openField(Look, 'Commander');
+    const field = openField('Commander');
     type(field, 'My Commander');
     theirFleet({ commander: 'New Commander' });
     fireEvent.blur(field);
@@ -213,7 +210,7 @@ describe.each(Object.entries(looks))('%s: text fields', (_, Look) => {
 
   it('keeps both edits when they are about different things', () => {
     show(Look);
-    const field = openField(Look, 'Commander');
+    const field = openField('Commander');
     type(field, 'My Commander');
     theirFleet({ name: 'Dusk' });
     fireEvent.blur(field);
@@ -224,7 +221,7 @@ describe.each(Object.entries(looks))('%s: text fields', (_, Look) => {
 
   it('writes nothing when the old words were typed back', () => {
     show(Look);
-    const field = openField(Look, 'Commander');
+    const field = openField('Commander');
     type(field, 'Something');
     type(field, 'Old Commander');
     theirFleet({ commander: 'New Commander' });
@@ -236,7 +233,7 @@ describe.each(Object.entries(looks))('%s: text fields', (_, Look) => {
   it('asks before saving when typed text is finished by pressing Save', () => {
     show(Look);
     act(() => data().setCurrentYear(300));
-    const field = openField(Look, 'Commander');
+    const field = openField('Commander');
     field.focus();
     type(field, 'My Commander');
     theirFleet({ commander: 'New Commander' });
@@ -250,7 +247,7 @@ describe.each(Object.entries(looks))('%s: planets and the year', (_, Look) => {
   it('asks when the record changed on both sides', () => {
     choose({ kind: 'system', id: 'sys-1' }, true);
     show(Look);
-    const field = openField(Look, 'Planetary record');
+    const field = openField('Planetary record');
     type(field, 'My record');
     theirSystem({ planets: [planet('p1', 'Vhal', { description: 'Their record' })] });
     fireEvent.blur(field);
@@ -259,7 +256,6 @@ describe.each(Object.entries(looks))('%s: planets and the year', (_, Look) => {
   });
 
   it('asks when the year changed on both sides', () => {
-    choose({ kind: 'fleet', id: 'fleet-1' }, true);
     show(Look);
     if (Look === (Modern as Look)) {
       fireEvent.click(screen.getByRole('button', { name: /^Year .* ATC$/ }));
@@ -768,10 +764,7 @@ describe('the builders', () => {
 });
 
 describe.each(Object.entries(looks))('%s: deleting', (_, Look) => {
-  /** Modern has these on pages of their own. */
-  const turnTo = (page: string) => {
-    if (Look === (Modern as Look)) fireEvent.click(screen.getByRole('tab', { name: page }));
-  };
+  const turnTo = (page: string) => fireEvent.click(screen.getByRole('tab', { name: page }));
 
   it('names the whole system and every planet that goes with it', () => {
     theirSystem(several());
@@ -846,9 +839,7 @@ describe.each(Object.entries(looks))('%s: control shares', (_, Look) => {
     });
     choose({ kind: 'system', id: 'sys-1' }, true);
     show(Look);
-    if (Look === (Modern as Look)) {
-      fireEvent.click(screen.getByRole('button', { name: 'Edit Who controls it' }));
-    }
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Who controls it' }));
   };
   const slider = (name: RegExp | string) => screen.getByRole<HTMLInputElement>('slider', { name });
 
@@ -887,9 +878,7 @@ describe.each(Object.entries(looks))('%s: control shares', (_, Look) => {
     });
     choose({ kind: 'system', id: 'sys-1' }, true);
     show(Look);
-    if (Look === (Modern as Look)) {
-      fireEvent.click(screen.getByRole('button', { name: 'Edit Who controls it' }));
-    }
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Who controls it' }));
     fireEvent.change(slider('Galactic Republic'), { target: { value: '50' } });
     expect(system().planets[0].faction).toBe('sith_empire');
     fireEvent.click(
@@ -905,9 +894,7 @@ describe.each(Object.entries(looks))('%s: who controls a shared planet', (_, Loo
     theirSystem({ faction, planets: [planet('p1', 'Vhal', { faction, factionControl })] });
     choose({ kind: 'system', id: 'sys-1' }, true);
     show(Look);
-    if (Look === (Modern as Look)) {
-      fireEvent.click(screen.getByRole('button', { name: 'Edit Who controls it' }));
-    }
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Who controls it' }));
   };
   const halves = { galactic_republic: 50, sith_empire: 50 };
   const held = () => system().planets[0];
@@ -1138,7 +1125,9 @@ describe('older data', () => {
     theirFleet({ faction: 'old_clans', modelType: 'star_forge' as Fleet['modelType'] });
     choose({ kind: 'fleet', id: 'fleet-1' }, true);
     show(Console);
+    fireEvent.click(screen.getByRole('button', { name: /^Faction: / }));
     const faction = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Faction' });
+    fireEvent.click(screen.getByRole('button', { name: /^Lead ship: / }));
     const lead = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Lead ship' });
     expect(faction.selectedOptions[0].text).toContain('Unknown faction');
     expect(lead.selectedOptions[0].text).toContain('Unknown ship');
@@ -1150,9 +1139,9 @@ describe('older data', () => {
     theirFleet({ composition: [unknown], shipCount: 7 });
     choose({ kind: 'fleet', id: 'fleet-1' }, true);
     show(Console);
-    fireEvent.click(screen.getByRole('switch', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Ships' }));
     expect(screen.getByText('Unknown')).toBeTruthy();
-    fireEvent.click(screen.getByRole('switch', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Ships' }));
     const field = screen.getByRole<HTMLInputElement>('textbox', {
       name: 'Valor-class Cruiser count',
     });
@@ -1196,6 +1185,7 @@ describe('older data', () => {
     theirSystem({ planets: [planet('p1', 'Vhal', { factionControl: {} })] });
     choose({ kind: 'system', id: 'sys-1' }, true);
     show(Console);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Who controls it' }));
     expect(screen.getByRole<HTMLInputElement>('slider', { name: 'Neutral' }).value).toBe('100');
   });
 });

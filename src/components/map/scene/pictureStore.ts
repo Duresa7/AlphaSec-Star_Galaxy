@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import type { PlanetAppearance } from '@/types';
 import { fetchAfresh } from '@/utils/fetchAfresh';
 import { isCloseUp } from '../core/selection';
-import { classPath, CLASS_SHEET } from '../upclose/classPaths';
 import type { MarkerPicture } from './markerPictures';
 
 /*
@@ -10,53 +9,61 @@ import type { MarkerPicture } from './markerPictures';
  * shared by all that show the same, and let go a while after the last one is done with it.
  */
 
-/** Pixels along each side of a picture. */
-export const PICTURE_SIDE = 384;
+/**
+ * Pixels along each side of a picture. The small one is as sharp as the large one on most markers,
+ * and takes so little room that everything on the map has one ready.
+ */
+export const PICTURE_SIDES = { small: 128, large: 384 } as const;
+export type PictureSize = keyof typeof PICTURE_SIDES;
 /** Long enough to look around and come back. */
 const KEEP_MS = 10_000;
 
 export interface Held {
   key: string;
-  /** Null until it is ready, and for good if it cannot be had. */
+  size: PictureSize;
+  /** Null until it is ready. */
   texture: THREE.Texture | null;
   users: number;
   letGo: () => void;
   /** Runs once nobody uses it. Starts over whenever it is used again. */
   timer?: number;
+  /** How long it can wait to be taken. The lowest goes first. */
+  patience: number;
 }
 
 const held = new Map<string, Held>();
-/** Planets waiting for their picture to be taken, by the key of that picture. */
-const waiting = new Map<string, { appearance: PlanetAppearance; reach: number }>();
 
+/** A planet waiting for its picture to be taken. */
 export interface Sitting {
+  /** That of the picture. */
   key: string;
   appearance: PlanetAppearance;
   reach: number;
+  size: PictureSize;
 }
+const waiting = new Map<string, Sitting>();
 
-/** Whose picture is being taken. */
-let sitter: Sitting | null = null;
-
-/** The next in line, once the one before has been handed in. */
-export function nextSitting(): Sitting | null {
-  if (sitter) return null;
-  for (const [key, subject] of waiting) {
-    waiting.delete(key);
-    return (sitter = { key, ...subject });
+/** Whoever can wait the least, of those that will do. They stay in line until their picture is handed in. */
+export function nextSitting(suits: (sitting: Sitting) => boolean = () => true): Sitting | null {
+  let next: Sitting | null = null;
+  let least = Infinity;
+  for (const sitting of waiting.values()) {
+    if (!suits(sitting)) continue;
+    const patience = held.get(sitting.key)?.patience ?? Infinity;
+    if (!next || patience < least) [next, least] = [sitting, patience];
   }
-  return null;
+  return next;
 }
 
-/** Nobody takes pictures any more. Whoever was not finished waits for the next time. */
-export function leaveStudio() {
-  if (sitter && held.has(sitter.key)) waiting.set(sitter.key, sitter);
-  sitter = null;
-}
+/** Whether somebody still wants this picture, and has not got it. */
+export const isWaiting = ({ key }: Sitting) => waiting.has(key);
+
+/** Whether a marker in sight needs it, or it is only being prepared. */
+export const isNeeded = ({ key }: Sitting) => held.get(key)?.patience !== Infinity;
 
 /** Hands in a picture that was taken. Nobody may be waiting for it any more. */
 export function hangPicture(key: string, texture: THREE.Texture, letGo: () => void) {
-  if (sitter?.key === key) sitter = null;
+  waiting.delete(key);
   const entry = held.get(key);
   if (!entry) return letGo();
   entry.texture = texture;
@@ -64,10 +71,13 @@ export function hangPicture(key: string, texture: THREE.Texture, letGo: () => vo
 }
 
 /** Unpacks a picture away from the page, so that nothing stutters. Its edges are ready to blend. */
-async function hangable(source: Blob | OffscreenCanvas) {
+async function hangable(source: Blob, size: PictureSize) {
   const bitmap = await createImageBitmap(source, {
     premultiplyAlpha: 'premultiply',
     imageOrientation: 'flipY',
+    resizeWidth: PICTURE_SIDES[size],
+    resizeHeight: PICTURE_SIDES[size],
+    resizeQuality: 'high',
   });
   const texture = new THREE.Texture(bitmap);
   texture.flipY = false;
@@ -77,11 +87,11 @@ async function hangable(source: Blob | OffscreenCanvas) {
   return { texture, letGo: () => (texture.dispose(), bitmap.close()) };
 }
 
-async function fetchPicture(url: string) {
+async function fetchPicture(url: string, size: PictureSize) {
   const read = async () => {
     const answer = await fetch(url);
     if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
-    return hangable(await answer.blob());
+    return hangable(await answer.blob(), size);
   };
   return read().catch(async () => {
     // Once more, past what the browser has stored.
@@ -90,52 +100,54 @@ async function fetchPicture(url: string) {
   });
 }
 
-/** A ship's sign, turned to point up like everything that flies on the map. */
-async function paintSign(shipClass: string) {
-  const canvas = new OffscreenCanvas(PICTURE_SIDE, PICTURE_SIDE);
-  const context = canvas.getContext('2d')!;
-  const { width, height } = CLASS_SHEET;
-  const scale = (PICTURE_SIDE * 0.86) / width;
-  context.translate(PICTURE_SIDE / 2, PICTURE_SIDE / 2);
-  context.rotate(-Math.PI / 2);
-  context.scale(scale, scale);
-  context.translate(-width / 2, -height / 2);
-  const shape = new Path2D(classPath(shipClass));
-  context.lineJoin = 'round';
-  context.lineWidth = 2.4;
-  context.strokeStyle = '#0a1019';
-  context.stroke(shape);
-  context.fillStyle = '#dbe4ef';
-  context.fill(shape, 'evenodd');
-  return hangable(canvas);
-}
+/** How long to wait before asking again for a picture that did not come. Longer every time. */
+const AGAIN_MS = { first: 4_000, most: 60_000 };
 
-function begin(picture: MarkerPicture) {
-  const { key, reach } = picture;
+function begin(picture: MarkerPicture, entry: Held, wait = AGAIN_MS.first) {
+  const { key, size } = entry;
   if (picture.from === 'design') {
-    return void waiting.set(key, { appearance: picture.appearance, reach });
+    const { appearance, reach } = picture;
+    return void waiting.set(key, { key, appearance, reach, size });
   }
-  // Without a picture the simple marker stays. It is asked for again when it is next needed.
-  const arriving =
-    picture.from === 'sign' ? paintSign(picture.shipClass) : fetchPicture(picture.url);
-  void arriving.then(
+  void fetchPicture(picture.url, size).then(
     ({ texture, letGo }) => hangPicture(key, texture, letGo),
-    () => undefined,
+    // Until it comes the simple marker stays.
+    () =>
+      window.setTimeout(() => {
+        if (held.get(key) === entry) begin(picture, entry, Math.min(wait * 2, AGAIN_MS.most));
+      }, wait),
   );
 }
 
 /** Asks for a picture. Whoever does has to call `release` with it once. */
-export function holdPicture(picture: MarkerPicture): Held {
-  let entry = held.get(picture.key);
+export function holdPicture(picture: MarkerPicture, size: PictureSize = 'large'): Held {
+  const large = picture.key;
+  // The large one does for both.
+  const small = size === 'small' && !held.get(large)?.texture;
+  const key = small ? `${large} small` : large;
+  let entry = held.get(key);
   if (!entry) {
-    entry = { key: picture.key, texture: null, users: 0, letGo: () => undefined };
-    held.set(picture.key, entry);
-    begin(picture);
+    entry = {
+      key,
+      size: small ? 'small' : 'large',
+      texture: null,
+      users: 0,
+      letGo: () => undefined,
+      patience: Infinity,
+    };
+    held.set(key, entry);
+    begin(picture, entry);
   }
   window.clearTimeout(entry.timer);
   entry.users += 1;
   return entry;
 }
+
+const isThere = (key: string) => Boolean(held.get(key)?.texture);
+
+/** The size to ask for first: the small one, if that is there and the one that is wanted is not. */
+export const sizeToStart = ({ key }: MarkerPicture, wanted: PictureSize): PictureSize =>
+  !isThere(key) && isThere(`${key} small`) ? 'small' : wanted;
 
 export function releasePicture(entry: Held) {
   const { key } = entry;

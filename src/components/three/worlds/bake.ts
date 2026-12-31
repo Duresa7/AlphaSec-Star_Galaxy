@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { WORLD_WORDS, type WorldKind } from '@/config/worlds';
 import type { PlanetAppearance } from '@/types';
+import { buildAhead } from '@/components/three/buildAhead';
 import { seedOffset } from '@/components/three/proceduralPlanetMaterial';
 import { CLOUD_SHADER, colorShader, COPY_SHADER, FILL_VERTEX, landShader } from './landShaders';
 
@@ -117,6 +118,7 @@ class Workshop {
   table: THREE.WebGLCubeRenderTarget | null = null;
   private atTable: object | null = null;
   private clearing?: number;
+  private asked = -1;
 
   constructor(readonly gl: THREE.WebGLRenderer) {}
 
@@ -127,11 +129,16 @@ class Workshop {
     return false;
   }
 
+  /** Whether it has been, without asking for it. */
+  wasBuilt(kind: WorldKind) {
+    return this.ready.get(kind) === true;
+  }
+
   private async build(kind: WorldKind) {
     const { land, color } = this.tools(kind);
     const { copy, cloud } = this.shared;
     for (const { scene, material } of [copy, cloud, land, color]) {
-      await this.gl.compileAsync(scene, flat);
+      await buildAhead(this.gl, scene, flat);
       const { currentProgram } = this.gl.properties.get(material) as {
         currentProgram?: { getUniforms: () => unknown };
       };
@@ -179,6 +186,19 @@ class Workshop {
       this.table = cube(side, THREE.HalfFloatType, THREE.RGBAFormat, false);
     }
     return true;
+  }
+
+  /** Whether nobody has asked this yet in the frame that is being drawn. */
+  isFirstNow() {
+    const { frame } = this.gl.info.render;
+    if (frame === this.asked) return false;
+    this.asked = frame;
+    return true;
+  }
+
+  /** Whether somebody is working at it. */
+  get isBusy() {
+    return this.atTable !== null;
   }
 
   leaveTable(who: object) {
@@ -237,11 +257,14 @@ function apply({ uniforms: u }: Tool, { world, seed, waterLevel }: Detailed) {
   u.uWater.value = waterLevel;
 }
 
+/** What a pixel of each picture takes the chip, next to one of the land itself. */
+const EFFORT = { land: 1, copy: 0.03, color: 0.37, normal: 0.05, lit: 0.32, cloud: 0.47 };
+
 /** A planet's pictures at one size, worked on piece by piece. */
 export class Bake {
   readonly pictures: Pictures;
   private targets: Record<'height' | 'color' | 'normal' | 'cloud', THREE.WebGLCubeRenderTarget>;
-  private jobs: Array<() => void> = [];
+  private jobs: Array<{ run: () => void; effort: number }> = [];
   done = false;
 
   constructor(
@@ -249,7 +272,7 @@ export class Bake {
     look: Detailed,
     private side: number,
     /** Pieces along each side of a face. More of them hold up a frame for less long. */
-    pieces: number,
+    private pieces: number,
   ) {
     const heightSide = Math.min(side, 512);
     this.targets = {
@@ -266,17 +289,29 @@ export class Bake {
       cloud: cloud.texture,
       heightSide,
     };
+    this.begin(look);
+  }
+
+  /** Starts on another planet, over the pictures of the one before. */
+  begin(look: Detailed) {
+    this.rest();
+    this.done = false;
+    const { shop, side, pieces } = this;
+    const { height, color, normal, cloud } = this.targets;
+    const { heightSide } = this.pictures;
     const { world } = look;
     const tools = shop.tools(world.kind);
     const table = () => shop.table!;
     const { relief } = RELIEF[world.kind];
+    const lit = Boolean(WORLD_WORDS[world.kind].light);
 
-    this.plan(tools.land, table, side, pieces, () => apply(tools.land, look));
+    this.plan(tools.land, table, side, pieces, EFFORT.land, () => apply(tools.land, look));
     this.plan(
       tools.copy,
       () => height,
       heightSide,
       1,
+      EFFORT.copy,
       () => {
         tools.copy.uniforms.uLand.value = table().texture;
       },
@@ -287,6 +322,7 @@ export class Bake {
         () => target,
         side,
         pieces,
+        !part ? EFFORT.color : lit ? EFFORT.lit : EFFORT.normal,
         () => {
           const u = tools.color.uniforms;
           apply(tools.color, look);
@@ -307,6 +343,7 @@ export class Bake {
       () => cloud,
       heightSide,
       Math.ceil(pieces / 2),
+      EFFORT.cloud,
       () => {
         const u = tools.cloud.uniforms;
         u.uSeed.value.copy(seedOffset(look.seed + 977));
@@ -322,18 +359,21 @@ export class Bake {
     target: () => THREE.WebGLCubeRenderTarget,
     side: number,
     pieces: number,
+    perPixel: number,
     prepare: () => void,
   ) {
     const size = Math.ceil(side / pieces);
+    const effort = perPixel * size * size;
     for (let face = 0; face < 6; face++) {
       for (let i = 0; i < pieces * pieces; i++) {
         const x = (i % pieces) * size;
         const y = Math.floor(i / pieces) * size;
         const last = face === 5 && i === pieces * pieces - 1;
-        this.jobs.push(() => {
+        const run = () => {
           prepare();
           this.shop.draw(tool, target(), face, { x, y, side: size }, last);
-        });
+        };
+        this.jobs.push({ run, effort });
       }
     }
   }
@@ -342,15 +382,30 @@ export class Bake {
   work(count: number) {
     if (this.done) return true;
     if (!this.shop.takeTable(this, this.side)) return false;
-    for (const job of this.jobs.splice(0, count)) job();
+    for (const { run } of this.jobs.splice(0, count)) run();
     this.done = !this.jobs.length;
     if (this.done) this.shop.leaveTable(this);
     return this.done;
   }
 
-  dispose() {
+  /** How many of the next pieces come to about this much effort, in pixels of land. At least one. */
+  piecesFor(effort: number) {
+    let count = 0;
+    for (let left = effort; count < this.jobs.length; count++) {
+      left -= this.jobs[count].effort;
+      if (left < 0) break;
+    }
+    return Math.max(1, count);
+  }
+
+  /** Puts the work down, and lets others at the table. */
+  rest() {
     this.jobs = [];
     this.shop.leaveTable(this);
+  }
+
+  dispose() {
+    this.rest();
     for (const target of Object.values(this.targets)) letGo(this.shop.gl, target);
   }
 }

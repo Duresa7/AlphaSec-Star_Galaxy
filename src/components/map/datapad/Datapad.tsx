@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowLeft, Maximize2, Move, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Maximize2, Move, Trash2 } from 'lucide-react';
 import type { Fleet, Planet, StarSystem } from '@/types';
 import { useRole } from '@/hooks/useRole';
 import { shipCatalog, shipName } from '@/data/shipCatalog';
@@ -26,9 +26,17 @@ import {
 } from '../core/editors';
 import { editFleet, editPlanet } from '../core/edits';
 import { FactionIcon } from '../core/FactionIcon';
-import { FactionSelect, IconButton, PanelHeading } from '../core/fields';
+import { FactionSelect, PanelHeading } from '../core/fields';
 import { useFaction } from '../core/hooks';
-import { backToMap, choose, factionOf, idOf, isCustom, type Resolved } from '../core/selection';
+import {
+  backToMap,
+  choose,
+  factionOf,
+  idOf,
+  isCloseUp,
+  isCustom,
+  type Resolved,
+} from '../core/selection';
 import { Sheet } from '../core/Sheet';
 import { count, writtenRecord } from '../core/text';
 import { EdgeTag, Picture, Shares, ShipEntry, Sign, Strength } from '../upclose/parts';
@@ -54,7 +62,6 @@ interface PadProps {
   width?: number;
   sheet?: { heights: number[]; snap: number; onSnap: (at: number) => void };
   onBack: () => void;
-  onClose: () => void;
 }
 
 export function Datapad(props: PadProps) {
@@ -79,7 +86,6 @@ function Pad({
   width,
   sheet,
   onBack,
-  onClose,
   head,
   pages,
   tip,
@@ -110,6 +116,15 @@ function Pad({
     return () => cancelAnimationFrame(frame);
   }, [key, from, list]);
 
+  // Whoever goes back with the keyboard goes on from the map.
+  useLayoutEffect(() => {
+    const pad = screen.current?.parentElement;
+    return () => {
+      if (isCloseUp() || !pad?.contains(document.activeElement)) return;
+      document.querySelector<HTMLElement>('.map-surface')?.focus({ preventScroll: true });
+    };
+  }, []);
+
   const turn = (to: number) => {
     setPage(to);
     keys.current?.querySelectorAll('button')[to]?.focus();
@@ -128,9 +143,6 @@ function Pad({
             Galaxy
           </button>
           {tip && <span>Click text to edit it</span>}
-          <IconButton label="Close" onClick={onClose}>
-            <X aria-hidden="true" />
-          </IconButton>
         </div>
         <LockNote target={targetOf(resolved)} />
         <div className="pad-head">{head}</div>
@@ -190,7 +202,7 @@ function Pad({
             heights={sheet.heights}
             snap={Math.min(sheet.snap, sheet.heights.length - 1)}
             onSnap={sheet.onSnap}
-            onDismiss={onClose}
+            onDismiss={onBack}
           >
             {body}
           </Sheet>
@@ -493,7 +505,7 @@ function PlanetPad({
       name: 'Overview',
       content: (
         <>
-          {alert && <p className="mod-alert">{alert}</p>}
+          {alert && <p className="in-alert">{alert}</p>}
           <Fold
             title="Who controls it"
             editable={admin}
@@ -523,7 +535,7 @@ function PlanetPad({
             editable={admin}
             summary={<Facts facts={planetFacts(planet, system)} />}
           >
-            <div className="mod-stack">
+            <div className="in-stack">
               <PlanetWorldFields planet={planet} />
             </div>
           </Fold>
@@ -535,7 +547,7 @@ function PlanetPad({
             <NotablePlacesField planet={planet} />
           </Fold>
           {admin && (
-            <section className="mod-block">
+            <section className="in-block">
               <header>
                 <h3>Look</h3>
               </header>
@@ -564,7 +576,7 @@ function PlanetPad({
               name ? editPlanet(planet, { name }, contested) : undefined
             }
           />
-          <div className="mod-by">
+          <div className="in-by">
             <p className="pad-side">
               <Side faction={planet.faction} />
             </p>
@@ -582,7 +594,7 @@ function PlanetPad({
               className="p-link"
               onClick={() => choose({ kind: 'system', id: system.id })}
             >
-              Part of the {system.name} system
+              Back to the {system.name} system
             </button>
           )}
         </>
@@ -602,7 +614,7 @@ function SystemPad({ system, ...pad }: PadProps & { system: StarSystem }) {
       name: 'Overview',
       content: (
         <>
-          <section className="mod-block">
+          <section className="in-block">
             <header>
               <h3>{count(system.planets.length, 'planet')}</h3>
             </header>

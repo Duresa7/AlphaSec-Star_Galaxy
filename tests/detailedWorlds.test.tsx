@@ -37,7 +37,7 @@ vi.mock('@/lib/supabase', () => ({
 }));
 
 import { WorldControls, WorldStart } from '../src/components/map/builders/planet/WorldChoices';
-import { isDetailed, pictureKey, type Detailed } from '../src/components/three/worlds/bake';
+import { Bake, isDetailed, pictureKey, type Detailed } from '../src/components/three/worlds/bake';
 import { presetOf } from '../src/components/map/core/edits';
 import { PLANET_PRESETS } from '../src/config/planetPresets';
 import {
@@ -280,5 +280,55 @@ describe('the controls', () => {
     expect(back.disabled).toBe(false);
     fireEvent.click(back);
     expect(onChange).toHaveBeenLastCalledWith(picked);
+  });
+});
+
+describe('the pictures of a world', () => {
+  const [first, second] = WORLD_PRESETS.map(({ appearance }) => appearance as Detailed);
+  function workshop() {
+    const drawn: unknown[] = [];
+    const tool = { uniforms: new Proxy({}, { get: () => ({ value: { copy() {}, set() {} } }) }) };
+    let at: object | null = null;
+    return {
+      drawn,
+      table: { texture: null },
+      isTaken: () => at !== null,
+      tools: () => ({ land: tool, copy: tool, color: tool, cloud: tool }),
+      takeTable: (who: object) => (at ??= who) === who,
+      leaveTable: (who: object) => void (at = at === who ? null : at),
+      draw: () => void drawn.push(at),
+    };
+  }
+  const start = (shop: ReturnType<typeof workshop>) =>
+    new Bake(shop as unknown as ConstructorParameters<typeof Bake>[0], first, 96, 1);
+
+  it('are only finished once every piece has been drawn', () => {
+    const shop = workshop();
+    const bake = start(shop);
+    let rounds = 0;
+    while (!bake.work(bake.piecesFor(30_000))) rounds += 1;
+    // The land, its height, its colours, its slopes and its clouds, on all six faces.
+    expect(shop.drawn).toHaveLength(30);
+    expect(rounds).toBeGreaterThan(2);
+    expect(shop.isTaken()).toBe(false);
+  });
+
+  it('always move on, however little there is to spare', () => {
+    const bake = start(workshop());
+    expect(bake.piecesFor(0)).toBe(1);
+  });
+
+  it('start over for the next planet, and let others work when they are put down', () => {
+    const shop = workshop();
+    const bake = start(shop);
+    bake.work(7);
+    expect(shop.isTaken()).toBe(true);
+    bake.rest();
+    expect(shop.isTaken()).toBe(false);
+    bake.begin(second);
+    expect(bake.done).toBe(false);
+    bake.work(30);
+    expect(bake.done).toBe(true);
+    expect(shop.drawn).toHaveLength(37);
   });
 });

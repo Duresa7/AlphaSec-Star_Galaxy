@@ -14,29 +14,35 @@ import { launch } from './browser.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const [list, seconds = '4'] = process.argv.slice(2);
+const port = Number(process.env.MEASURE_PORT ?? 5191);
 const server = await createServer({
   root,
   mode: 'ships-measure',
   logLevel: 'error',
   cacheDir: path.join(root, 'scripts/ships/node_modules/.vite-measure'),
   optimizeDeps: { entries: [], include: ['three'] },
-  server: { port: 5191, strictPort: true, host: '127.0.0.1', watch: null, hmr: false },
+  server: { port, strictPort: true, host: '127.0.0.1', watch: null, hmr: false },
 });
 await server.listen();
 const browser = await launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   page.on('pageerror', (e) => console.error('page:', e.message));
-  await page.goto('http://127.0.0.1:5191/scripts/ships/preview/live.html');
+  await page.goto(`http://127.0.0.1:${port}/scripts/ships/preview/live.html`);
   await page.waitForFunction(() => globalThis.measure);
   for (const view of JSON.parse(list)) {
-    const v = {
-      ...view,
-      url: `/scripts/ships/.cache/out/${view.detail ?? 'plain'}/${view.ship}.glb`,
-    };
-    v.escort = `/scripts/ships/.cache/out/${view.escortDetail ?? 'light'}/${view.ship}.glb`;
+    const v = { ...view };
+    const file = (name, detail) => `/scripts/ships/.cache/out/${detail}/${name}.glb`;
+    if (view.group) {
+      v.group = view.group.map((name) => file(name, 'light'));
+    } else {
+      v.url = file(view.ship, view.detail ?? 'plain');
+      v.escort = file(view.ship, view.escortDetail ?? 'light');
+    }
     const r = await page.evaluate(([x, s]) => globalThis.measure(x, s), [v, Number(seconds)]);
-    console.log(JSON.stringify({ ship: view.ship, note: view.note, ...r }));
+    console.log(
+      JSON.stringify({ ship: view.ship ?? `group of ${v.group.length}`, note: view.note, ...r }),
+    );
   }
 } finally {
   await browser.close();

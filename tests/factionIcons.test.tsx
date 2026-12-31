@@ -404,14 +404,6 @@ describe('where icons are shown', () => {
     await waitFor(() => expect(drawn(near(/^Sith Empire/))).toBe('sith'));
   });
 
-  it('is on the plate of a folded desk', async () => {
-    useGalaxyUIStore.setState({ deskFolded: true });
-    show('console');
-    act(() => choose({ kind: 'fleet', id: 'f' }));
-    const plate = await screen.findByRole('button', { name: 'Details' });
-    expect(drawn(plate.parentElement)).toBe('sith');
-  });
-
   it('stands in the list of factions to choose from, and follows the choice', () => {
     show('console');
     press('Build');

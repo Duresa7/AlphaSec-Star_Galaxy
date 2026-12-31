@@ -798,8 +798,7 @@ describe.each(['modern', 'console'] as const)('%s: rights that are taken away', 
   const openName = async () => {
     act(() => choose({ kind: 'fleet', id: 'dawn' }, true));
     await wait(500);
-    if (look === 'console') fireEvent.click(screen.getByRole('switch', { name: 'Edit' }));
-    else fireEvent.click(screen.getByRole('button', { name: /^Name: / }));
+    fireEvent.click(screen.getByRole('button', { name: /^Name: / }));
     return screen.getByRole('textbox', { name: 'Name' });
   };
 
@@ -937,14 +936,13 @@ const closeTab = () => {
   return close.defaultPrevented;
 };
 const message = () => useGalaxyUIStore.getState().toast?.message;
-const openPanel = async (look: MapLook, where: Parameters<typeof choose>[0]) => {
+const openPanel = async (where: Parameters<typeof choose>[0]) => {
   act(() => choose(where, true));
   await wait(500);
-  if (look === 'console') fireEvent.click(screen.getByRole('switch', { name: 'Edit' }));
 };
-const openName = async (look: MapLook) => {
-  await openPanel(look, { kind: 'fleet', id: 'dawn' });
-  if (look === 'modern') fireEvent.click(screen.getByRole('button', { name: /^Name: / }));
+const openName = async () => {
+  await openPanel({ kind: 'fleet', id: 'dawn' });
+  fireEvent.click(screen.getByRole('button', { name: /^Name: / }));
   return screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' });
 };
 
@@ -1118,7 +1116,7 @@ describe('while something is being saved', () => {
 
   it('says nothing about a save that takes no longer than usual', async () => {
     await openMap();
-    await openPanel('modern', dawn);
+    await openPanel(dawn);
     act(COMMANDER);
     const held = holdSave();
     await save(500);
@@ -1134,7 +1132,7 @@ describe('while something is being saved', () => {
     it('keeps what is being typed, and hands it over when that is done', async () => {
       await openMap(look);
       act(COMMANDER);
-      const field = await openName(look);
+      const field = await openName();
       field.focus();
       fireEvent.change(field, { target: { value: 'Half' } });
       const held = holdSave();
@@ -1160,7 +1158,7 @@ describe('while something is being saved', () => {
     it('keeps it when its field has gone in the meantime', async () => {
       await openMap(look);
       act(COMMANDER);
-      const field = await openName(look);
+      const field = await openName();
       fireEvent.change(field, { target: { value: 'Typed' } });
       const held = holdSave();
       await save(1000);
@@ -1176,7 +1174,7 @@ describe('while something is being saved', () => {
     it('lets go of it when Escape is pressed instead', async () => {
       await openMap(look);
       act(COMMANDER);
-      const field = await openName(look);
+      const field = await openName();
       fireEvent.change(field, { target: { value: 'Typed' } });
       const held = holdSave();
       await save(1000);
@@ -1191,7 +1189,7 @@ describe('while something is being saved', () => {
   it('asks about what was typed if someone else changed the same in the meantime', async () => {
     await openMap();
     act(COMMANDER);
-    const field = await openName('modern');
+    const field = await openName();
     fireEvent.change(field, { target: { value: 'Typed' } });
     const held = holdSave();
     await save(1000);
@@ -1207,7 +1205,9 @@ describe('while something is being saved', () => {
   it('keeps a point of interest that was added meanwhile', async () => {
     await openMap('console');
     act(CLIMATE);
-    await openPanel('console', vhalOne);
+    await openPanel(vhalOne);
+    fireEvent.click(screen.getByRole('tab', { name: 'The world' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Points of interest' }));
     const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Points of interest' });
     const held = holdSave();
     await save(500);

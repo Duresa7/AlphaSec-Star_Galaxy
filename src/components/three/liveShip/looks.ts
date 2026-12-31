@@ -104,6 +104,68 @@ const HAMMERHEAD: ShipLook = {
 };
 
 export const LOOKS: Record<string, ShipLook> = {
+  sunlance_fighter: {
+    ...REPUBLIC_LAMPS,
+    rhythm: { ...STEADY, strobe: [2.5, 1.1, 0.17, 0.06] },
+    belly: 0.14,
+    flame: {
+      ...CLEAN,
+      core: [1, 0.98, 0.8],
+      body: [1, 0.57, 0.14],
+      edge: [0.86, 0.21, 0.04],
+      length: 3.55,
+      knots: 0.54,
+      spread: -0.055,
+      brightness: 0.82,
+    },
+  },
+  glaive_fighter: {
+    ...SITH_LAMPS,
+    rhythm: { ...STEADY, strobe: [1.9, 1.4, 0, 0.09] },
+    belly: 0.16,
+    flame: {
+      ...CLEAN,
+      core: [0.78, 0.95, 1],
+      body: [0.14, 0.54, 1],
+      edge: [0.04, 0.15, 0.92],
+      length: 3.35,
+      fill: 1.85,
+      width: 0.89,
+      knots: 0.46,
+      brightness: 0.72,
+    },
+  },
+  kiln_bomber: {
+    ...SITH_LAMPS,
+    rhythm: { ...STEADY, strobe: [3.4, 1.2, 0.34, 0.12] },
+    belly: 0.16,
+    flame: {
+      ...CLEAN,
+      core: [1, 0.94, 0.75],
+      body: [1, 0.46, 0.11],
+      edge: [0.6, 0.13, 0.04],
+      length: 2.45,
+      fill: 1.46,
+      turbulence: 0.54,
+      knots: 0.14,
+      brightness: 0.72,
+    },
+  },
+  ward_shuttle: {
+    ...SITH_LAMPS,
+    rhythm: { ...STEADY, beacon: [2.4, 0.6, 0.28, 0.44] },
+    belly: 0.15,
+    flame: {
+      ...CLEAN,
+      core: [0.88, 0.99, 1],
+      body: [0.32, 0.7, 1],
+      edge: [0.01, 0.26, 0.76],
+      length: 2.9,
+      fill: 1.6,
+      knots: 0.1,
+      brightness: 0.8,
+    },
+  },
   republic_frigate: HAMMERHEAD,
   thranta_corvette: {
     rhythm: {

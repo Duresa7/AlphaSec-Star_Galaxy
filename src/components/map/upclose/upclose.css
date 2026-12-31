@@ -126,7 +126,7 @@
 .up-strength i {
   flex: 1;
   height: 14px;
-  border-radius: var(--up-segment, 3px);
+  border-radius: var(--p-radius);
   background: var(--p-switch-off);
 }
 
@@ -138,7 +138,7 @@
   display: grid;
   place-items: center;
   aspect-ratio: 18 / 11;
-  border-radius: calc(var(--key-round, 6px) / 2 + 2px);
+  border-radius: var(--p-radius);
   background: radial-gradient(
     closest-side,
     oklch(from var(--tone) 0.5 min(c, 0.08) h / 0.4),
@@ -253,7 +253,7 @@
   gap: 9px;
   min-height: 42px;
   padding: 0 14px;
-  border-radius: var(--key-round, 6px);
+  border-radius: var(--p-radius);
   font-weight: 550;
   white-space: nowrap;
   color: var(--up-ink);

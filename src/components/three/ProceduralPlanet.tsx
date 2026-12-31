@@ -6,12 +6,15 @@ import { isDetailed } from '@/components/three/worlds/bake';
 import { DetailedPlanet } from '@/components/three/worlds/DetailedPlanet';
 import {
   ATMOSPHERE_SHELL,
+  CLOUD_SHELL,
   RING_INNER,
   RING_OUTER,
+  RING_TILT,
   createAtmosphereMaterial,
   createCloudMaterial,
   createRingMaterial,
   createSurfaceMaterial,
+  planetLayers,
   updateAtmosphereMaterial,
   updateCloudMaterial,
   updateRingMaterial,
@@ -79,12 +82,7 @@ function PlainPlanet({
     if (cloudRef.current) cloudRef.current.rotation.y += delta * 0.085;
   });
 
-  const isHolo = appearance.renderStyle === 'holo';
-  const showClouds = !isHolo && appearance.clouds > 0;
-  const showRings = !isHolo && appearance.rings > 0;
-  // The schematic surface is transparent and so writes no depth, which would let
-  // the shell's far hemisphere fill the disc. Its own fresnel supplies the rim.
-  const showAtmosphere = !isHolo && appearance.atmosphere > 0;
+  const shown = planetLayers(appearance);
 
   const cloudDetail = Math.round(detail * 0.75);
   const shellDetail = Math.round(detail * 0.5);
@@ -96,22 +94,22 @@ function PlainPlanet({
         <primitive object={surfaceMaterial} attach="material" />
       </mesh>
 
-      {showClouds && (
+      {shown.clouds && (
         <mesh ref={cloudRef}>
-          <sphereGeometry args={[1.015, cloudDetail, cloudDetail]} />
+          <sphereGeometry args={[CLOUD_SHELL, cloudDetail, cloudDetail]} />
           <primitive object={cloudMaterial} attach="material" />
         </mesh>
       )}
 
-      {showAtmosphere && (
+      {shown.atmosphere && (
         <mesh>
           <sphereGeometry args={[ATMOSPHERE_SHELL, shellDetail, shellDetail]} />
           <primitive object={atmosphereMaterial} attach="material" />
         </mesh>
       )}
 
-      {showRings && (
-        <mesh rotation={[-Math.PI / 2 + 0.18, 0, 0.12]}>
+      {shown.rings && (
+        <mesh rotation={RING_TILT}>
           <ringGeometry args={[RING_INNER, RING_OUTER, detail * 2]} />
           <primitive object={ringMaterial} attach="material" />
         </mesh>
