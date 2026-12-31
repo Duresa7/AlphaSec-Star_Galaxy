@@ -91,6 +91,33 @@ it('blocks standalone faction deletes and transfers only the removed faction and
   await expect(db.query("update custom_fleets set faction='former'")).rejects.toThrow();
 });
 
+it('returns only systems with a matching owner or share key, even in mixed planet lists', async () => {
+  await db.exec('begin');
+  try {
+    await db.exec(`
+      insert into custom_factions(id,label,marker_color,bar_color) values ('42','42','red','red');
+      insert into custom_systems(id,name,planets) values
+        ('owner','1','[null,7,{"faction":42,"factionControl":["42"]},"42"]'),
+        ('share','2','[{"faction":"neutral","factionControl":{"42":"25","neutral":10}}]'),
+        ('empty','3','[{"factionControl":{"42":null}}]'),
+        ('object','4','{"faction":"42"}'),
+        ('unrelated','5','[{"factionControl":["42"]},{"factionControl":"42"},
+          {"factionControl":{"neutral":"42"}},{"nested":{"faction":"42"}}]');
+    `);
+    const { rows } = await db.query(`
+      select s->>'id' as id, s->'planets' as planets
+      from jsonb_array_elements(delete_faction_and_reassign('42')->'systems') s order by 1
+    `);
+    expect(rows).toEqual([
+      { id: 'empty', planets: [{ factionControl: {} }] },
+      { id: 'owner', planets: [null, 7, { faction: 'neutral', factionControl: ['42'] }, '42'] },
+      { id: 'share', planets: [{ faction: 'neutral', factionControl: { neutral: 35 } }] },
+    ]);
+  } finally {
+    await db.exec('rollback');
+  }
+});
+
 it.each([
   [
     { gone1: null, neutral: 35, other: 65 },
