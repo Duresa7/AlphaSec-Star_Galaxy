@@ -43,12 +43,6 @@
   transition: none !important;
 }
 
-.map-loading {
-  position: absolute;
-  z-index: 100;
-  inset: 0;
-}
-
 .map-root button,
 .map-root select,
 .map-root input[type='range'],

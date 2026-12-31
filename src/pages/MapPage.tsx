@@ -14,7 +14,7 @@ import { useRole } from '@/hooks/useRole';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { workOwner } from '@/store/unsavedWork';
-import { GalaxyLoading } from '@/components/map/GalaxyLoading';
+import { arrive, clearArrival, useArrival, useWaiting } from '@/components/map/arrival/arrival';
 import { MapScene } from '@/components/map/scene/MapScene';
 import { TITLE } from '@/components/map/core/account';
 import { leaveMap, resumeEditing, stopEditing } from '@/components/map/core/actions';
@@ -22,6 +22,7 @@ import { OutOfDate, QuestionHost, ToastHost } from '@/components/map/core/overla
 import { Tooltips } from '@/components/map/core/Tooltips';
 import { clearSelection, useCloseUp, useResolved } from '@/components/map/core/selection';
 import { startOver } from '@/components/map/scene/mapView';
+import { onceDrawn } from '@/components/map/scene/onScreen';
 import { useIsPhone, type LoadState } from '@/components/map/core/hooks';
 import { lookFor, type LookProps } from '@/components/map/core/look';
 import { finishTyping, onceFieldsAreGone } from '@/components/map/core/useDraft';
@@ -115,9 +116,24 @@ export function MapPage() {
   // interface around them are known.
   const [drawn, setDrawn] = useState(false);
   const onDrawn = useCallback(() => setDrawn(true), []);
+  const [arrived, setArrived] = useState(false);
   useEffect(() => {
-    if (drawn && load !== 'loading') startOver();
+    if (!drawn || load === 'loading') return;
+    startOver();
+    return onceDrawn((map) => {
+      arrive(map);
+      setArrived(true);
+    });
   }, [drawn, load]);
+  useWaiting(arrived ? null : 2);
+  const covered = useArrival((s) => s.screen !== null);
+  // The ending belongs to the map. It does not go on over another page.
+  useEffect(
+    () => () => {
+      if (useArrival.getState().map) clearArrival();
+    },
+    [],
+  );
 
   useEffect(() => {
     if (load !== 'ready') return;
@@ -129,10 +145,10 @@ export function MapPage() {
 
   const [tour, setTour] = useState(false);
   useEffect(() => {
-    if (load !== 'ready' || hasSeenTour()) return;
+    if (load !== 'ready' || covered || hasSeenTour()) return;
     const timer = window.setTimeout(() => setTour(true), TOUR_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [load]);
+  }, [load, covered]);
   const onTour = useCallback((running: boolean) => {
     if (!running) window.localStorage.setItem(TOUR_STORAGE_KEY, 'true');
     setTour(running);
@@ -194,17 +210,6 @@ export function MapPage() {
         </AnimatePresence>
       </Suspense>
       <QuestionHost />
-      <AnimatePresence>
-        {(load === 'loading' || !drawn) && (
-          <motion.div
-            className="map-loading"
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.32, ease: 'easeOut' }}
-          >
-            <GalaxyLoading caption="Initializing navicomputer" />
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }

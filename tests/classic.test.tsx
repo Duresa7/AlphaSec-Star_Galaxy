@@ -26,7 +26,8 @@ import type { LookProps } from '../src/components/map/core/look';
 import { LookPicker } from '../src/components/map/core/overlays';
 import { choose, isCloseUp, resolveSelection } from '../src/components/map/core/selection';
 import { mapHandlers } from '../src/components/map/scene/handlers';
-import { landing } from '../src/components/map/scene/mapView';
+import { LoadingScreen } from '../src/components/map/arrival/LoadingScreen';
+import { frameListeners, landing, mapView } from '../src/components/map/scene/mapView';
 import { MapPage } from '../src/pages/MapPage';
 import { useGalaxyDataStore } from '../src/store/galaxyDataStore';
 import { useGalaxySelectionStore } from '../src/store/galaxySelectionStore';
@@ -142,9 +143,15 @@ describe('the map page', () => {
     render(
       <MemoryRouter>
         <MapPage />
+        <LoadingScreen />
       </MemoryRouter>,
     );
     await waitFor(() => expect(document.querySelector('.map-look > *')).not.toBeNull());
+    // Nothing is drawn here, so the frames that show the map come from the test.
+    act(() => {
+      mapView.startOver = false;
+      for (let frame = 0; frame < 2; frame++) for (const heard of frameListeners) heard();
+    });
     return document.querySelector('.map-root')!;
   };
 

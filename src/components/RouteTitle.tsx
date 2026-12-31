@@ -7,7 +7,6 @@ const ROUTE_TITLES = [
   { path: '/privacy', title: 'Privacy Policy' },
   { path: '/terms', title: 'Terms of Service' },
   { path: '/credits', title: 'Credits' },
-  { path: '/map-loading', title: 'Loading Map' },
   { path: '/map', title: 'Map' },
   { path: '/settings', title: 'Settings' },
   { path: '/reset-password', title: 'Reset Password' },

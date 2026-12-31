@@ -5,6 +5,8 @@ import { AuthModal } from '@/components/auth/AuthModal';
 import type { AuthFormMode } from '@/hooks/useAuthForm';
 import { NotificationBell } from '@/components/NotificationBell';
 import { Footer } from '@/components/Footer';
+import { setOff } from '@/components/map/arrival/arrival';
+import { prepareScreen } from '@/components/map/arrival/screens';
 import { getUserIdentity } from '@/utils/getUserIdentity';
 import { ParticleText, type ParticleTextHandle } from '@/components/ui/particle-text';
 import type { BeltPlanetParams } from '@/components/ui/asteroid-belt-planet';
@@ -209,7 +211,10 @@ export function LandingPage() {
             {session ? (
               <Link
                 className="portfolio-hero__nav-link portfolio-hero__nav-link--icon"
-                to="/map-loading"
+                to="/map"
+                onPointerEnter={prepareScreen}
+                onFocus={prepareScreen}
+                onClick={setOff}
                 aria-label="Interactive Galaxy Map"
                 data-hover-label="Interactive Galaxy Map"
               >

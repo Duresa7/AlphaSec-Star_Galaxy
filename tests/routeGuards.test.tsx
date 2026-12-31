@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { AdminRoute } from '@/components/auth/AdminRoute';
 import { BossmanRoute } from '@/components/auth/BossmanRoute';
+import { useArrival } from '@/components/map/arrival/arrival';
 import { GalaxyRoute } from '@/components/auth/GalaxyRoute';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import type { AuthContextValue } from '@/contexts/authContextHelpers';
@@ -204,7 +205,7 @@ describe('route guards', () => {
   });
 
   describe('GalaxyRoute', () => {
-    it('shows the galaxy loading state while auth is pending', () => {
+    it('keeps the loading screen up while auth is pending', () => {
       vi.useFakeTimers();
       authState.value.loading = true;
 
@@ -215,7 +216,8 @@ describe('route guards', () => {
         </GalaxyRoute>,
       );
 
-      expect(screen.getByLabelText('Verifying clearance')).toBeTruthy();
+      expect(screen.queryByText('map')).toBeNull();
+      expect(useArrival.getState().screen).toBeTruthy();
     });
 
     it('shows access denied for authenticated users without galaxy access', () => {

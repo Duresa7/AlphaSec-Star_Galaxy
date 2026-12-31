@@ -7,11 +7,10 @@ import { BossmanRoute } from '@/components/auth/BossmanRoute';
 import { GalaxyRoute } from '@/components/auth/GalaxyRoute';
 import { PageBoundary } from '@/components/PageBoundary';
 import { RouteTitle } from '@/components/RouteTitle';
+import { Waiting } from '@/components/map/arrival/arrival';
+import { LoadingScreen } from '@/components/map/arrival/LoadingScreen';
 
 const MapPage = lazy(() => import('@/pages/MapPage').then((m) => ({ default: m.MapPage })));
-const MapLoadingPage = lazy(() =>
-  import('@/pages/MapLoadingPage').then((m) => ({ default: m.MapLoadingPage })),
-);
 const PrivacyPolicyPage = lazy(() =>
   import('@/pages/PrivacyPolicyPage').then((m) => ({ default: m.PrivacyPolicyPage })),
 );
@@ -44,50 +43,45 @@ const FeedbackPage = lazy(() =>
   import('@/pages/FeedbackPage').then((m) => ({ default: m.FeedbackPage })),
 );
 
+function Spinner() {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: '100vh',
+        background: '#0a0a0a',
+      }}
+    >
+      <div
+        style={{
+          width: 32,
+          height: 32,
+          border: '3px solid rgba(255,255,255,0.1)',
+          borderTopColor: '#fff',
+          borderRadius: '50%',
+          animation: 'spin 0.8s linear infinite',
+        }}
+      />
+    </div>
+  );
+}
+
 function App() {
   const { pathname } = useLocation();
   return (
     <>
       <RouteTitle />
       <PageBoundary path={pathname}>
-        <Suspense
-          fallback={
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                height: '100vh',
-                background: '#0a0a0a',
-              }}
-            >
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  border: '3px solid rgba(255,255,255,0.1)',
-                  borderTopColor: '#fff',
-                  borderRadius: '50%',
-                  animation: 'spin 0.8s linear infinite',
-                }}
-              />
-            </div>
-          }
-        >
+        <Suspense fallback={pathname === '/map' ? <Waiting step={1} /> : <Spinner />}>
           <Routes>
             <Route path="/" element={<LandingPage />} />
             <Route path="/privacy" element={<PrivacyPolicyPage />} />
             <Route path="/terms" element={<TermsPage />} />
             <Route path="/credits" element={<CreditsPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
-            <Route
-              path="/map-loading"
-              element={
-                <GalaxyRoute>
-                  <MapLoadingPage />
-                </GalaxyRoute>
-              }
-            />
+            <Route path="/map-loading" element={<Navigate to="/map" replace />} />
             <Route
               path="/map"
               element={
@@ -168,6 +162,7 @@ function App() {
           </Routes>
         </Suspense>
       </PageBoundary>
+      <LoadingScreen />
     </>
   );
 }

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { Navigate, useLocation } from 'react-router';
 import { useAuth } from '@/hooks/useAuth';
 import { useRole } from '@/hooks/useRole';
-import { GalaxyLoading } from '@/components/map/GalaxyLoading';
+import { Waiting } from '@/components/map/arrival/arrival';
 
 const AUTH_GUARD_TIMEOUT_MS = 8_000;
 
@@ -64,7 +64,7 @@ export function GalaxyRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (loading && !session && !authWaitExpired) {
-    return <GalaxyLoading caption="Verifying clearance" />;
+    return <Waiting step={0} />;
   }
 
   if (!session && sessionUnconfirmed) {
@@ -85,7 +85,7 @@ export function GalaxyRoute({ children }: { children: React.ReactNode }) {
 
   if (!canAccessGalaxy) {
     // Without an answer, nobody knows yet what this account may do.
-    if (!profile && profileLoadingInitial) return <GalaxyLoading caption="Verifying clearance" />;
+    if (!profile && profileLoadingInitial) return <Waiting step={0} />;
     if (!profile && profileError) {
       return (
         <Notice title="Could not check your access" onRetry={() => void refreshProfile()}>

@@ -9,7 +9,6 @@ describe('route titles', () => {
     ['/privacy', 'AlphaSec United | Privacy Policy'],
     ['/terms', 'AlphaSec United | Terms of Service'],
     ['/credits', 'AlphaSec United | Credits'],
-    ['/map-loading', 'AlphaSec United | Loading Map'],
     ['/map', 'AlphaSec United | Map'],
     ['/settings', 'AlphaSec United | Settings'],
     ['/admin', 'AlphaSec United | Admin'],
