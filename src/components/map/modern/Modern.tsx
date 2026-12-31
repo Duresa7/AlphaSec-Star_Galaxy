@@ -428,7 +428,7 @@ function MapTitle({ shown }: { shown: boolean }) {
 /** Kept apart from the bar and from adding things, and in one place whatever else is open. */
 function ZoomControls() {
   return (
-    <div className="mod-zoom" role="group" aria-label="Zoom" data-tour="zoom" data-tips="right">
+    <div className="mod-zoom" role="group" aria-label="Zoom" data-tour="zoom">
       <div>
         <IconButton label="Zoom in" onClick={zoomIn}>
           <Plus aria-hidden="true" />

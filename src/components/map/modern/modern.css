@@ -180,8 +180,26 @@
   font-style: normal;
 }
 
+/* One row in the corner, below the panels that open on this side, so that it never has to move. */
+@media (min-width: 761px) {
+  .mod-zoom {
+    right: 20px;
+    bottom: 26px;
+    left: auto;
+    display: flex;
+  }
+  .mod-zoom > div {
+    display: flex;
+  }
+  .mod-zoom .p-icon + .p-icon {
+    order: -1;
+    border-top: 0;
+    border-right: 1px solid rgba(255, 255, 255, 0.1);
+  }
+}
+
 /* No room beside the bar for the full name. */
-@media (max-width: 1120px) {
+@media (max-width: 1240px) {
   .mod-whole {
     flex-direction: column;
     justify-content: center;
@@ -198,6 +216,12 @@
   }
 }
 
+@media (min-width: 761px) and (max-width: 1240px) {
+  .mod-whole {
+    height: 44px;
+  }
+}
+
 /* ── The bar ── */
 .mod-dock {
   position: absolute;
@@ -208,6 +232,16 @@
   gap: 10px;
   width: min(670px, calc(100vw - 152px));
   transform: translateX(-50%);
+}
+
+/* Not in the middle any more, or it would lie over the zoom buttons. */
+@media (min-width: 761px) and (max-width: 1060px) {
+  .mod-dock {
+    left: 20px;
+    grid-template-columns: minmax(0, 1fr);
+    width: min(670px, calc(100vw - 205px));
+    transform: none;
+  }
 }
 
 .mod-bar {
@@ -661,7 +695,7 @@
 }
 
 /* ── Side panel ── */
-/* Ends above the bar, which never moves for it. With room to spare it runs the full height. */
+/* Ends above the bar and the zoom buttons, which never move for it. */
 .mod-side {
   position: absolute;
   z-index: 15;
@@ -811,12 +845,6 @@
 .mod-sheet {
   border-radius: var(--p-radius);
   background: rgba(26, 27, 32, 0.96);
-}
-
-@media (min-width: 1580px) {
-  .mod-side {
-    bottom: 16px;
-  }
 }
 
 @media (max-width: 760px) {
