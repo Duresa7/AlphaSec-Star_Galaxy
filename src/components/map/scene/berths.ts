@@ -32,15 +32,48 @@ interface Berth {
   around: Marker[];
 }
 
+const cellOf = (position: number) => Math.floor(position / NEAR);
+
+function nearbyCells(position: number) {
+  const cell = cellOf(position);
+  // Beyond safe integers, adjacent coordinates are already farther apart than NEAR.
+  return Number.isSafeInteger(cell) ? [cell - 1, cell, cell + 1] : [cell];
+}
+
 export function findBerths(markers: Marker[]): Berth[] {
-  const planets = markers.filter((m) => m.kind === 'system');
   const fleets = markers.filter((m) => m.kind === 'fleet');
-  return fleets.map((fleet, i) => ({
-    fleet,
-    around: [...planets, ...fleets.slice(0, i)].filter(
-      (m) => Math.hypot(m.x - fleet.x, m.z - fleet.z) < NEAR,
-    ),
-  }));
+  if (!fleets.length) return [];
+
+  // Fleets in the same cell share a list of candidates. Only build lists where fleets are.
+  const grid = new Map<number, Map<number, Marker[]>>();
+  const candidates = fleets.map((fleet) => {
+    const x = cellOf(fleet.x);
+    const z = cellOf(fleet.z);
+    let column = grid.get(x);
+    if (!column) grid.set(x, (column = new Map()));
+    let cell = column.get(z);
+    if (!cell) column.set(z, (cell = []));
+    return cell;
+  });
+
+  function addNeighbour(marker: Marker) {
+    const rows = nearbyCells(marker.z);
+    for (const x of nearbyCells(marker.x)) {
+      const column = grid.get(x);
+      if (!column) continue;
+      for (const z of rows) column.get(z)?.push(marker);
+    }
+  }
+
+  // Placement depends on visiting planets first, then earlier fleets in input order.
+  for (const marker of markers) {
+    if (marker.kind === 'system') addNeighbour(marker);
+  }
+  return fleets.map((fleet, i) => {
+    const around = candidates[i].filter((m) => Math.hypot(m.x - fleet.x, m.z - fleet.z) < NEAR);
+    addNeighbour(fleet);
+    return { fleet, around };
+  });
 }
 
 /** Where a fleet ends up when nothing lies on anything else. */
