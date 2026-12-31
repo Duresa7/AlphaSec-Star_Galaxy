@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import type { DetailedWorld } from '@/config/worlds';
+
 export type ViewMode = 'topdown' | 'system' | 'fleet';
 export type Faction = string;
 export type ShipModelType =
@@ -53,6 +55,8 @@ export interface PlanetAppearance {
   rings: number;
   ringColor: string;
   roughness: number;
+  /** Drawn with real relief and layers. A planet without it looks as it always has. */
+  world?: DetailedWorld;
 }
 
 export interface Planet {

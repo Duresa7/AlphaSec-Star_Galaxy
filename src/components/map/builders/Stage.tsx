@@ -18,6 +18,8 @@ import { SpeedWatch } from '@/components/three/SpeedWatch';
 import { PlanetEffects } from '@/components/three/PlanetEffects';
 import { ProceduralPlanet } from '@/components/three/ProceduralPlanet';
 import { crossfadeFrom } from '@/components/three/viewCrossfade';
+import { KindsAhead } from '@/components/three/worlds/KindsAhead';
+import { WORLD_KINDS } from '@/config/worlds';
 import { firstFiles } from '@/data/shipCatalog';
 import { Lights } from '../scene/Backdrop';
 import { FleetTable, PlanetTable } from '../upclose/Tables';
@@ -84,6 +86,7 @@ export function PlanetStage({
         <PlanetTable planet={{ faction, factionControl: control }} targets={stageTargets} />
       </group>
       <PlanetEffects />
+      <KindsAhead kinds={WORLD_KINDS} />
     </Stage>
   );
 }

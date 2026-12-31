@@ -23,6 +23,8 @@ import type {
   PlanetSurfaceStyle,
 } from '@/types';
 import { PLANET_SURFACE_STYLES } from '@/config/planetPresets';
+import { readWorld } from '@/config/worlds';
+import { overStored } from './overStored';
 
 const AUTH_LOOKUP_TIMEOUT_MS = 8_000;
 
@@ -119,6 +121,7 @@ const sanitizeAppearance = (value: unknown): PlanetAppearance | undefined => {
 
   if (!PLANET_SURFACE_STYLES.includes(a.surface as PlanetSurfaceStyle)) return undefined;
 
+  const world = readWorld(a.world);
   return {
     renderStyle: a.renderStyle === 'holo' ? 'holo' : 'procedural',
     surface: a.surface as PlanetSurfaceStyle,
@@ -137,6 +140,7 @@ const sanitizeAppearance = (value: unknown): PlanetAppearance | undefined => {
     rings: num('rings', 0),
     ringColor: color('ringColor', '#E2C9A0'),
     roughness: num('roughness', 0.8),
+    ...(world && { world }),
   };
 };
 
@@ -561,7 +565,11 @@ export async function saveSystem(
       if (typeof kept !== 'object' || Array.isArray(kept)) {
         throw new UnreadableListError(system.name, 'planets');
       }
-      const merged: Record<string, unknown> = { ...kept, ...edits };
+      const merged: Record<string, unknown> = { ...kept };
+      if (edits.appearance) {
+        edits.appearance = overStored(merged.appearance, old.appearance, planet.appearance);
+      }
+      Object.assign(merged, edits);
       for (const key of dropped) delete merged[key];
       // Under another name, the default text would pass for something people wrote.
       if ('name' in edits && isDefaultRecord(merged.description, old.name)) merged.description = '';

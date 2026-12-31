@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { PlanetAppearance } from '@/types';
+import { isDetailed } from '@/components/three/worlds/bake';
+import { DetailedPlanet } from '@/components/three/worlds/DetailedPlanet';
 import {
   ATMOSPHERE_SHELL,
   RING_INNER,
@@ -22,14 +24,29 @@ interface ProceduralPlanetProps {
   rotate?: boolean;
   /** Lower this where the planet covers few pixels, such as a map marker. */
   detail?: number;
+  /** Runs once a planet with real relief is there in full. The others always are. */
+  onReady?: () => void;
 }
 
-export function ProceduralPlanet({
+export function ProceduralPlanet({ onReady, ...props }: ProceduralPlanetProps) {
+  const { appearance } = props;
+  if (!isDetailed(appearance)) return <PlainPlanet {...props} />;
+  return (
+    <DetailedPlanet
+      {...props}
+      appearance={appearance}
+      onReady={onReady}
+      waiting={<PlainPlanet {...props} />}
+    />
+  );
+}
+
+function PlainPlanet({
   appearance,
   radius = 1,
   rotate = true,
   detail = 64,
-}: ProceduralPlanetProps) {
+}: Omit<ProceduralPlanetProps, 'onReady'>) {
   const surfaceRef = useRef<THREE.Mesh>(null);
   const cloudRef = useRef<THREE.Mesh>(null);
 

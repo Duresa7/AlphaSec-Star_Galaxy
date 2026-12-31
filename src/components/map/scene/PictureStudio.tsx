@@ -86,7 +86,9 @@ function Portrait({
     view.lookAt(0, 0, 0);
     return view;
   }, [reach]);
-  const ready = useRef<boolean>(room.used || null);
+  // One with real relief builds itself first, and says when it is there.
+  const [there, setThere] = useState(!appearance.world);
+  const ready = useRef<boolean>((!appearance.world && room.used) || null);
   const settled = useRef(false);
   // While developing, React sets everything up twice, and what was prepared in between is lost.
   useEffect(() => {
@@ -95,7 +97,7 @@ function Portrait({
   }, []);
 
   useFrame(() => {
-    if (!settled.current) return;
+    if (!settled.current || !there) return;
     if (ready.current === null) {
       ready.current = false;
       const go = () => void (ready.current = true);
@@ -108,7 +110,7 @@ function Portrait({
       ready.current = false;
       const print = takePicture(gl, scene, camera, room);
       hangPicture(key, print.texture, () => print.dispose());
-      room.used = true;
+      room.used ||= !appearance.world;
       onDone();
     }
   });
@@ -117,7 +119,12 @@ function Portrait({
       {/* A planet brings its own light. These are here so that it is built as it is up close. */}
       <directionalLight />
       <directionalLight />
-      <ProceduralPlanet appearance={appearance} detail={DETAIL} rotate={false} />
+      <ProceduralPlanet
+        appearance={appearance}
+        detail={DETAIL}
+        rotate={false}
+        onReady={() => setThere(true)}
+      />
     </>,
     scene,
   );

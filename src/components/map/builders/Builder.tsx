@@ -9,6 +9,7 @@ import type {
   PlanetDraft,
 } from '@/types';
 import { SURFACE_STYLE_OPTIONS } from '@/config/planetPresets';
+import { isDetailed } from '@/components/three/worlds/bake';
 import { shipCatalog, shipName } from '@/data/shipCatalog';
 import { useFactionStore } from '@/store/factionStore';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
@@ -51,6 +52,7 @@ import { pointsAt, stageTargets, useMark } from '../upclose/targets';
 import { useDress } from '../upclose/tone';
 import '../upclose/upclose.css';
 import { LivePreviews, ShipPreview } from './ShipPreview';
+import { WorldControls, WorldStart } from './planet/WorldChoices';
 import { FleetStage, PlanetStage } from './Stage';
 import './builder.css';
 
@@ -73,7 +75,17 @@ interface BuilderProps<Draft> {
 
 const percent = (max: number) => (value: number) => `${Math.round((value / max) * 100)}%`;
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({
+  title,
+  off,
+  children,
+}: {
+  title: string;
+  /** Left out, because nothing in it would do anything. */
+  off?: boolean;
+  children: ReactNode;
+}) {
+  if (off) return null;
   return (
     <section className="b-section">
       <h3>{title}</h3>
@@ -178,6 +190,7 @@ function PlanetBuilder({
 }) {
   const factionColor = useFactionStore((s) => s.getFactionMarkerColor);
   const look = draft.appearance;
+  const detailed = isDetailed(look);
   const set = (patch: Partial<PlanetAppearance>) => onChange({ appearance: { ...look, ...patch } });
   return (
     <Frame
@@ -227,7 +240,9 @@ function PlanetBuilder({
           <FactionSelect value={draft.faction} onChange={(faction) => onChange({ faction })} />
         </Section>
       )}
-      <Section title="Start from">
+      <WorldStart draft={draft} onChange={onChange} />
+      {detailed && <WorldControls look={look} onChange={set} />}
+      <Section title="Simple planets">
         <PresetPicker
           activeId={presetOf(look)}
           onPick={(preset) =>
@@ -255,7 +270,7 @@ function PlanetBuilder({
           ))}
         </div>
       </Section>
-      <Section title="Surface">
+      <Section title="Surface" off={detailed}>
         <Field label="Shape of the land">
           {(id) => (
             <select
@@ -312,7 +327,7 @@ function PlanetBuilder({
           onChange={(gloss) => set({ roughness: 1 - gloss })}
         />
       </Section>
-      <Section title="Atmosphere">
+      <Section title="Atmosphere" off={detailed}>
         <Slider
           label="Glow"
           max={1.5}
@@ -339,7 +354,7 @@ function PlanetBuilder({
           />
         </div>
       </Section>
-      <Section title="Lights and rings">
+      <Section title="Lights and rings" off={detailed}>
         <Slider
           label="Lights at night"
           value={look.nightLights}

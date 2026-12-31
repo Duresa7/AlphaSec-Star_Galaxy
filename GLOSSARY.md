@@ -12,6 +12,10 @@ _Avoid_: location, star system, LOC
 A world inside a system. A system holding one planet of the same name is a single place and is called a planet everywhere: in search, titles, tooltips and the tour. Say "system" only when it differs from its planets, by holding several or by having another name.
 _Avoid_: PLN, world
 
+**Detailed World**:
+A look for a planet with real relief and layers, picked in the planet builder: mountains, canyons, clouds at their own height, and rings, moons or rocks around it. The others are **Simple Planets**, painted on a smooth ball.
+_Avoid_: 3D planet, HD planet
+
 **Fleet**:
 A named group of ships with its own position on the galaxy map.
 _Avoid_: FLT

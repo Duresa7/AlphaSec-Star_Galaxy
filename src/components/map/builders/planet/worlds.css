@@ -1,0 +1,126 @@
+/* The choices for planets with real relief. Every corner is square, in both looks. */
+
+.map-builder .w-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 4px;
+}
+
+.map-builder .w-tiles button {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 4px;
+  padding: 5px 2px 7px;
+  border-radius: 0;
+  font-size: 12.5px;
+  line-height: 1.2;
+  text-align: center;
+  text-wrap: balance;
+  background: var(--p-field);
+  transition:
+    background-color 140ms ease,
+    transform 140ms var(--p-ease);
+}
+
+.map-builder .w-tiles img {
+  width: 60px;
+  height: 60px;
+}
+
+.map-builder .w-tiles button:active {
+  transform: scale(0.97);
+}
+
+.map-builder .w-tiles button[aria-pressed='true'] {
+  background: var(--p-raised);
+  box-shadow: inset 0 0 0 2px var(--p-accent);
+}
+
+.map-builder .w-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.map-builder .w-row .p-button {
+  border-radius: 0;
+}
+
+.map-builder .w-counts {
+  display: grid;
+  gap: 6px;
+}
+
+.map-builder .w-counts > span {
+  font-size: 14px;
+  color: var(--p-muted);
+}
+
+.map-builder .w-counts > div {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
+  background: var(--p-field);
+}
+
+.map-builder .w-counts button {
+  min-height: 36px;
+  border-radius: 0;
+  font-weight: 550;
+  transition: background-color 140ms ease;
+}
+
+.map-builder .w-counts button[aria-pressed='true'] {
+  color: var(--p-on-accent);
+  background: var(--p-accent);
+}
+
+.map-builder .w-folded {
+  border-top: 1px solid var(--p-line-strong);
+}
+
+.map-builder .w-folded summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 16px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.map-builder .w-folded summary::-webkit-details-marker {
+  display: none;
+}
+
+.map-builder .w-folded summary svg {
+  transition: transform 160ms var(--p-ease);
+}
+
+.map-builder .w-folded[open] summary svg {
+  transform: rotate(90deg);
+}
+
+.map-builder .w-folded > div {
+  padding: 4px 0 12px;
+}
+
+.map-builder .w-folded + .w-folded {
+  margin-top: -28px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .map-builder .w-tiles button:hover,
+  .map-builder .w-counts button:not([aria-pressed='true']):hover {
+    background: var(--p-hover);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-builder .w-tiles button,
+  .map-builder .w-folded summary svg {
+    transition: none;
+  }
+}
