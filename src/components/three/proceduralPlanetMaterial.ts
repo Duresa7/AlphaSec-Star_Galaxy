@@ -385,6 +385,18 @@ function seedOffset(seed: number): THREE.Vector3 {
 
 const LIGHT_DIR = new THREE.Vector3(...SUN_POSITION).normalize();
 
+/** What a planet is drawn with besides its surface. */
+export function planetLayers({ renderStyle, clouds, atmosphere, rings }: PlanetAppearance) {
+  // The schematic surface is transparent and so writes no depth, which would let
+  // the shell's far hemisphere fill the disc. Its own fresnel supplies the rim.
+  const drawn = renderStyle !== 'holo';
+  return {
+    clouds: drawn && clouds > 0,
+    atmosphere: drawn && atmosphere > 0,
+    rings: drawn && rings > 0,
+  };
+}
+
 export function createSurfaceMaterial(appearance: PlanetAppearance): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: SURFACE_VERTEX,
@@ -459,6 +471,9 @@ export function updateCloudMaterial(
   material.uniforms.uCoverage.value = appearance.clouds;
 }
 
+/** Radius of the cloud shell, as a multiple of the planet radius. */
+export const CLOUD_SHELL = 1.015;
+
 /** Radius of the atmosphere shell, as a multiple of the planet radius. */
 export const ATMOSPHERE_SHELL = 1.16;
 
@@ -489,6 +504,7 @@ export function updateAtmosphereMaterial(
 
 export const RING_INNER = 1.32;
 export const RING_OUTER = 1.92;
+export const RING_TILT = [-Math.PI / 2 + 0.18, 0, 0.12] as const;
 
 export function createRingMaterial(appearance: PlanetAppearance): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({

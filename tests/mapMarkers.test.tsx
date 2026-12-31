@@ -12,22 +12,26 @@ import {
   noteCloseUp,
   noteMarker,
 } from '../src/components/map/scene/continuity';
+import { findBerths, placeAside } from '../src/components/map/scene/berths';
 import { DISTANCE_LIMITS } from '../src/components/three/cameraRig';
 import { homePose, mapView, paintedRadius } from '../src/components/map/scene/mapView';
 import {
   drawnRadius,
   fleetPicture,
+  insideBand,
   picturedPlanets,
   planetPicture,
   showsReal,
+  sizeAt,
+  soonReal,
 } from '../src/components/map/scene/markerPictures';
-import { useMarkers } from '../src/components/map/scene/markers';
-import { base, chevron } from '../src/components/map/scene/markerShapes';
+import { useMarkers, type Marker } from '../src/components/map/scene/markers';
+import { BAND, base, chevron } from '../src/components/map/scene/markerShapes';
 import {
   hangPicture,
   holdPicture,
-  leaveStudio,
   nextSitting,
+  PICTURE_SIDES,
   releasePicture,
   type Held,
 } from '../src/components/map/scene/pictureStore';
@@ -38,14 +42,12 @@ import {
 } from '../src/config/topDownMarkerConfig';
 import { shipCatalog } from '../src/data/shipCatalog';
 import { useGalaxyDataStore } from '../src/store/galaxyDataStore';
-import type { FleetShipEntry, Planet } from '../src/types';
+import type { Planet } from '../src/types';
 
 const SIZES = [TOPDOWN_MARKER_MIN_SIZE, 1.2, 1.8, 2.2, 3, 3.5, TOPDOWN_MARKER_MAX_SIZE];
 const SCREEN = 900;
 const planet = (id: string, more: Partial<Planet> = {}) =>
   ({ id, name: id, type: 'desert', faction: 'neutral', ...more }) as Planet;
-const ship = (shipClass: string, quantity: number, modelType: FleetShipEntry['modelType'] = null) =>
-  ({ catalogId: shipClass, name: shipClass, shipClass, modelType, quantity }) as FleetShipEntry;
 
 describe('how large a marker is', () => {
   const from = (height: number, size: number) =>
@@ -78,27 +80,114 @@ describe('how large a marker is', () => {
 });
 
 describe('when markers turn into the real thing', () => {
+  const PLACES = SIZES.map((size) => ['system', size] as const);
+  const FLEETS = SIZES.map((size) => ['fleet', size] as const);
+  const turnsAt = (kind: 'system' | 'fleet', size: number) => {
+    let height = 300;
+    while (!showsReal(kind, size, height, false)) height -= 0.1;
+    return height;
+  };
+
   it('is not while the whole galaxy is in sight', () => {
     Object.assign(mapView, { width: 1440, height: SCREEN });
-    expect(showsReal(homePose().distance, true)).toBe(false);
+    for (const [kind, size] of [...PLACES, ...FLEETS]) {
+      expect(showsReal(kind, size, homePose().distance, true)).toBe(false);
+      expect(soonReal(kind, size, homePose().distance)).toBe(false);
+    }
   });
 
-  it('is well before the map is at its closest', () => {
-    expect(showsReal(DISTANCE_LIMITS.topdown.min * 3, false)).toBe(true);
+  it('is once there is something to see of it, and well before the map is at its closest', () => {
+    for (const [kind, size] of [...PLACES, ...FLEETS]) {
+      const height = turnsAt(kind, size);
+      expect(height).toBeGreaterThan(DISTANCE_LIMITS.topdown.min * 1.5);
+      expect(paintedRadius(sizeAt(kind, size, height), height, SCREEN)).toBeGreaterThan(8);
+    }
+  });
+
+  it('is at once for sizes that are about the same', () => {
+    expect(new Set([0.9, 1, 1.1, 1.2, 1.3].map((size) => turnsAt('system', size))).size).toBe(1);
+    // However small a fleet is from afar, it turns along with the planets around it.
+    expect(turnsAt('fleet', 0.5)).toBe(turnsAt('system', 1.1));
+  });
+
+  it('has its picture asked for before that', () => {
+    for (const [kind, size] of [...PLACES, ...FLEETS]) {
+      const height = turnsAt(kind, size);
+      expect(soonReal(kind, size, height * 1.09)).toBe(true);
+    }
   });
 
   it('is once on the way in and once on the way out, however long someone lingers there', () => {
-    const heights = [188, 130, 126, 124, 126, 130, 124, 135, 126, 140, 135, 126, 124];
+    const at = turnsAt('system', 1.1);
+    const heights = [1.3, 1.05, 1.01, 0.99, 1.01, 1.05, 0.99, 1.08, 1.01, 1.12, 1.08, 1.01, 0.99];
     let real = false;
-    const seen = heights.map((height) => (real = showsReal(height, real)));
+    const seen = heights.map((h) => (real = showsReal('system', 1.1, at * h, real)));
     expect(seen).toEqual([
       ...Array(3).fill(false),
       ...Array(6).fill(true),
-      false,
-      false,
-      false,
+      ...Array(3).fill(false),
       true,
     ]);
+  });
+});
+
+describe('whose it is', () => {
+  it('is as plain close by as from afar: a band of a few pixels, whatever the size', () => {
+    for (let r = 9; r < 60; r++) {
+      const band = (1 + BAND - insideBand(r, SCREEN)) * r;
+      expect(band).toBeGreaterThanOrEqual(3.5 - 1e-9);
+      expect(band).toBeLessThanOrEqual(7 + 1e-9);
+    }
+  });
+
+  it('never leaves less than nothing for the planet, however far away it is', () => {
+    // What is opened grows out of this. A size below zero made it vanish.
+    for (const r of [0.2, 1, 2, 4]) expect(insideBand(r, SCREEN)).toBeGreaterThan(0);
+  });
+});
+
+describe('fleets close by', () => {
+  const marker = (kind: 'system' | 'fleet', id: string, x: number, z: number, size: number) =>
+    ({ kind, id, x, z, size }) as Marker;
+  const whole = () => 1;
+  const NEAR = 40;
+
+  it('are as large as planets, and from afar as small as someone made them', () => {
+    expect(sizeAt('fleet', 0.5, 200)).toBe(0.5);
+    expect(sizeAt('fleet', 0.5, NEAR)).toBeGreaterThanOrEqual(1.1);
+    expect(sizeAt('fleet', 3, NEAR)).toBe(3);
+    expect(sizeAt('system', 0.5, NEAR)).toBe(0.5);
+  });
+
+  it('lie beside their planet, on the side they are on, and beside each other', () => {
+    const planet = marker('system', 'p', 0, 0, 1.8);
+    const fleets = [marker('fleet', 'a', 0, 1, 0.5), marker('fleet', 'b', 0.4, 1.2, 0.5)];
+    const berths = findBerths([planet, ...fleets]);
+    const asides = new Map<string, { x: number; z: number }>();
+    const spotOf = (id: string) => asides.get(id) ?? { x: 0, z: 0 };
+    for (const berth of berths) asides.set(berth.fleet.id, placeAside(berth, NEAR, whole, spotOf));
+    const spots = fleets.map((f) => ({ x: f.x + spotOf(f.id).x, z: f.z + spotOf(f.id).z }));
+    const room = (1 + BAND) * (1.8 + sizeAt('fleet', 0.5, NEAR));
+    expect(spots[0].z).toBeGreaterThan(1);
+    expect(spots[0].x).toBeCloseTo(0);
+    expect(Math.hypot(spots[0].x, spots[0].z)).toBeCloseTo(room, 1);
+    expect(Math.hypot(spots[0].x - spots[1].x, spots[0].z - spots[1].z)).toBeGreaterThan(2);
+  });
+
+  it('stay where they are with nothing beside them, and from afar', () => {
+    const alone = findBerths([marker('system', 'p', 40, 0, 1), marker('fleet', 'a', 0, 0, 0.5)]);
+    expect(placeAside(alone[0], NEAR, whole)).toEqual({ x: 0, z: 0 });
+    const close = findBerths([marker('system', 'p', 1, 0, 1), marker('fleet', 'a', 0, 0, 0.5)]);
+    expect(placeAside(close[0], 200, whole)).toEqual({ x: 0, z: 0 });
+  });
+
+  it('are never far from where they are, even in the middle of a crowd', () => {
+    const crowd = Array.from({ length: 30 }, (_, i) =>
+      marker('system', `p${i}`, (i % 6) - 2.5, Math.floor(i / 6) - 2, 1.5),
+    );
+    const [berth] = findBerths([...crowd, marker('fleet', 'a', 0, 0, 0.5)]);
+    const { x, z } = placeAside(berth, NEAR, whole);
+    expect(Math.hypot(x, z)).toBeLessThan(3.3);
   });
 });
 
@@ -112,7 +201,7 @@ describe('what a marker shows close by', () => {
     }
     for (const { modelType, still } of shipCatalog) {
       const marker = still.replace('stills', 'markers');
-      const picture = fleetPicture({ modelType, composition: [ship('Cruiser', 3, modelType)] });
+      const picture = fleetPicture({ modelType });
       expect(picture).toMatchObject({ from: 'file', url: marker });
       expect(existsSync(`public${marker}`), marker).toBe(true);
     }
@@ -134,19 +223,6 @@ describe('what a marker shows close by', () => {
       planetPicture(planet('p', { appearance: { ...appearance, rings, renderStyle } })).reach;
     expect(reach(0.6)).toBeGreaterThan(reach(0));
     expect(reach(0.6, 'holo')).toBe(reach(0));
-  });
-
-  it('is the sign of its class when no ship of a fleet has a model', () => {
-    const composition = [ship('Transport', 1), ship('Fighter Wing', 40)];
-    expect(fleetPicture({ modelType: 'republic', composition })).toMatchObject({
-      from: 'sign',
-      shipClass: 'Fighter Wing',
-    });
-    // Its lead ship is known here, although most of it is not.
-    const led = [...composition, ship('Destroyer', 2, 'terminus')];
-    expect(fleetPicture({ modelType: 'terminus', composition: led }).from).toBe('file');
-    // An older fleet has a model and no list.
-    expect(fleetPicture({ modelType: 'sith', composition: undefined }).from).toBe('file');
   });
 
   it('is known to be a design wherever signs are all there is, as on phones', () => {
@@ -283,7 +359,45 @@ describe('the pictures', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it('of designs are taken one at a time, and only while they are wanted', async () => {
+  it('that did not come are asked for again while someone still waits for them', async () => {
+    send.mockImplementation(async () => new Response('', { status: 503 }));
+    const entry = hold(file('/later.webp'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(entry.texture).toBeNull();
+    send.mockImplementation(async () => new Response('picture'));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(entry.texture).not.toBeNull();
+  });
+
+  it('come small for a crowded map, and the large one does for both', async () => {
+    const small = holdPicture(file('/both.webp'), 'small');
+    const large = hold(file('/both.webp'));
+    held.push(small);
+    expect(large).not.toBe(small);
+    await vi.advanceTimersByTimeAsync(1);
+    const widths = vi.mocked(createImageBitmap).mock.calls.map((call) => {
+      const [, options] = call as unknown as [Blob, ImageBitmapOptions];
+      return options.resizeWidth;
+    });
+    expect(widths.sort()).toEqual([PICTURE_SIDES.small, PICTURE_SIDES.large].sort());
+    held.push(holdPicture(file('/both.webp'), 'small'));
+    expect(held[held.length - 1]).toBe(large);
+  });
+
+  it('of designs are taken for whoever can wait the least first', () => {
+    const [{ appearance }] = PLANET_PRESETS;
+    const [far, near] = ['far', 'near'].map((key) =>
+      hold({ from: 'design', key, appearance, reach: 1.2 }),
+    );
+    far.patience = 40;
+    near.patience = 2;
+    expect(nextSitting()?.key).toBe('near');
+    hangPicture('near', new THREE.Texture(), () => undefined);
+    expect(nextSitting()?.key).toBe('far');
+    hangPicture('far', new THREE.Texture(), () => undefined);
+  });
+
+  it('of designs are taken only while they are wanted', async () => {
     const [{ appearance }] = PLANET_PRESETS;
     const design = (key: string) => ({ from: 'design', key, appearance, reach: 1.2 }) as const;
     const first = hold(design('a'));
@@ -291,36 +405,27 @@ describe('the pictures', () => {
     release(second);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(nextSitting()?.key).toBe('a');
-    expect(nextSitting()).toBeNull();
     const letGo = vi.fn();
     hangPicture('a', new THREE.Texture(), letGo);
     expect(first.texture).not.toBeNull();
+    expect(nextSitting()).toBeNull();
     release(first);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(letGo).toHaveBeenCalledTimes(1);
   });
 
-  it('of designs are all taken, also when the next is asked for before one is done', () => {
+  it('of designs are all taken, and nobody loses their place by being called', () => {
     const [{ appearance }] = PLANET_PRESETS;
     const entries = ['c', 'd', 'e'].map((key) =>
       hold({ from: 'design', key, appearance, reach: 1.2 }),
     );
     for (const { key } of entries) {
       expect(nextSitting()?.key).toBe(key);
-      // Nobody else is called in, or this one would never get its picture.
-      expect(nextSitting()).toBeNull();
+      // Called again before it was taken, it is still this one's turn.
+      expect(nextSitting()?.key).toBe(key);
       hangPicture(key, new THREE.Texture(), () => undefined);
     }
     expect(entries.every((entry) => entry.texture)).toBe(true);
-  });
-
-  it('of a design that was being taken when the map closed is taken the next time', () => {
-    const [{ appearance }] = PLANET_PRESETS;
-    hold({ from: 'design', key: 'f', appearance, reach: 1.2 });
-    expect(nextSitting()?.key).toBe('f');
-    leaveStudio();
-    expect(nextSitting()?.key).toBe('f');
-    leaveStudio();
   });
 });
 
@@ -329,9 +434,9 @@ describe('going from the map to a place and back', () => {
 
   it('goes on at the size it had a moment ago, and forgets it after that', () => {
     vi.useFakeTimers();
-    noteMarker('here', 3);
+    noteMarker('here', 3, { x: 1, z: 2 });
     noteCloseUp('there', 5);
-    expect(markerBefore('here')).toBe(3);
+    expect(markerBefore('here')).toMatchObject({ size: 3, aside: { x: 1, z: 2 } });
     expect(markerBefore('there')).toBeNull();
     expect(closeUpBefore('there')).toBe(5);
     expect(closeUpBefore('here')).toBeNull();
@@ -360,13 +465,10 @@ describe('the shapes', () => {
 
   it('keep an even edge around the arrow', () => {
     const arrow = extent(chevron);
-    const [floor, line, plate] = ['floor', 'line', 'plate'].map((part) =>
-      extent(base.fleet[part as keyof typeof base.fleet]),
-    );
+    const [band, backing] = [base.fleet.band, base.fleet.backing].map(extent);
     for (const [inner, outer] of [
-      [arrow, floor],
-      [floor, line],
-      [line, plate],
+      [arrow, band],
+      [band, backing],
     ]) {
       const [x, y] = [outer.x - inner.x, outer.y - inner.y];
       expect(x).toBeGreaterThan(0.1);

@@ -10,8 +10,12 @@ interface Note {
   id: string;
   /** Size in the world, in the same measure on both sides. */
   size: number;
+  /** How far from its place it was drawn. */
+  aside: { x: number; z: number };
   at: number;
 }
+
+const HERE = { x: 0, z: 0 };
 
 const markers = new Map<string, Note>();
 let closeUp: Note | null = null;
@@ -20,13 +24,13 @@ const fresh = (note: Note | null | undefined, id: string) =>
   note?.id === id &&
   performance.now() - note.at < FRESH_MS &&
   !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ? note.size
+    ? note
     : null;
 
-export function noteMarker(id: string, size: number) {
+export function noteMarker(id: string, size: number, aside = HERE) {
   const note = markers.get(id);
-  if (note) [note.size, note.at] = [size, performance.now()];
-  else markers.set(id, { id, size, at: performance.now() });
+  if (note) Object.assign(note, { size, aside, at: performance.now() });
+  else markers.set(id, { id, size, aside, at: performance.now() });
 }
 
 export const forgetMarker = (id: string) =>
@@ -37,10 +41,10 @@ export const forgetMarker = (id: string) =>
   }, FRESH_MS * 2);
 
 export function noteCloseUp(id: string, size: number) {
-  closeUp = { id, size, at: performance.now() };
+  closeUp = { id, size, aside: HERE, at: performance.now() };
 }
 
-/** The size the marker had, if this place is being opened from the map. */
+/** How the marker was drawn, if this place is being opened from the map. */
 export const markerBefore = (id: string) => fresh(markers.get(id), id);
 /** The size the place had, if someone is coming back from it. */
-export const closeUpBefore = (id: string) => fresh(closeUp, id);
+export const closeUpBefore = (id: string) => fresh(closeUp, id)?.size ?? null;

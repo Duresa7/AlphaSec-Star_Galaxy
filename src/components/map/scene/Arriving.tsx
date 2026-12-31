@@ -37,7 +37,7 @@ export function Arriving({
   children: ReactNode;
 }) {
   const group = useRef<THREE.Group>(null);
-  const before = useRef<number>(undefined);
+  const before = useRef<ReturnType<typeof markerBefore>>(undefined);
   const left = useRef(0);
   const rate = useRef(0);
   const last = useRef(0);
@@ -45,13 +45,15 @@ export function Arriving({
     const now = size();
     if (!group.current || !now) return;
     if (before.current === undefined) {
-      before.current = markerBefore(id) ?? 0;
+      before.current = markerBefore(id);
       left.current = before.current ? 1 : 0;
     } else {
       const seconds = Math.min(dt, 0.05);
       [left.current, rate.current] = stepSpring(left.current, rate.current, 0, SPEED, seconds);
     }
-    group.current.scale.setScalar(before.current ? (before.current / now) ** left.current : 1);
+    const { size: was = now, aside } = before.current ?? {};
+    group.current.scale.setScalar((was / now) ** left.current);
+    group.current.position.set(aside?.x ?? 0, 0, aside?.z ?? 0).multiplyScalar(left.current);
     last.current = now * group.current.scale.x;
   });
   useEffect(() => () => noteCloseUp(id, last.current), [id]);

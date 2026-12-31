@@ -1,7 +1,10 @@
+import * as THREE from 'three';
 import { planetSurface } from '@/config/planetPresets';
 import { shipOfModel, type ShipCatalogEntry } from '@/data/shipCatalog';
 import type { Fleet, Planet, PlanetAppearance } from '@/types';
 import { getPlanetModelPath, hasPlanetModel, planetIdsWithModel } from '@/utils/planetModels';
+import { paintedRadius } from './mapView';
+import { BAND } from './markerShapes';
 
 /**
  * Close by, a marker shows the planet or the lead ship itself, as a picture. At that size nobody
@@ -25,8 +28,6 @@ export type MarkerPicture = { key: string; reach: number } & (
   | { from: 'file'; url: string }
   /** A planet someone designed, or one without a model. It is photographed here, once. */
   | { from: 'design'; appearance: PlanetAppearance }
-  /** The sign of its class, for a ship nobody has built a model of. */
-  | { from: 'sign'; shipClass: string }
 );
 
 const planetFile = (planetId: string) =>
@@ -59,16 +60,9 @@ export function planetPicture(planet: Planet): MarkerPicture {
   };
 }
 
-export function fleetPicture({
-  composition = [],
-  modelType,
-}: Pick<Fleet, 'composition' | 'modelType'>): MarkerPicture {
-  const { reach } = MARKER_VIEW.ship;
-  const modelled = !composition.length || composition.some((entry) => entry.modelType);
-  if (modelled) return file(shipFile(shipOfModel(modelType)), reach);
-  const most = composition.reduce((a, b) => ((b.quantity || 0) > (a.quantity || 0) ? b : a));
-  return { from: 'sign', key: `sign ${most.shipClass}`, shipClass: most.shipClass, reach };
-}
+/** The lead ship that is also seen when the fleet is opened. */
+export const fleetPicture = ({ modelType }: Pick<Fleet, 'modelType'>): MarkerPicture =>
+  file(shipFile(shipOfModel(modelType)), MARKER_VIEW.ship.reach);
 
 /* ── How large, and when ─────────────────────────────────── */
 
@@ -87,13 +81,62 @@ export function drawnRadius(painted: number, size: number, screen: number) {
   return unit * (GROWS_FREELY + room * (1 - Math.exp((GROWS_FREELY - r) / room)));
 }
 
-/** How high above the map everything turns into the real thing, and into a sign again. */
-const TURNS = { real: 125, sign: 137 };
+export type MarkerKind = 'system' | 'fleet';
+
+/** Close by, a fleet is at least as large as most planets, however small its marker is from afar. */
+const FLEET_CLOSE_BY = 1.25;
+/** From where to where it grows to that. */
+const GROWS = { from: 95, to: 55 };
+
+/** How much of being close by there is at some height, from nothing to one. */
+export const closeness = (height: number) =>
+  THREE.MathUtils.smoothstep(GROWS.from - height, 0, GROWS.from - GROWS.to);
+
+/** The size a marker counts as at some height. */
+export const sizeAt = (kind: MarkerKind, size: number, height: number) =>
+  kind === 'system' ? size : size + Math.max(0, FLEET_CLOSE_BY - size) * closeness(height);
 
 /**
- * Whether markers show the real thing: not over the whole galaxy, but always close by. All of them
- * turn together, wherever they are and whatever their size, so the map never looks half done. The
- * gap keeps it from flickering for whoever stops right there.
+ * How large something has to be painted before there is anything to see of it. Below that a plain
+ * sign says more. Small ones never get large, so for them a little less has to do.
  */
-export const showsReal = (height: number, already: boolean) =>
-  height <= (already ? TURNS.sign : TURNS.real);
+const worthIt = (size: number) => (size < 1 ? 8.5 : 12);
+/** However large, everything is a sign while the whole galaxy is in sight. */
+const HIGHEST = 125;
+/** The gap keeps it from flickering for whoever stops right there. */
+const LINGER = 1.1;
+/** Pictures are asked for this much earlier, so that they are there when they are needed. */
+const EARLY = 1.4;
+
+/** Sizes that are about the same count as one, or neighbours would turn one after the other. */
+const roughly = (size: number) => 2 ** Math.round(Math.log2(size));
+
+const turnsAt = (kind: MarkerKind, own: number) => {
+  const size = roughly(sizeAt(kind, own, 0));
+  // The same sum gives the pixels at some height, and the height for so many pixels.
+  return Math.min(HIGHEST, paintedRadius(size, worthIt(size), SCREEN));
+};
+
+/**
+ * Whether a marker shows the real thing, by how high the camera is above the map. Wherever they
+ * are in the picture, markers of about one size turn together.
+ */
+export const showsReal = (kind: MarkerKind, size: number, height: number, already: boolean) =>
+  height <= turnsAt(kind, size) * (already ? LINGER : 1);
+
+/** Whether it is about to. */
+export const soonReal = (kind: MarkerKind, size: number, height: number) =>
+  height <= Math.min(HIGHEST * LINGER, turnsAt(kind, size) * EARLY);
+
+/** Pixels of a band in the colour of its side: always enough to see, and never a slab. */
+const WIDTH = { least: 3.5, most: 7, share: 0.26 };
+
+const LEAST_ROOM = 0.5;
+
+/** The radius left inside the band around a planet, for a sign with a radius of one. */
+export function insideBand(drawn: number, screen: number) {
+  const r = (drawn * SCREEN) / screen;
+  const width = Math.min(WIDTH.most, Math.max(WIDTH.least, r * WIDTH.share));
+  // From afar a sign is hardly wider than its band.
+  return Math.max(LEAST_ROOM, 1 + BAND - width / r);
+}
