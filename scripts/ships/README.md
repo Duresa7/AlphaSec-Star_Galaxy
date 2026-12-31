@@ -1,6 +1,6 @@
 # Fleet ship models
 
-Seven capital ships and four original small craft live in `public/models/fleet/v1`.
+Seven capital ships and four small craft live in `public/models/fleet/v1`.
 The six civilian traffic models live in `public/models/traffic/v1`. These scripts generate all
 geometry and paint. No third-party models or images are used.
 
@@ -59,33 +59,50 @@ hauler are original designs. `src/utils/civilianModels.ts` sets their sizes. The
 
 ### Small craft
 
-The four small craft are original designs. Their shapes are shared between the plain studies and the
-finished models. The shape files set the stations for the hull, wings and cockpit. The fleet files add
-fittings, plate seams, engines and lamps. The build uses half-width textures for both versions of these
-ships. There are no rows of cabin windows.
+The four small craft follow ships from the game Star Wars: The Old Republic. A shape file holds the
+proportions measured from private reference pictures, and a layout that both versions share: the plain
+grey study in `shapes/` and the finished ship in `fleet/`. `shapes/small.py` draws the study,
+`fleet/small.py` draws the same surfaces with plates, glass, louvres and machinery. Both versions of
+these ships use half-width textures. There are no rows of cabin windows.
 
-| Module     | Model file stem    | Side        | Role           | Design length |
-| ---------- | ------------------ | ----------- | -------------- | ------------- |
-| `sunlance` | `sunlance_fighter` | Republic    | Strike fighter | 12 m          |
-| `glaive`   | `glaive_fighter`   | Sith Empire | Fighter        | 10 m          |
-| `kiln`     | `kiln_bomber`      | Sith Empire | Bomber         | 17 m          |
-| `ward`     | `ward_shuttle`     | Sith Empire | Transport      | 24 m          |
+| Module       | Model file stem      | Side        | Ship                               |
+| ------------ | -------------------- | ----------- | ---------------------------------- |
+| `star_guard` | `star_guard_fighter` | Republic    | FT-8 Star Guard, strike fighter    |
+| `supremacy`  | `supremacy_fighter`  | Sith Empire | Supremacy-class starfighter        |
+| `extinction` | `extinction_bomber`  | Sith Empire | B-28 Extinction-class bomber       |
+| `shuttle`    | `imperial_shuttle`   | Sith Empire | Imperial troop and assault shuttle |
 
-Lengths are suggested roleplay scales. GLBs still use a longest side of one unit. The picture scripts use
-`preview/ships.js` to include the new models before the app catalogue and database add them. To build
-and photograph just these four, from this directory with the app and script dependencies installed:
+The shuttle folds its wings in the game. Ours holds them raised, as in most of the pictures. The picture
+scripts use `preview/ships.js` to include these models before the app catalogue and database add them.
+To build and photograph just these four, from this directory with the app and script dependencies
+installed:
 
 ```bash
-DETAIL="full light" bash make.sh sunlance glaive kiln ward
-bash publish.sh sunlance_fighter glaive_fighter kiln_bomber ward_shuttle
-SHIPS=shapes DRAFT=1 blender -b -P build.py -- .cache/raw/shapes sunlance glaive kiln ward
+DETAIL="full light" bash make.sh star_guard supremacy extinction shuttle
+bash publish.sh star_guard_fighter supremacy_fighter extinction_bomber imperial_shuttle
+```
+
+To check them against the reference pictures, first as grey shapes and then as finished ships with
+live engines from the same cameras:
+
+```bash
+SHIPS=shapes DRAFT=1 blender -b -P build.py -- .cache/raw/shapes star_guard supremacy extinction shuttle
+python3 compare.py jobs .cache/shapes.json star_guard supremacy extinction shuttle
+node shapes.mjs .cache/shapes.json
+python3 compare.py sheet star_guard supremacy extinction shuttle
+
+export RAW=scripts/ships/.cache/raw/full OUT=output/ships/compare
+python3 compare.py jobs .cache/colour.json star_guard supremacy extinction shuttle
+LIVE=1 node shapes.mjs .cache/colour.json
+python3 compare.py sheet star_guard supremacy extinction shuttle
 ```
 
 The measurement script also accepts a group of twelve light ships. Ships of the same type share files.
 The default view keeps all twelve in frame. Set `MEASURE_PORT` if port 5191 is busy.
 
 ```bash
-node measure.mjs '[{"group":["sunlance_fighter","glaive_fighter","kiln_bomber","ward_shuttle","sunlance_fighter","glaive_fighter","kiln_bomber","ward_shuttle","sunlance_fighter","glaive_fighter","kiln_bomber","ward_shuttle"]}]' 3
+four='"star_guard_fighter","supremacy_fighter","extinction_bomber","imperial_shuttle"'
+node measure.mjs "[{\"group\":[$four,$four,$four]}]" 3
 ```
 
 ### Capital ships
