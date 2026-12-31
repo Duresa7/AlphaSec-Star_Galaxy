@@ -21,6 +21,8 @@ export interface Held {
   texture: THREE.Texture | null;
   users: number;
   letGo: () => void;
+  /** Runs once nobody uses it. Starts over whenever it is used again. */
+  timer?: number;
 }
 
 const held = new Map<string, Held>();
@@ -118,6 +120,7 @@ export function holdPicture(picture: MarkerPicture): Held {
     held.set(picture.key, entry);
     begin(picture);
   }
+  window.clearTimeout(entry.timer);
   entry.users += 1;
   return entry;
 }
@@ -125,13 +128,13 @@ export function holdPicture(picture: MarkerPicture): Held {
 export function releasePicture(entry: Held) {
   const { key } = entry;
   entry.users -= 1;
+  if (entry.users) return;
   const tidy = () => {
-    if (entry.users || held.get(key) !== entry) return;
     // Whoever is up close comes back to the same part of the map.
-    if (isCloseUp()) return void window.setTimeout(tidy, KEEP_MS);
+    if (isCloseUp()) return void (entry.timer = window.setTimeout(tidy, KEEP_MS));
     held.delete(key);
     waiting.delete(key);
     entry.letGo();
   };
-  if (!entry.users) window.setTimeout(tidy, KEEP_MS);
+  entry.timer = window.setTimeout(tidy, KEEP_MS);
 }

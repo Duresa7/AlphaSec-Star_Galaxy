@@ -230,6 +230,19 @@ describe('the pictures', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  it('are kept their full time after whoever used them last, however often that was', async () => {
+    const first = hold(file('/again.webp'));
+    await vi.advanceTimersByTimeAsync(1);
+    release(first);
+    await vi.advanceTimersByTimeAsync(9_000);
+    release(hold(file('/again.webp')));
+    // The marker is still fading out here, with the picture on it.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it('stay for as long as something is open, for the way back', async () => {
     const entry = hold(file('/three.webp'));
     await vi.advanceTimersByTimeAsync(1);
