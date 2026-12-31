@@ -8,6 +8,7 @@ import { galaxyDistance, ground, mapView, unitsPerPixel } from '../scene/mapView
 import { labelBoxes, screenSpots } from '../scene/markers';
 import { farOut } from '../scene/names';
 import { chartLanes, laneAt, type Lane, type LanePoint } from './chart';
+import { laneNameGrid } from './collisions';
 import {
   BESIDE,
   drawName,
@@ -35,10 +36,6 @@ const EASE = 10;
 const REACH = 11;
 const LOOK_SECONDS = 0.06;
 
-/** How close to a name on the map the name of a lane may come, in pixels. */
-const CLEAR = 9;
-/** Close by a planet has a ring around it, this much wider than the planet itself. */
-const RINGED = 1.5;
 /** A name may not leave its lane by more than this, in pixels, as it would in a sharp corner. */
 const STRAYS = 8;
 /** On the inside of a bend letters come closer. No closer than to this share of their room. */
@@ -74,41 +71,29 @@ function placeNames(
   if (!camera) return names;
   const { width, height } = mapView;
   const spot = new THREE.Vector3();
-  const taken: Array<{ x: number; y: number }> = [];
-  const boxes = [...labelBoxes.values()];
-  const spots = [...screenSpots.values()].filter(
-    ({ x, y, r }) => x > -r && x < width + r && y > -r && y < height + r,
-  );
+  // Most lanes are unnamed when zoomed out. Only index the screen if a name needs it.
+  let grid: ReturnType<typeof laneNameGrid> | undefined;
+  const room = () =>
+    (grid ??= laneNameGrid(width, height, labelBoxes.values(), screenSpots.values()));
   /** Where the letters are, which is beside the lane. */
-  const letters = (points: SoftPoint[]) => {
-    const off = BESIDE * unit * sideOf(points[points.length >> 1]);
-    return points.map((p) => ({ x: p.x + p.tz * off, z: p.z - p.tx * off }));
-  };
+  const offset = (points: SoftPoint[]) => BESIDE * unit * sideOf(points[points.length >> 1]);
+  const letter = (p: SoftPoint, off: number) => ({ x: p.x + p.tz * off, z: p.z - p.tx * off });
   const onScreen = (at: { x: number; z: number }) => {
     spot.set(at.x, 0, at.z).project(camera);
     return { x: ((spot.x + 1) / 2) * width, y: ((1 - spot.y) / 2) * height };
   };
   const free = (points: SoftPoint[]) => {
-    if (points.some((p) => p.strays > STRAYS * unit)) return false;
-    const line = letters(points);
-    const long = line
-      .slice(1)
-      .reduce((sum, p, i) => sum + Math.hypot(p.x - line[i].x, p.z - line[i].z), 0);
-    if (long < SQUEEZED * (points[points.length - 1].along - points[0].along)) return false;
-    return line.every((p) => {
-      const { x, y } = onScreen(p);
-      return (
-        x > 0 &&
-        x < width &&
-        y > 0 &&
-        y < height &&
-        !boxes.some(
-          (b) => Math.abs(x - b.x) < b.w / 2 + CLEAR && y > b.y - CLEAR && y < b.y + b.h + CLEAR,
-        ) &&
-        !spots.some((s) => Math.hypot(s.x - x, s.y - y) < s.r * RINGED + CLEAR) &&
-        !taken.some((t) => Math.hypot(t.x - x, t.y - y) < CLEAR * 2)
-      );
-    });
+    const off = offset(points);
+    let last: ReturnType<typeof letter> | undefined;
+    let long = 0;
+    for (const p of points) {
+      if (p.strays > STRAYS * unit) return false;
+      const at = letter(p, off);
+      if (!room().free(onScreen(at))) return false;
+      if (last) long += Math.hypot(at.x - last.x, at.z - last.z);
+      last = at;
+    }
+    return long >= SQUEEZED * (points[points.length - 1].along - points[0].along);
   };
   // The longest lanes choose first.
   for (const { lane, soft } of [...lanes].reverse()) {
@@ -120,7 +105,8 @@ function placeNames(
     const found = findStretch(soft, wide * unit, free, now, steps);
     if (!found) continue;
     names.set(lane.name, found.points[found.points.length >> 1]);
-    taken.push(...letters(found.points).map(onScreen));
+    const off = offset(found.points);
+    for (const p of found.points) room().take(onScreen(letter(p, off)));
   }
   return names;
 }
