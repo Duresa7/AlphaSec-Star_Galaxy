@@ -293,8 +293,15 @@ export function PictureStudio({ markers, idle: resting }: { markers: Marker[]; i
     calm.current =
       isCloseUp() && !moving && !busyElsewhere(gl, studio.current) ? calm.current + 1 : 0;
     if (isCloseUp() && calm.current < CALM) return studio.current?.rest();
-    const next = nextSitting(detailed);
-    if (!next || (moving && !isNeeded(next))) return;
+    // Building a kind of land for the first time holds up the picture, so that waits for a moment
+    // in which nothing moves. Those nobody needs yet leave it to whoever builds them ahead.
+    const next = nextSitting((sitting) => {
+      if (!detailed(sitting)) return false;
+      const needed = isNeeded(sitting);
+      const built = workshopOf(gl).wasBuilt(sitting.appearance.world!.kind);
+      return moving ? needed && built : needed || built;
+    });
+    if (!next) return;
     studio.current ??= createStudio(gl);
     idle.current = 0;
     const done = studio.current.portray(next, moving ? EFFORT.moving : EFFORT.still);

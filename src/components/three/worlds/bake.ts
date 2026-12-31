@@ -104,6 +104,9 @@ function letGo(gl: THREE.WebGLRenderer, target: THREE.WebGLCubeRenderTarget | nu
   if (__webglFramebuffer) target.dispose();
 }
 
+/** Between building one thing and the next, so that the page can go on in the meantime. */
+const BREATHER_MS = 60;
+
 /** The tools of one renderer. Building them is slow, so each is built once and in the background. */
 class Workshop {
   private kinds = new Map<WorldKind, KindTools>();
@@ -137,16 +140,27 @@ class Workshop {
   }
 
   private async build(kind: WorldKind) {
-    const { land, color } = this.tools(kind);
-    const { copy, cloud } = this.shared;
-    for (const { scene, material } of [copy, cloud, land, color]) {
+    const { land, color, copy, cloud } = this.tools(kind);
+    const { HalfFloatType, UnsignedByteType, RGBAFormat, RedFormat } = THREE;
+    for (const [tool, type, format] of [
+      [copy, HalfFloatType, RedFormat],
+      [cloud, UnsignedByteType, RGBAFormat],
+      [land, HalfFloatType, RGBAFormat],
+      [color, UnsignedByteType, RGBAFormat],
+    ] as const) {
+      const { scene, material } = tool;
       await buildAhead(this.gl, scene, flat);
       const { currentProgram } = this.gl.properties.get(material) as {
         currentProgram?: { getUniforms: () => unknown };
       };
       // The first use asks the chip how it went, which is quick only once it has finished.
-      currentProgram?.getUniforms();
-      await new Promise((done) => window.setTimeout(done));
+      if (!currentProgram) return;
+      currentProgram.getUniforms();
+      // Many chips only really build it once something is drawn, so one dot is.
+      const dot = cube(1, type, format, false);
+      this.draw(tool, dot, 0, { x: 0, y: 0, side: 1 }, false);
+      letGo(this.gl, dot);
+      await new Promise((done) => window.setTimeout(done, BREATHER_MS));
     }
     this.ready.set(kind, true);
   }
