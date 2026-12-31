@@ -420,6 +420,8 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
       if (press.current) press.current.moved = true;
       return;
     }
+    // The map hears of the release wherever that is, also over a bar or outside the window.
+    surface.current!.setPointerCapture?.(e.pointerId);
     const marker = placing ? null : markerAt(markers, at.x, at.y);
     // A finger pans. Holding a marker with it would move planets by accident.
     const holds =
