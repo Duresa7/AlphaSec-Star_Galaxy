@@ -86,7 +86,7 @@ export type MarkerKind = 'system' | 'fleet';
 /** Close by, a fleet is at least as large as most planets, however small its marker is from afar. */
 const FLEET_CLOSE_BY = 1.25;
 /** From where to where it grows to that. */
-const GROWS = { from: 95, to: 55 };
+const GROWS = { from: 135, to: 85 };
 
 /** How much of being close by there is at some height, from nothing to one. */
 export const closeness = (height: number) =>
@@ -100,7 +100,7 @@ export const sizeAt = (kind: MarkerKind, size: number, height: number) =>
  * How large something has to be painted before there is anything to see of it. Below that a plain
  * sign says more. Small ones never get large, so for them a little less has to do.
  */
-const worthIt = (size: number) => (size < 1 ? 8.5 : 12);
+const worthIt = (size: number) => (size < 1 ? 6 : 8);
 /** However large, everything is a sign while the whole galaxy is in sight. */
 const HIGHEST = 125;
 /** The gap keeps it from flickering for whoever stops right there. */
