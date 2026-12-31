@@ -999,9 +999,10 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     missingVersions: (kind, incoming) => {
       // Live messages can arrive during either read. Index the shared rows anew for each pass.
       const current = get().versions(kind);
-      const missing: string[] = [];
-      for (const [id, updatedAt] of incoming) {
-        if (!holdsVersion({ kind, id }, current.get(id), updatedAt)) missing.push(id);
+      const missing: [string, string][] = [];
+      for (const entry of incoming) {
+        const [id, updatedAt] = entry;
+        if (!holdsVersion({ kind, id }, current.get(id), updatedAt)) missing.push(entry);
       }
       return missing;
     },

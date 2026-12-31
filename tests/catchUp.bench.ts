@@ -10,6 +10,7 @@ let versions: Map<string, string>;
 let changed: StarSystem;
 vi.mock('@/data/galaxyData', () => ({ starSystems: [], fleets: [] }));
 vi.mock('@/data/supabaseStorage', () => ({
+  IDS_AT_ONCE: 50,
   loadCustomSystems: async () => systems,
   loadCustomFleets: async () => [],
   loadFactions: async () => [],
@@ -25,8 +26,8 @@ const options = {
 };
 const initial = '2026-01-01T00:00:00.000000Z';
 
-for (const count of [100, 5000, 10000]) {
-  for (const change of [false, true]) {
+for (const count of [100, 5000, 10000, 20000]) {
+  for (const change of count === 20000 ? [false] : [false, true]) {
     let revision = 0;
     bench(
       `${count} systems, ${change ? 'one changed' : 'unchanged'}`,

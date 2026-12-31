@@ -24,7 +24,12 @@ export async function catchUpWith(
   const before = store.versions(kind);
   const now = await loadVersions(kind);
   const changed = store.missingVersions(kind, now);
-  const rows = changed.length ? await loadMapRows(kind, changed) : [];
+  const rows = changed.length
+    ? await loadMapRows(
+        kind,
+        changed.map(([id]) => id),
+      )
+    : [];
   if (signal.aborted) return;
   store.applyTogether(() => {
     for (const item of rows) {
@@ -40,7 +45,7 @@ export async function catchUpWith(
   });
   // A row can be left out because it was deleted since, but also because this account may not see
   // it for a moment. Either way the next try can tell.
-  if (store.missingVersions(kind, now).some((id) => !deleted(id))) {
+  if (store.missingVersions(kind, now).some(([id]) => !deleted(id))) {
     throw new Error(`Not every ${kind} that changed has come.`);
   }
 }

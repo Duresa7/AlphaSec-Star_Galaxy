@@ -503,8 +503,11 @@ export interface GalaxyDataStore {
   versions: (kind: 'system' | 'fleet') => Map<string, string | undefined>;
   /** Whether this version of a shared item, or a newer one, has already arrived. */
   holdsVersion: (kind: 'system' | 'fleet', id: string, updatedAt: string | undefined) => boolean;
-  /** IDs for which the shared map has yet to receive the listed version or a newer one. */
-  missingVersions: (kind: 'system' | 'fleet', incoming: ReadonlyMap<string, string>) => string[];
+  /** Entries for which the shared map has yet to receive the listed version or a newer one. */
+  missingVersions: (
+    kind: 'system' | 'fleet',
+    incoming: ReadonlyMap<string, string>,
+  ) => [string, string][];
   updatePlanetStats: (
     systemId: string,
     planetId: string,

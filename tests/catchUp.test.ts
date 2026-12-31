@@ -7,6 +7,7 @@ import type { Fleet, StarSystem } from '@/types';
 
 vi.mock('@/data/galaxyData', () => ({ starSystems: [], fleets: [] }));
 vi.mock('@/data/supabaseStorage', () => ({
+  IDS_AT_ONCE: 50,
   loadCustomSystems: vi.fn(async () => []),
   loadCustomFleets: async () => [],
   loadFactions: async () => [],
@@ -121,6 +122,18 @@ it('uses live changes during both reads and deletes only rows still at their ori
   expect(options.onDelete).toHaveBeenCalledExactlyOnceWith('missing');
   expect(data().holdsVersion('fleet', 'late', latest)).toBe(true);
   expect(data().versions('fleet').has('deleted')).toBe(false);
+});
+
+it('checks the received version again when a requested row is missing', async () => {
+  data().applyRemoteFleetUpsert(fleet('behind'));
+  vi.mocked(loadVersions).mockResolvedValue(new Map([['behind', next]]));
+  vi.mocked(loadMapRows)
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([fleet('behind', next)]);
+  await expect(catchUpWith('fleet', options)).rejects.toThrow('Not every fleet');
+  expect(loadMapRows).toHaveBeenCalledExactlyOnceWith('fleet', ['behind']);
+  await catchUpWith('fleet', options);
+  expect(data().holdsVersion('fleet', 'behind', next)).toBe(true);
 });
 
 it('keeps a draft through a failed read, an aborted response and a retry', async () => {
