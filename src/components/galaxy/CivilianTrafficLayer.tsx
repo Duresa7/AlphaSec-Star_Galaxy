@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
+import { useReducedMotion } from 'framer-motion';
 import { useGLTF } from '@react-three/drei';
-import {
-  CIVILIAN_CORVETTE_PATH,
-  CIVILIAN_FREIGHTER_PATH,
-  CIVILIAN_MODEL_PATHS,
-  CIVILIAN_TRANSPORT_PATH,
-} from '@/utils/civilianModels';
+import { CIVILIAN_MODEL_PATHS, SHIP_VARIANTS } from '@/utils/civilianModels';
 import * as THREE from 'three';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
@@ -23,12 +19,6 @@ import {
   type RouteAnchor,
 } from '@/utils/civilianTraffic';
 
-const SHIP_VARIANTS = [
-  { path: CIVILIAN_FREIGHTER_PATH, scale: 0.65 },
-  { path: CIVILIAN_CORVETTE_PATH, scale: 0.5 },
-  { path: CIVILIAN_TRANSPORT_PATH, scale: 0.45 },
-];
-
 interface RuntimeTrafficShip {
   id: string;
   route: CivilianRoute;
@@ -39,6 +29,7 @@ interface RuntimeTrafficShip {
 interface CivilianTrafficShipProps {
   ship: RuntimeTrafficShip;
   trailLength: number;
+  paused: boolean;
   onComplete: (shipId: string) => void;
 }
 
@@ -48,10 +39,11 @@ const TRAIL_POINT_SPACING = 1.2;
 const TRAIL_POINT_RADIUS = 0.16;
 const TRAIL_POINT_SEGMENTS = 8;
 
-function CivilianTrafficShip({ ship, trailLength, onComplete }: CivilianTrafficShipProps) {
+function CivilianTrafficShip({ ship, trailLength, paused, onComplete }: CivilianTrafficShipProps) {
   const shipRef = useRef<THREE.Group>(null);
   const trailRefs = useRef<Array<THREE.Mesh | null>>([]);
-  const progressRef = useRef(0);
+  // Place stationary traffic clear of the departure markers.
+  const progressRef = useRef(paused ? 0.5 : 0);
   const completedRef = useRef(false);
   const trailPointsRef = useRef<THREE.Vector3[]>([]);
   const lastTrailPointRef = useRef<THREE.Vector3 | null>(null);
@@ -60,6 +52,7 @@ function CivilianTrafficShip({ ship, trailLength, onComplete }: CivilianTrafficS
   const trailScratchRef = useRef(new THREE.Vector3());
 
   const { scene } = useGLTF(ship.modelPath);
+  // Each flight owns its transform and shares the cached geometry and materials.
   const clonedScene = useMemo(() => scene.clone(), [scene]);
   const trailGeometry = useMemo(
     () => new THREE.CircleGeometry(TRAIL_POINT_RADIUS, TRAIL_POINT_SEGMENTS),
@@ -77,7 +70,7 @@ function CivilianTrafficShip({ ship, trailLength, onComplete }: CivilianTrafficS
 
     const progress = advanceShipProgress(
       progressRef.current,
-      delta,
+      paused ? 0 : delta,
       ship.route.speed,
       ship.route.distance,
     );
@@ -102,9 +95,11 @@ function CivilianTrafficShip({ ship, trailLength, onComplete }: CivilianTrafficS
         progress,
         tangentScratchRef.current,
       );
-      const heading = Math.atan2(tangent.x, tangent.z) + Math.PI;
+      const heading = Math.atan2(tangent.x, tangent.z);
       shipRef.current.rotation.set(0, heading, 0);
     }
+
+    if (paused) return;
 
     const trailPoint = trailScratchRef.current.copy(position);
     trailPoint.y = TRAIL_ALTITUDE;
@@ -156,23 +151,17 @@ function CivilianTrafficShip({ ship, trailLength, onComplete }: CivilianTrafficS
         <primitive object={clonedScene} />
       </group>
 
-      {Array.from({ length: trailLength }).map((_, index) => (
+      {Array.from({ length: paused ? 0 : trailLength }).map((_, index) => (
         <mesh
           key={`${ship.id}-trail-${index}`}
           ref={(node) => {
             trailRefs.current[index] = node;
           }}
           geometry={trailGeometry}
-          rotation={[Math.PI / 2, 0, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
           visible={false}
         >
-          <meshBasicMaterial
-            color="#7CC9FF"
-            transparent
-            opacity={0}
-            side={THREE.DoubleSide}
-            depthWrite={false}
-          />
+          <meshBasicMaterial color="#7CC9FF" transparent opacity={0} depthWrite={false} />
         </mesh>
       ))}
     </group>
@@ -182,6 +171,7 @@ function CivilianTrafficShip({ ship, trailLength, onComplete }: CivilianTrafficS
 for (const path of CIVILIAN_MODEL_PATHS) useGLTF.preload(path);
 
 export function CivilianTrafficLayer() {
+  const paused = useReducedMotion() ?? false;
   const showCivilianTraffic = useGalaxyUIStore((s) => s.showCivilianTraffic);
   const allSystems = useGalaxyDataStore((s) => s.systems);
   const searchQuery = useGalaxyUIStore((s) => s.searchQuery);
@@ -292,6 +282,7 @@ export function CivilianTrafficLayer() {
         <CivilianTrafficShip
           key={ship.id}
           ship={ship}
+          paused={paused}
           trailLength={DEFAULT_CIVILIAN_TRAFFIC_SETTINGS.trailLength}
           onComplete={handleShipComplete}
         />

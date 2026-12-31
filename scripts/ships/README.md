@@ -1,7 +1,8 @@
 # Fleet ship models
 
-Scripts that build seven capital ships and four original small craft. The files are in
-`public/models/fleet/v1`. Every shape and texture is generated here. No third-party models or images are used.
+Seven capital ships and four original small craft live in `public/models/fleet/v1`.
+The six civilian traffic models live in `public/models/traffic/v1`. These scripts generate all
+geometry and paint. No third-party models or images are used.
 
 | File             | Job                                                             |
 | ---------------- | --------------------------------------------------------------- |
@@ -37,6 +38,24 @@ DRAFT=1 bash make.sh hutt # faster shading while changing shapes
 
 `DETAIL="full light plain" bash make.sh` builds several versions in sequence into
 `.cache/out/<version>`. `bash make.sh bench` builds a test block with every outlet shape.
+
+### Civilian traffic
+
+From `scripts/ships`, run `bash traffic.sh` to rebuild the six traffic GLBs. Supply names to
+rebuild a subset, for example `bash traffic.sh courier hauler`. The default destination is
+`public/models/traffic/v1`. Use `OUT=.cache/check bash traffic.sh` for a scratch build.
+The three legacy files in `public/models/ships` stay available to older clients.
+
+`traffic/yard.py` builds hull sections, raised decks, cargo, cabins and engine collars with the
+same Blender kit and ambient occlusion bake as the fleet. `traffic/pack.mjs` combines the paint
+and shading into vertex colours and compresses the result with meshopt. Each ship uses two
+draw calls, one for the hull and one for the fixed engine glow. It needs no textures, effect
+points or live flames. The packer rejects a model over 120,000 bytes or three draw calls.
+
+The map loads one version of each ship. The freighter, corvette and transport keep the
+outlines of the original traffic. The courier, port survey launch (`patrol`) and container
+hauler are original designs. `src/utils/civilianModels.ts` sets their sizes. The ships face
++Z like the fleet, so their heading follows the route tangent directly.
 
 ### Small craft
 
