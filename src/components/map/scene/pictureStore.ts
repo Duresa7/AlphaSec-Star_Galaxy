@@ -35,16 +35,28 @@ export interface Sitting {
   reach: number;
 }
 
+/** Whose picture is being taken. */
+let sitter: Sitting | null = null;
+
+/** The next in line, once the one before has been handed in. */
 export function nextSitting(): Sitting | null {
+  if (sitter) return null;
   for (const [key, subject] of waiting) {
     waiting.delete(key);
-    return { key, ...subject };
+    return (sitter = { key, ...subject });
   }
   return null;
 }
 
+/** Nobody takes pictures any more. Whoever was not finished waits for the next time. */
+export function leaveStudio() {
+  if (sitter && held.has(sitter.key)) waiting.set(sitter.key, sitter);
+  sitter = null;
+}
+
 /** Hands in a picture that was taken. Nobody may be waiting for it any more. */
 export function hangPicture(key: string, texture: THREE.Texture, letGo: () => void) {
+  if (sitter?.key === key) sitter = null;
   const entry = held.get(key);
   if (!entry) return letGo();
   entry.texture = texture;

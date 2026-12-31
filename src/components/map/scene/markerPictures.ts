@@ -88,7 +88,7 @@ export function drawnRadius(painted: number, size: number, screen: number) {
 }
 
 /** How high above the map everything turns into the real thing, and into a sign again. */
-const TURNS = { real: 100, sign: 110 };
+const TURNS = { real: 125, sign: 137 };
 
 /**
  * Whether markers show the real thing: not over the whole galaxy, but always close by. All of them

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { ProceduralPlanet } from '@/components/three/ProceduralPlanet';
 import { MARKER_VIEW } from './markerPictures';
 import { developer } from './markerShapes';
-import { hangPicture, nextSitting, PICTURE_SIDE, type Sitting } from './pictureStore';
+import { hangPicture, leaveStudio, nextSitting, PICTURE_SIDE, type Sitting } from './pictureStore';
 
 /** Fewer corners than up close, and still round at this size. */
 const DETAIL = 48;
@@ -136,6 +136,7 @@ export function PictureStudio() {
   const room = useDarkroom();
   const idle = useRef(IDLE);
   const seen = useRef(new THREE.Vector3());
+  useEffect(() => leaveStudio, []);
   useFrame(({ camera }) => {
     const moving = seen.current.distanceTo(camera.position) > camera.position.y * DRIFT;
     seen.current.copy(camera.position);

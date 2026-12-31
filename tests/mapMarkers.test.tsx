@@ -26,6 +26,7 @@ import { base, chevron } from '../src/components/map/scene/markerShapes';
 import {
   hangPicture,
   holdPicture,
+  leaveStudio,
   nextSitting,
   releasePicture,
   type Held,
@@ -87,7 +88,7 @@ describe('when markers turn into the real thing', () => {
   });
 
   it('is once on the way in and once on the way out, however long someone lingers there', () => {
-    const heights = [150, 104, 101, 99, 101, 104, 99, 108, 101, 112, 108, 101, 99];
+    const heights = [188, 130, 126, 124, 126, 130, 124, 135, 126, 140, 135, 126, 124];
     let real = false;
     const seen = heights.map((height) => (real = showsReal(height, real)));
     expect(seen).toEqual([
@@ -297,6 +298,29 @@ describe('the pictures', () => {
     release(first);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(letGo).toHaveBeenCalledTimes(1);
+  });
+
+  it('of designs are all taken, also when the next is asked for before one is done', () => {
+    const [{ appearance }] = PLANET_PRESETS;
+    const entries = ['c', 'd', 'e'].map((key) =>
+      hold({ from: 'design', key, appearance, reach: 1.2 }),
+    );
+    for (const { key } of entries) {
+      expect(nextSitting()?.key).toBe(key);
+      // Nobody else is called in, or this one would never get its picture.
+      expect(nextSitting()).toBeNull();
+      hangPicture(key, new THREE.Texture(), () => undefined);
+    }
+    expect(entries.every((entry) => entry.texture)).toBe(true);
+  });
+
+  it('of a design that was being taken when the map closed is taken the next time', () => {
+    const [{ appearance }] = PLANET_PRESETS;
+    hold({ from: 'design', key: 'f', appearance, reach: 1.2 });
+    expect(nextSitting()?.key).toBe('f');
+    leaveStudio();
+    expect(nextSitting()?.key).toBe('f');
+    leaveStudio();
   });
 });
 
