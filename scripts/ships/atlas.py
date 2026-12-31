@@ -207,6 +207,19 @@ SCHEMES["terminus"] = {
 }
 
 
+# Small craft have fewer service panels per metre and one continuous canopy.
+for name, side, seed, base, accent, glass, wear in (
+    ("sunlance", "republic", 101, (0.97, 0.945, 0.875), (0.86, 0.21, 0.11), (0.12, 0.31, 0.44), 0.45),
+    ("glaive", "sith", 103, (0.78, 0.81, 0.85), (0.34, 0.37, 0.425), (0.2, 0.38, 0.47), 0.38),
+    ("kiln", "sith", 107, (0.81, 0.805, 0.79), (0.45, 0.445, 0.43), (0.43, 0.29, 0.15), 0.86),
+    ("ward", "sith", 109, (0.84, 0.855, 0.87), (0.42, 0.45, 0.48), (0.13, 0.29, 0.37), 0.67),
+):
+    finish = dict(blocks=(10, 300, 1500, 0.94, 1.05), dashes=(45, 80, 600, 3, 10, 0.84, 1.08),
+                  seams=3, covers=2, rivets=4, scratches=8, wear=wear, soot=wear)
+    SCHEMES[name] = dict(SCHEMES[side], seed=seed, base=base, accent=accent, glass=glass,
+                         style=finish, coat=dict(finish, worn=-0.32, fade=0.035, scratches=12))
+
+
 # --------------------------------------------------------------------------
 # helpers
 
@@ -791,6 +804,12 @@ def draw_region(name, index, fine=False):
         draw_strip(t, key, s)
     else:
         draw_small(t, key, s, name)
+    if key == "GLASS" and "glass" in s:
+        # The laminated windscreen picks up the sky above a smoked lower edge.
+        v = np.linspace(0, 1, t.h)[:, None, None]
+        c = np.broadcast_to(np.array(s["glass"]) * (1.3 - 0.95 * v), (t.h, t.w, 3))
+        solid = lambda rgb: np.broadcast_to(rgb, c.shape)
+        return down(c), down(solid((0.5, 0.5, 1))), down(solid((1, 0.13, 0.52))), down(c * 0.28)
     c, z, r, m, o, e = shade(t, s)
     # A faint share of the hull colour is self lit, so the shadow side still reads
     # as a hull in the near black Fleet View instead of vanishing.
@@ -975,7 +994,7 @@ def write_png(path, a):
 def sheets_only(out, names):
     """Redraw just the large sheets, for tuning a ship's paint."""
     jobs = [(n, w) for n in names for w in ("paint", "coat") if w == "paint" or "coat" in SCHEMES[n]]
-    with ProcessPoolExecutor() as pool, ThreadPoolExecutor(8) as writers:
+    with ProcessPoolExecutor(4) as pool, ThreadPoolExecutor(2) as writers:
         for (n, w), maps in zip(jobs, pool.map(draw_styled, *zip(*jobs))):
             for k, img in maps.items():
                 writers.submit(write_png, os.path.join(out, f"{n}_{w}_{k}.png"), img)
@@ -983,7 +1002,7 @@ def sheets_only(out, names):
 
 def main(out, names):
     os.makedirs(out, exist_ok=True)
-    with ProcessPoolExecutor(min(14, max(2, (os.cpu_count() or 4) // 2))) as pool, ThreadPoolExecutor(12) as writers:
+    with ProcessPoolExecutor(min(4, os.cpu_count() or 4)) as pool, ThreadPoolExecutor(2) as writers:
         jobs = {n: [pool.submit(draw_region, n, i) for i in range(len(REGIONS))] for n in names}
         keys = list(REGIONS)
         fine = {n: {i: pool.submit(draw_region, n, i, True) for i, k in enumerate(keys) if k in FINE_TILES} for n in names}

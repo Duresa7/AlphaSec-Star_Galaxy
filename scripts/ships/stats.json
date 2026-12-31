@@ -1,4 +1,8 @@
 {
+  "full/glaive_fighter": {
+    "triangles": 19775,
+    "bytes": 1110980
+  },
   "full/hutt_cartel_cruiser": {
     "triangles": 155979,
     "bytes": 5022656
@@ -7,6 +11,10 @@
     "triangles": 82685,
     "bytes": 3461732
   },
+  "full/kiln_bomber": {
+    "triangles": 26848,
+    "bytes": 1269712
+  },
   "full/republic_frigate": {
     "triangles": 86249,
     "bytes": 3679240
@@ -14,6 +22,10 @@
   "full/sith_dreadnought": {
     "triangles": 115942,
     "bytes": 3818416
+  },
+  "full/sunlance_fighter": {
+    "triangles": 24757,
+    "bytes": 1297968
   },
   "full/terminus_destroyer": {
     "triangles": 91824,
@@ -27,6 +39,14 @@
     "triangles": 154068,
     "bytes": 4889576
   },
+  "full/ward_shuttle": {
+    "triangles": 22652,
+    "bytes": 1186872
+  },
+  "light/glaive_fighter": {
+    "triangles": 2104,
+    "bytes": 153228
+  },
   "light/hutt_cartel_cruiser": {
     "triangles": 24804,
     "bytes": 979500
@@ -35,6 +55,10 @@
     "triangles": 15874,
     "bytes": 751128
   },
+  "light/kiln_bomber": {
+    "triangles": 4234,
+    "bytes": 193176
+  },
   "light/republic_frigate": {
     "triangles": 23668,
     "bytes": 950512
@@ -42,6 +66,10 @@
   "light/sith_dreadnought": {
     "triangles": 24364,
     "bytes": 931748
+  },
+  "light/sunlance_fighter": {
+    "triangles": 4182,
+    "bytes": 206892
   },
   "light/terminus_destroyer": {
     "triangles": 16361,
@@ -54,5 +82,9 @@
   "light/valor_cruiser": {
     "triangles": 23716,
     "bytes": 916952
+  },
+  "light/ward_shuttle": {
+    "triangles": 3196,
+    "bytes": 176508
   }
 }
