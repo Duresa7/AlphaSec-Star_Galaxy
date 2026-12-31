@@ -15,8 +15,6 @@
 
 /* Beside a line of text it stands on the line, like a letter would. */
 .mod-faction > .p-faction-icon,
-.mod-by > .p-faction-icon,
-.con-id > .p-faction-icon,
 .p-icons-sample > .p-faction-icon {
   align-self: flex-start;
   margin-top: 0.12em;
