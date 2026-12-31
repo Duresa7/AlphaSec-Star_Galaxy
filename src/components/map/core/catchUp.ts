@@ -23,13 +23,8 @@ export async function catchUpWith(
   const store = useGalaxyDataStore.getState();
   const before = store.versions(kind);
   const now = await loadVersions(kind);
-  const changed = [...now].filter(([id, version]) => !store.holdsVersion(kind, id, version));
-  const rows = changed.length
-    ? await loadMapRows(
-        kind,
-        changed.map(([id]) => id),
-      )
-    : [];
+  const changed = store.missingVersions(kind, now);
+  const rows = changed.length ? await loadMapRows(kind, changed) : [];
   if (signal.aborted) return;
   store.applyTogether(() => {
     for (const item of rows) {
@@ -45,7 +40,7 @@ export async function catchUpWith(
   });
   // A row can be left out because it was deleted since, but also because this account may not see
   // it for a moment. Either way the next try can tell.
-  if ([...now].some(([id, version]) => !deleted(id) && !store.holdsVersion(kind, id, version))) {
+  if (store.missingVersions(kind, now).some((id) => !deleted(id))) {
     throw new Error(`Not every ${kind} that changed has come.`);
   }
 }
