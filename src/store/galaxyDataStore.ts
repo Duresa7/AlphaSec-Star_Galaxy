@@ -92,6 +92,7 @@ const NULLABLE_PATCH_FIELDS = [
   'customColor',
   'customType',
   'appearance',
+  'major',
 ] as const;
 
 const applyPlanetStatsPatch = (planet: Planet, updates: PlanetStatsUpdate): Planet => {
@@ -1007,7 +1008,7 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
       const fields = [...Object.keys(stats), ...(name ? ['name'] : [])];
       if (!fields.length) return;
       // A choice, or a tag put in or taken out, is a step of its own.
-      const single = ['faction', 'hyperlanes', 'notable'];
+      const single = ['faction', 'hyperlanes', 'notable', 'major'];
       const alone = fields.every((field) => single.includes(field));
       return editSystem(id, {
         apply: (s) =>

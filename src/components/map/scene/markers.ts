@@ -5,6 +5,7 @@ import {
   DEFAULT_TOPDOWN_SYSTEM_MARKER_SIZE,
   TOPDOWN_SYSTEM_MARKER_SIZE_BY_IMPORTANCE,
 } from '@/config/topDownMarkerConfig';
+import { standingOf } from '@/config/majorPlaces';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { useFactionStore } from '@/store/factionStore';
@@ -24,6 +25,8 @@ export interface Marker {
   custom: boolean;
   /** Higher wins when two labels want the same space. */
   weight: number;
+  /** How major a place it is, 0 for all others. */
+  standing: number;
   contested: boolean;
   /** Someone gave its planet a look of its own, which it has on every screen. */
   designed: boolean;
@@ -97,6 +100,7 @@ export function useMarkers(charted: boolean): Marker[] {
           z: system.position.z,
           custom: Boolean(system.isCustom),
           weight: size + (system.importance === 'capital' ? 10 : 0),
+          standing: standingOf(system),
           contested: markerFaction(system) === 'contested',
           designed: Boolean(system.planets[0]?.appearance),
           picture: system.planets[0] ? planetPicture(system.planets[0]) : null,
@@ -119,6 +123,7 @@ export function useMarkers(charted: boolean): Marker[] {
         custom: Boolean(fleet.isCustom),
         // After the planets around it, which are what people find their way by.
         weight: size * 1.5,
+        standing: 0,
         contested: fleet.faction === 'contested',
         designed: false,
         picture: fleetPicture(fleet),

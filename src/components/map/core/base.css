@@ -153,6 +153,10 @@
   will-change: transform;
 }
 
+.map-root .map-label[data-major] {
+  font-weight: 650;
+}
+
 .map-label[data-shown] {
   opacity: 1;
 }

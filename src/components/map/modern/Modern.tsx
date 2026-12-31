@@ -74,6 +74,7 @@ import {
   FleetShipsFields,
   LeadShipSelect,
   LookEditor,
+  MajorPlaceSwitch,
   MarkerSizeOf,
   NotablePlacesField,
   PlanetWorldFields,
@@ -835,7 +836,9 @@ function Bar({
   const account = useAccount();
   const year = useGalaxyDataStore((s) => s.currentYear);
   const setYear = useGalaxyDataStore((s) => s.setCurrentYear);
-  const allLayers = useGalaxyUIStore((s) => s.showFleets && s.showLabels && s.showCivilianTraffic);
+  const allLayers = useGalaxyUIStore(
+    (s) => s.showFleets && s.showLabels && s.showLanes && s.showCivilianTraffic,
+  );
   const setUiHidden = useGalaxyUIStore((s) => s.setUiHidden);
   const placing = useGalaxyUIStore((s) => s.placement !== null);
   const lost = useGalaxyDataStore((s) => s.loadError !== null);
@@ -1116,6 +1119,9 @@ function Shown({ admin, onManage }: { admin: boolean; onManage: () => void }) {
       <Switch checked={ui.showLabels} onChange={ui.toggleLabels}>
         Names
       </Switch>
+      <Switch checked={ui.showLanes} onChange={ui.toggleLanes}>
+        Hyperlanes
+      </Switch>
       <Switch checked={ui.showCivilianTraffic} onChange={ui.toggleCivilianTraffic}>
         Civilian traffic
       </Switch>
@@ -1192,6 +1198,7 @@ function Palette({
       [
         [ui.showFleets, 'fleets', ui.toggleFleets],
         [ui.showLabels, 'names', ui.toggleLabels],
+        [ui.showLanes, 'hyperlanes', ui.toggleLanes],
         [ui.showCivilianTraffic, 'civilian traffic', ui.toggleCivilianTraffic],
       ] as const
     ).map(([shown, label, toggle]) => ({
@@ -1491,6 +1498,7 @@ function Inspector({ resolved, onBack }: { resolved: Resolved; onBack: () => voi
           )}
         </div>
         {admin && <MarkerSizeOf resolved={resolved} />}
+        {admin && <MajorPlaceSwitch resolved={resolved} />}
         {admin && isCustom(resolved) && (
           <button type="button" className="p-button p-danger" onClick={() => remove(resolved)}>
             <Trash2 aria-hidden="true" />

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { Fleet, FleetShipEntry, Planet, Refused, StarSystem } from '@/types';
 import { PLANET_PRESETS, presetForPlanetType } from '@/config/planetPresets';
+import { choiceOf, isMajor } from '@/config/majorPlaces';
 import { CUSTOM_SHIP_CLASSES } from '@/constants/ships';
 import { shipCatalog, shipName } from '@/data/shipCatalog';
 import { useFactionStore } from '@/store/factionStore';
@@ -31,6 +32,7 @@ import {
   Marked,
   MarkerSizeField,
   Slider,
+  Switch,
   Stepper,
   TextArea,
   TextField,
@@ -376,6 +378,22 @@ export function MarkerSizeOf({ resolved, label }: { resolved: Resolved; label?: 
       }
       onChange={(n) => setMarkerSize(resolved, n)}
     />
+  );
+}
+
+/** Whether a place keeps its name when the whole galaxy is in view. */
+export function MajorPlaceSwitch({ resolved }: { resolved: Resolved }) {
+  if (resolved.kind === 'fleet') return null;
+  const planet = resolved.kind === 'planet' ? resolved.planet : resolved.system.planets[0];
+  if (!planet) return null;
+  const major = isMajor(planet);
+  return (
+    <Switch
+      checked={major}
+      onChange={() => editPlanet(planet, { major: choiceOf(planet, !major) })}
+    >
+      Major place
+    </Switch>
   );
 }
 

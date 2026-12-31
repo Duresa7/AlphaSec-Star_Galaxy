@@ -27,9 +27,11 @@ function rememberedDesk(): boolean | null {
 export const useGalaxyUIStore = create<GalaxyUIStore>((set, get) => ({
   showFleets: true,
   showLabels: true,
+  showLanes: true,
   showCivilianTraffic: true,
   toggleFleets: () => set((state) => ({ showFleets: !state.showFleets })),
   toggleLabels: () => set((state) => ({ showLabels: !state.showLabels })),
+  toggleLanes: () => set((state) => ({ showLanes: !state.showLanes })),
   toggleCivilianTraffic: () =>
     set((state) => ({ showCivilianTraffic: !state.showCivilianTraffic })),
 

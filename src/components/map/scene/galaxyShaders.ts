@@ -1,0 +1,192 @@
+/** How the living galaxy is painted. Its arms turn as one pattern, and all of it shares one clock. */
+
+export const RADIUS = 220;
+const ARMS = '4.0';
+const TWIST = '1.9';
+
+const NOISE = /* glsl */ `
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  }
+
+  float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+  }
+
+  float fbm(vec2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 5; i++) {
+      v += a * noise(p);
+      p = p * 2.07 + 3.1;
+      a *= 0.5;
+    }
+    return v / 0.97;
+  }
+`;
+
+/** Where something is on its own sheet, from -1 to 1. */
+export const SHEET = /* glsl */ `
+  varying vec2 v;
+  void main() {
+    v = uv * 2.0 - 1.0;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+export const GAS_VERTEX = /* glsl */ `
+  varying vec2 v;
+  void main() {
+    v = position.xy;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+export const GAS = /* glsl */ `
+  uniform float uTime, uTurn, uLight;
+  uniform vec3 uCore, uInner, uMid, uOuter, uRose;
+  varying vec2 v;
+  ${NOISE}
+
+  void main() {
+    float r = length(v) / ${RADIUS}.0;
+    if (r > 1.0) discard;
+    // Everything is looked up where it was before the wheel turned.
+    float c = cos(uTurn), s = sin(uTurn);
+    vec2 p = mat2(c, s, -s, c) * v;
+    // The gas also churns within the arms.
+    vec2 churn = vec2(fbm(p * 0.021 + uTime * 0.018), fbm(p * 0.021 - uTime * 0.015 + 7.0)) - 0.5;
+    vec2 q = p + churn * 26.0 * smoothstep(0.05, 0.4, r);
+
+    float ang = atan(q.y, q.x), lr = log(max(length(q) / ${RADIUS}.0, 0.004));
+    float phase = ang * ${ARMS} - ${TWIST} * lr * ${ARMS};
+    float arm = pow(0.5 + 0.5 * cos(phase), 2.2);
+    arm = max(arm, pow(0.5 + 0.5 * cos(phase * 2.0 + 1.3), 3.0) * 0.4);
+    arm *= 0.3 + 1.25 * fbm(q * 0.021);
+    arm *= 0.5 + 1.0 * fbm(q * 0.08 + uTime * 0.02);
+    arm *= 0.7 + 0.6 * fbm(q * 0.23);
+
+    // Waves of new stars run outwards along the arms.
+    float wave = pow(0.5 + 0.5 * sin(lr * 7.0 - uTime * 0.55), 6.0);
+    float knot = pow(fbm(q * 0.2 + 11.0), 5.5) * pow(fbm(q * 0.045 + 3.0), 1.5) * arm
+      * smoothstep(0.12, 0.34, r) * (0.5 + 2.6 * wave);
+    float breath = 1.0 + 0.07 * sin(uTime * 0.7) + 0.04 * sin(uTime * 1.9);
+    float bulge = exp(-r * r * 90.0 / breath), inner = exp(-r * r * 9.0), disc = exp(-r * 1.25);
+
+    float d = disc * (0.07 + 1.35 * arm + knot * 4.0 + arm * wave * 0.3)
+      + inner * 0.36 + bulge * 1.15 * breath;
+    float dust = pow(0.5 + 0.5 * cos(phase + 0.8), 3.0)
+      * smoothstep(0.04, 0.22, r) * smoothstep(1.0, 0.45, r);
+    d *= (1.0 - 0.75 * dust) * smoothstep(1.0, 0.62, r);
+
+    vec3 color = mix(uInner, uMid, smoothstep(0.03, 0.38, r));
+    color = mix(color, uOuter, smoothstep(0.32, 0.9, r));
+    color = mix(color, uRose, clamp(knot * 2.2, 0.0, 0.5));
+    color = mix(color, uCore, clamp(bulge * 1.3, 0.0, 1.0));
+    gl_FragColor = vec4(color, clamp(d * 0.86, 0.0, 1.0) * uLight);
+  }
+`;
+
+export const STARS_VERTEX = /* glsl */ `
+  /** How far out, where around, how large and a number of its own. */
+  attribute vec4 aStar;
+  attribute vec3 aTint;
+  uniform float uTime, uTurn, uRatio;
+  varying vec3 vTint;
+  varying float vLight;
+
+  void main() {
+    float r = aStar.x;
+    // The same speed everywhere, as in real galaxies, so the middle goes round sooner.
+    float a = aStar.y - uTime * 2.6 / (r + 16.0);
+    float phase = (a + uTurn) * ${ARMS} - ${TWIST} * log(max(r / ${RADIUS}.0, 0.004)) * ${ARMS};
+    float arm = pow(0.5 + 0.5 * cos(phase), 2.0);
+    float twinkle = 0.72 + 0.28 * sin(uTime * (0.6 + fract(aStar.w * 7.0) * 2.2) + aStar.w * 40.0);
+    vLight = (0.18 + 1.05 * arm) * twinkle * (0.35 + 0.65 * aStar.z);
+    vTint = mix(aTint, vec3(0.75, 0.88, 1.0), arm * 0.45);
+    gl_PointSize = (1.3 + pow(aStar.z, 5.0) * 5.2) * (0.85 + 0.4 * arm) * uRatio;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(cos(a) * r, sin(a) * r, 0.0, 1.0);
+  }
+`;
+
+export const STARS = /* glsl */ `
+  uniform float uLight;
+  varying vec3 vTint;
+  varying float vLight;
+
+  void main() {
+    float d = length(gl_PointCoord - 0.5) * 2.0;
+    float a = exp(-d * d * 5.0) - 0.007;
+    if (a <= 0.0) discard;
+    gl_FragColor = vec4(mix(vTint, vec3(1.0), a * 0.5), a * vLight * uLight);
+  }
+`;
+
+const EVENT = /* glsl */ `
+  uniform float uTime, uSeed, uLight;
+  uniform vec3 uColor;
+  varying vec2 v;
+  ${NOISE}
+`;
+
+/** A cloud with lightning in it. */
+export const STORM = /* glsl */ `
+  ${EVENT}
+  void main() {
+    float r = length(v);
+    if (r > 1.0) discard;
+    vec2 p = v + (vec2(fbm(v * 2.0 + uSeed + uTime * 0.03), fbm(v * 2.0 - uSeed)) - 0.5) * 0.9;
+    float edge = smoothstep(1.0, 0.25, r);
+    float gas = smoothstep(0.38, 0.85, fbm(p * 2.6 + uSeed)) * edge;
+
+    float beat = floor(uTime * 0.9 + uSeed), f = fract(uTime * 0.9 + uSeed);
+    float strike = step(0.55, hash(vec2(beat, uSeed)))
+      * (exp(-f * 14.0) + 0.7 * exp(-abs(f - 0.17) * 30.0));
+    vec2 at = vec2(hash(vec2(beat, 2.0)), hash(vec2(beat, 5.0))) - 0.5;
+    float near = exp(-dot(v - at, v - at) * 7.0);
+    float vein = exp(-abs(fbm(p * 4.0 + beat) - 0.5) * 60.0) * near;
+
+    vec3 color = mix(uColor, vec3(0.9, 0.95, 1.0), clamp(strike * (near + vein), 0.0, 0.9));
+    float a = gas * 0.58 + strike * (gas * near * 1.3 + vein * 0.8) * edge;
+    gl_FragColor = vec4(color, a * uLight);
+  }
+`;
+
+/** Shots in both directions, and where they hit. */
+export const BATTLE = /* glsl */ `
+  ${EVENT}
+  void main() {
+    float a = 0.0;
+    vec3 c = vec3(0.0);
+    for (float i = 0.0; i < 5.0; i++) {
+      float k = uTime * 1.5 + i * 0.37 + uSeed, b = floor(k), f = fract(k);
+      if (hash(vec2(b, i + uSeed)) < 0.35) continue;
+      vec2 p = (vec2(hash(vec2(b, i)), hash(vec2(i, b + 3.0))) * 2.0 - 1.0) * 0.62;
+      float turn = hash(vec2(b + 9.0, i)) * 6.283;
+      vec2 d = vec2(cos(turn), sin(turn)), q = v - p - d * (f - 0.5) * 0.75;
+      float along = dot(q, d), off = dot(q, vec2(-d.y, d.x));
+      float bolt = exp(-off * off * 5000.0) * smoothstep(0.1, 0.05, abs(along)) * step(f, 0.55);
+      vec2 hit = v - p - d * 0.05;
+      float spark = exp(-dot(hit, hit) * 420.0) * exp(-abs(f - 0.6) * 18.0) * 0.4;
+      vec3 side = mod(i, 2.0) < 0.5 ? vec3(1.0, 0.25, 0.18) : vec3(0.35, 0.65, 1.0);
+      a += bolt * 1.5 + spark;
+      c += side * bolt * 1.5 + vec3(1.0, 0.72, 0.4) * spark;
+    }
+    float fade = smoothstep(1.0, 0.7, length(v));
+    gl_FragColor = vec4(c / max(a, 0.001), clamp(a, 0.0, 1.0) * uLight * fade);
+  }
+`;
+
+export const COMET = /* glsl */ `
+  uniform float uThere;
+  ${EVENT}
+  void main() {
+    float x = v.x, w = mix(0.02, 0.32, smoothstep(1.0, -1.0, x)), t = smoothstep(-1.0, 0.92, x);
+    float tail = exp(-pow(v.y / w, 2.0) * 3.0) * pow(t, 2.4) * step(x, 0.93)
+      * (0.6 + 0.4 * noise(vec2(x * 14.0 + uTime * 8.0, v.y * 6.0)));
+    vec2 q = vec2((x - 0.92) * 2.6, v.y);
+    float head = exp(-dot(q, q) * 90.0);
+    gl_FragColor = vec4(mix(uColor, vec3(1.0), head), (tail * 0.55 + head * 1.4) * uThere * uLight);
+  }
+`;

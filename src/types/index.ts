@@ -87,6 +87,8 @@ export interface Planet {
   customColor?: string;
   customType?: string;
   appearance?: PlanetAppearance;
+  /** An admin's word on whether this is a major place. Without it, `isMajor` decides. */
+  major?: boolean;
 }
 export interface StarSystem {
   /** The row as it was read, for saving over it. `planets` is unchecked, and can be anything. */
@@ -225,6 +227,7 @@ export interface PlanetStatsUpdate {
   customColor?: string | null;
   customType?: string | null;
   appearance?: PlanetAppearance | null;
+  major?: boolean | null;
 }
 export interface FleetStatsUpdate {
   name?: string;
@@ -367,9 +370,11 @@ export type MapLook = 'classic' | 'modern' | 'console';
 export interface GalaxyUIStore {
   showFleets: boolean;
   showLabels: boolean;
+  showLanes: boolean;
   showCivilianTraffic: boolean;
   toggleFleets: () => void;
   toggleLabels: () => void;
+  toggleLanes: () => void;
   toggleCivilianTraffic: () => void;
   searchQuery: string;
   setSearchQuery: (query: string) => void;

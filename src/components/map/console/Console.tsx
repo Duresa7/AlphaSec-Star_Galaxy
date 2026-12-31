@@ -825,6 +825,7 @@ function Display() {
   const layers: Array<[string, boolean, () => void]> = [
     ['Fleets', ui.showFleets, ui.toggleFleets],
     ['Names', ui.showLabels, ui.toggleLabels],
+    ['Hyperlanes', ui.showLanes, ui.toggleLanes],
     ['Civilian traffic', ui.showCivilianTraffic, ui.toggleCivilianTraffic],
   ];
   return (

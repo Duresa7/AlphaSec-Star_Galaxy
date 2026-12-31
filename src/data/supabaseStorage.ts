@@ -77,6 +77,7 @@ interface DbPlanet {
   customColor?: string;
   customType?: string;
   appearance?: unknown;
+  major?: unknown;
 }
 
 /** A row edited by hand can hold plain text where a list belongs. It shows as the one item it is. */
@@ -231,6 +232,7 @@ export function dbToSystem(row: DbSystem): StarSystem {
       customColor: sanitizeWord(p.customColor),
       customType: sanitizeWord(p.customType),
       appearance: sanitizeAppearance(p.appearance),
+      major: typeof p.major === 'boolean' ? p.major : undefined,
     };
   });
 
@@ -314,6 +316,7 @@ function serializeSystemForDb(system: StarSystem, userId: string) {
       customColor: p.customColor,
       customType: p.customType,
       ...(p.appearance ? { appearance: p.appearance } : {}),
+      ...(p.major === undefined ? {} : { major: p.major }),
     })),
     created_by: userId,
   };

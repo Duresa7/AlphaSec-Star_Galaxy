@@ -7,47 +7,42 @@ import { Starfield } from '@/components/three/Starfield';
 import { ProceduralSkybox } from '@/components/three/ProceduralSkybox';
 import { ClassicGrid } from './ClassicGrid';
 import { SUN_POSITION } from '@/config/lightingConfig';
+import { LivingGalaxy, type GalaxyColors } from './LivingGalaxy';
 import type { MapLook } from '@/types';
 
 /** How each look colours the galaxy behind it. */
 interface SceneTheme {
   background: string;
-  galaxy: { core: string; inner: string; mid: string; outer: string; brightness: number };
+  /** Null for the galaxy that Classic keeps. */
+  living: GalaxyColors | null;
+  brightness: number;
   grid: string | null;
 }
 
 const THEMES: Record<MapLook, SceneTheme> = {
-  classic: {
-    background: '#030308',
-    galaxy: {
-      core: '#dceefc',
-      inner: '#7fb6cf',
-      mid: '#2d5f7a',
-      outer: '#0c1e2e',
-      brightness: 0.85,
-    },
-    grid: null,
-  },
+  classic: { background: '#030308', living: null, brightness: 0.85, grid: null },
   modern: {
     background: '#030308',
-    galaxy: {
-      core: '#fff4e2',
-      inner: '#a9cbe6',
-      mid: '#3f6fae',
-      outer: '#22204e',
-      brightness: 0.8,
+    living: {
+      core: '#fff1d8',
+      inner: '#b9d3ea',
+      mid: '#3f74bd',
+      outer: '#2b2166',
+      rose: '#e58ac0',
     },
+    brightness: 1,
     grid: null,
   },
   console: {
     background: '#02060b',
-    galaxy: {
-      core: '#d8f1ff',
-      inner: '#6fb9df',
-      mid: '#1f5f86',
-      outer: '#0a2436',
-      brightness: 0.6,
+    living: {
+      core: '#e2f4ff',
+      inner: '#8fcbe8',
+      mid: '#25709c',
+      outer: '#16305c',
+      rose: '#b48ad8',
     },
+    brightness: 0.8,
     grid: '#5fb4e0',
   },
 };
@@ -82,44 +77,55 @@ function Grid({ color }: { color: string }) {
 /** Up close the galaxy steps back, so that it never outshines the planet in front of it. */
 const CLOSE_UP_LIGHT = 0.2;
 
-export function Backdrop({ look, closeUp }: { look: MapLook; closeUp: boolean }) {
-  const theme = THEMES[look];
-  const { core, inner, mid, outer, brightness } = theme.galaxy;
+/** The galaxy as it was before there was a choice of looks. It only sways a little. */
+function ClassicGalaxy({ light }: { light: number }) {
   const spin = useRef<THREE.Group>(null);
   useFrame(({ clock }) => {
     if (spin.current) spin.current.rotation.z = Math.sin(clock.elapsedTime * 0.02) * 0.012;
   });
   return (
+    <group renderOrder={-10} ref={spin} rotation={[-Math.PI / 2, 0, 0]} position={[0, -5, 0]}>
+      <SpiralGalaxy
+        radius={220}
+        arms={4}
+        twist={1.9}
+        dust={0.9}
+        brightness={light}
+        coreColor="#dceefc"
+        innerColor="#7fb6cf"
+        midColor="#2d5f7a"
+        outerColor="#0c1e2e"
+      />
+      <Starfield
+        count={3500}
+        shape="disc"
+        innerRadius={0}
+        outerRadius={250}
+        thickness={5}
+        sizeRange={[1.4, 4.6]}
+        opacity={0.75}
+        glow={0.5}
+      />
+    </group>
+  );
+}
+
+export function Backdrop({ look, closeUp }: { look: MapLook; closeUp: boolean }) {
+  const { background, living, brightness, grid } = THEMES[look];
+  const light = brightness * (closeUp ? CLOSE_UP_LIGHT : 1);
+  return (
     <>
-      <color attach="background" args={[theme.background]} />
+      <color attach="background" args={[background]} />
       {/* Drawn before everything else, or the haze of the galaxy washes over the markers. */}
       <group renderOrder={-20}>
         <ProceduralSkybox />
       </group>
-      <group renderOrder={-10} ref={spin} rotation={[-Math.PI / 2, 0, 0]} position={[0, -5, 0]}>
-        <SpiralGalaxy
-          radius={220}
-          arms={4}
-          twist={1.9}
-          dust={0.9}
-          brightness={brightness * (closeUp ? CLOSE_UP_LIGHT : 1)}
-          coreColor={core}
-          innerColor={inner}
-          midColor={mid}
-          outerColor={outer}
-        />
-        <Starfield
-          count={3500}
-          shape="disc"
-          innerRadius={0}
-          outerRadius={250}
-          thickness={5}
-          sizeRange={[1.4, 4.6]}
-          opacity={0.75}
-          glow={0.5}
-        />
-      </group>
-      {theme.grid && !closeUp && <Grid color={theme.grid} />}
+      {living ? (
+        <LivingGalaxy colors={living} light={light} closeUp={closeUp} />
+      ) : (
+        <ClassicGalaxy light={light} />
+      )}
+      {grid && !closeUp && <Grid color={grid} />}
       {look === 'classic' && !closeUp && <ClassicGrid />}
     </>
   );

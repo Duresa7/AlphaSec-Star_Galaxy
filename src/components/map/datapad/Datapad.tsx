@@ -20,6 +20,7 @@ import {
   FleetShipsFields,
   LeadShipSelect,
   LookEditor,
+  MajorPlaceSwitch,
   MarkerSizeOf,
   NotablePlacesField,
   PlanetWorldFields,
@@ -336,6 +337,7 @@ function OnTheMap({ resolved, admin }: { resolved: Resolved; admin: boolean }) {
         )}
       </div>
       {admin && <MarkerSizeOf resolved={resolved} />}
+      {admin && <MajorPlaceSwitch resolved={resolved} />}
       {admin && isCustom(resolved) && (
         <button type="button" className="up-key pad-delete" onClick={() => remove(resolved)}>
           <Trash2 aria-hidden="true" />

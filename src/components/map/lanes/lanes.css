@@ -1,0 +1,63 @@
+.lane-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  display: grid;
+  gap: 6px;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  background: var(--p-panel-solid);
+  border: 1px solid var(--p-line-strong);
+  color: var(--p-ink);
+  font: 14px/1.35 var(--p-font);
+  animation: lane-card 120ms ease-out;
+}
+
+.lane-card strong {
+  font:
+    600 18px/1.15 'Oxanium',
+    var(--p-font);
+}
+
+.lane-card p,
+.lane-card ul {
+  margin: 0;
+  color: var(--p-muted);
+}
+
+.lane-card ul {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.lane-card li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lane-card li i {
+  width: 9px;
+  height: 9px;
+}
+
+.lane-card li b {
+  margin-left: auto;
+  color: var(--p-ink);
+  font-weight: 600;
+}
+
+.lane-shares {
+  display: flex;
+  gap: 2px;
+  height: 5px;
+}
+
+@keyframes lane-card {
+  from {
+    opacity: 0;
+  }
+}

@@ -50,6 +50,14 @@ _Avoid_: icon, pin
 How large a system or fleet is drawn on the galaxy map, from 0.5 to 6. Close by they grow more slowly than the map, so none gets huge. Set per system or fleet; a system without one takes a default from its importance.
 _Avoid_: planet size, scale
 
+**Major Place**:
+A planet that keeps its name, in larger letters, when the whole galaxy is in view. The worlds at the heart of the Old Republic story are major to begin with, and an admin can switch it on or off for any planet. Places that stand alone keep their names too, without being major. Classic does not use it.
+_Avoid_: capital, important planet, importance (an older field that nobody can edit)
+
+**Hyperlane**:
+A route on the galaxy map in Modern and Console, drawn through all planets that name it. Pointing at one shows its name, where it goes and who holds the planets along it. A name that only one planet has is not drawn.
+_Avoid_: hyperspace lane, route line
+
 **Map Label**:
 The name tag shown above a system or fleet on the galaxy map, sized by its **Marker Size**. A system's label shows the system's name.
 _Avoid_: planet name, tag

@@ -152,6 +152,8 @@ export interface CameraRig {
 export function createCameraRig(
   prefersReducedMotion: () => boolean = () => false,
   homePose: () => CameraPose = () => DEFAULT_MAP_POSE,
+  /** From how far away the whole map is in view, which may be further than it opens. */
+  farthest: () => number = () => homePose().distance,
 ): CameraRig {
   let view: CameraView | null = null;
   let current = toAxes(homePose());
@@ -162,10 +164,10 @@ export function createCameraRig(
 
   const mode = () => view?.mode ?? 'topdown';
 
-  /** The opening view is always within reach, however far out the screen needs it to be. */
+  /** The whole map is always within reach, however far out the screen needs it to be. */
   const limitsOf = (of: ViewMode) => {
     const { min, max } = DISTANCE_LIMITS[of];
-    return { min, max: of === 'topdown' ? Math.max(max, homePose().distance) : max };
+    return { min, max: of === 'topdown' ? Math.max(max, farthest()) : max };
   };
 
   // Taking over mid-move can leave the camera outside the new view's range.

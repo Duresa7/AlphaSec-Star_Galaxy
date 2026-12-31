@@ -43,6 +43,8 @@ export const mapView = {
   framed: NONE,
   /** The view was framed anew around something already in sight, which eases to its new size. */
   easing: false,
+  /** The map opens above its middle, as it used to, and not with the whole galaxy in view. */
+  opensClose: false,
   /** Asks for the opening view at once, without a move. Cleared when it has been taken. */
   startOver: true,
   /** Where the middle of the view is drawn, in pixels from the middle of the screen. */
@@ -147,7 +149,7 @@ function extent(values: number[]): [number, number] {
 }
 
 /** Straight above the charted galaxy, close enough to fill the uncovered area. */
-export function homePose(): CameraPose {
+export function wholeGalaxy(): CameraPose {
   const { systems, fleets } = useGalaxyDataStore.getState();
   const points = [...systems, ...fleets].map((item) => item.position);
   if (!points.length) return DEFAULT_MAP_POSE;
@@ -165,6 +167,25 @@ export function homePose(): CameraPose {
     ),
   };
 }
+
+/** Where the map opens, and where it goes back to. */
+export const homePose = () => (mapView.opensClose ? DEFAULT_MAP_POSE : wholeGalaxy());
+
+const ASK_AGAIN_MS = 500;
+const asked = { at: -Infinity, distance: 0 };
+
+/** How far away the whole galaxy is in view. Cheap enough to ask in every frame. */
+export function galaxyDistance() {
+  const now = performance.now();
+  if (now - asked.at > ASK_AGAIN_MS) {
+    asked.at = now;
+    asked.distance = wholeGalaxy().distance;
+  }
+  return asked.distance;
+}
+
+/** How much of the map one pixel covers, seen from a height. */
+export const unitsPerPixel = (height: number) => (2 * height * HALF_VIEW) / mapView.height;
 
 const ray = new THREE.Raycaster();
 const pointer = new THREE.Vector2();

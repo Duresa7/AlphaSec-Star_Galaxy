@@ -21,6 +21,7 @@ const FIELD_WORDS: Record<string, string> = {
   composition: 'ships',
   modelType: 'lead ship',
   description: 'record',
+  major: 'major place',
 };
 
 /** "climate, marker size", or what happened to the whole thing. */

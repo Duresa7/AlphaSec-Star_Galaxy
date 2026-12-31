@@ -37,7 +37,11 @@ import { closeUpTargets } from '../upclose/targets';
 import { Backdrop, Lights } from './Backdrop';
 import { CloseUp } from './CloseUp';
 import { WarmUp } from './WarmUp';
+import { LaneCard } from '../lanes/LaneCard';
+import { Lanes } from '../lanes/Lanes';
+import { lanePointer } from '../lanes/pointed';
 import { mapHandlers } from './handlers';
+import { comesFirst, farOut, hasRoom, rankNames } from './names';
 import { MapMarker } from './MapMarker';
 import { chevron, disc, ring } from './markerShapes';
 import { asideOf, findBerths, forgetAsides, stepAsides } from './berths';
@@ -46,6 +50,7 @@ import { PictureStudio } from './PictureStudio';
 import {
   frameListeners,
   framedOffset,
+  galaxyDistance,
   FRAMING_SPEED,
   ground,
   landing,
@@ -54,6 +59,7 @@ import {
   middlePixel,
   middleSpot,
   paintedRadius,
+  unitsPerPixel,
 } from './mapView';
 import {
   labelBoxes,
@@ -65,6 +71,7 @@ import {
 } from './markers';
 
 const SMALLEST_LABEL_PX = 12;
+const MAJOR_LABEL_PX = 15;
 const SMALLEST_REACH_PX = 13;
 
 /* ── Inside the canvas ───────────────────────────────────── */
@@ -176,6 +183,7 @@ function Projector({
   markers,
   plain,
   sides,
+  sparing,
   labels,
   reticle,
 }: {
@@ -183,14 +191,18 @@ function Projector({
   plain: boolean;
   /** The best side for a name first. */
   sides: Side[];
+  /** With the whole galaxy in view only major places are named, and those that stand alone. */
+  sparing: boolean;
   labels: RefObject<Map<string, HTMLElement>>;
   reticle: RefObject<HTMLDivElement | null>;
 }) {
   const point = useRef(new THREE.Vector3());
   const lastSort = useRef(0);
   const shown = useRef(new Map<string, Side>());
-  const ordered = useMemo(() => [...markers].sort((a, b) => b.weight - a.weight), [markers]);
-  const enough = useMemo(() => namedAnyway(ordered), [ordered]);
+  const byWeight = useMemo(() => [...markers].sort((a, b) => b.weight - a.weight), [markers]);
+  const enough = useMemo(() => namedAnyway(byWeight), [byWeight]);
+  const ranking = useMemo(() => (sparing ? rankNames(markers) : null), [markers, sparing]);
+  const ordered = ranking?.ordered ?? byWeight;
   const berths = useMemo(() => (plain ? [] : findBerths(markers)), [markers, plain]);
 
   useFrame(({ camera, clock }, dt) => {
@@ -281,7 +293,8 @@ function Projector({
         }
         // Lesser places wait for their name until there is room for it further in, unless they are
         // what someone is looking for.
-        if (choice?.hides && !force && !ui.searchQuery && m.weight < enough) return;
+        const waits = !force && !ui.searchQuery && !(ranking && comesFirst(m));
+        if (choice?.hides && waits && m.weight < enough) return;
         if (!choice) return;
         taken.push(choice.box);
         next.set(m.id, choice.side);
@@ -291,8 +304,12 @@ function Projector({
           if (m.id === selectedId || m.id === ui.hoveredId) consider(m, true);
         }
         if (ui.showLabels) {
+          const far = ranking && !ui.searchQuery ? farOut(height, galaxyDistance()) : 0;
+          const unit = unitsPerPixel(height);
           for (const m of ordered) {
-            if (!next.has(m.id) && markerMatches(m, ui.searchQuery)) consider(m, false);
+            if (next.has(m.id) || !markerMatches(m, ui.searchQuery)) continue;
+            const room = ranking?.room.get(m.id) ?? Infinity;
+            if (hasRoom(room, far, unit, shown.current.has(m.id))) consider(m, false);
           }
         }
       }
@@ -388,6 +405,8 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
   // Classic shows what is opened by itself, without a table under it.
   const bare = look === 'classic';
   const plain = usePlainMarkers();
+  const lanes = useGalaxyUIStore((s) => s.showLanes) && !bare;
+  useLayoutEffect(() => void (mapView.opensClose = bare), [bare]);
   const placement = useGalaxyUIStore((s) => s.placement);
   const covered = useGalaxyUIStore((s) => s.builder !== null) && isAdmin;
   const uiHidden = useGalaxyUIStore((s) => s.uiHidden);
@@ -450,6 +469,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
   const onPointerMove = (e: React.PointerEvent) => {
     const at = local(e);
     const p = press.current;
+    lanePointer.at = p || closeUp || e.pointerType === 'touch' ? null : at;
     if (!p) {
       if (e.pointerType === 'touch') return;
       if (placing && mapHandlers.current.placing === 'drop') landing.point = ground(at.x, at.y);
@@ -578,6 +598,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onPointerLeave={() => {
+        lanePointer.at = null;
         setHovered(null);
         closeUpTargets.point(null);
       }}
@@ -613,6 +634,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
       >
         <LookedBackdrop look={look} />
         <Lights />
+        {lanes && <Lanes shown={!closeUp} />}
         <WarmUp />
         {/* On once behind the loading screen, so that its first use does not hold up a flight. */}
         <PlanetEffects enabled={!charted || (closeUp && resolved?.kind !== 'fleet')} />
@@ -637,7 +659,8 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
         <Projector
           markers={markers}
           plain={plain}
-          sides={look === 'classic' ? CLASSIC_SIDES : SIDES}
+          sides={bare ? CLASSIC_SIDES : SIDES}
+          sparing={!bare}
           labels={labels}
           reticle={reticle}
         />
@@ -646,8 +669,13 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
         <div ref={reticle} className="map-reticle">
           <span />
         </div>
+        {lanes && !closeUp && <LaneCard />}
         {markers.map((m) => {
-          const fontSize = Math.max(SMALLEST_LABEL_PX, mapLabelFontPx(m.size));
+          const major = !bare && m.standing > 0;
+          const fontSize = Math.max(
+            major ? MAJOR_LABEL_PX : SMALLEST_LABEL_PX,
+            mapLabelFontPx(m.size),
+          );
           return (
             <div
               key={m.id}
@@ -659,6 +687,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
               className="map-label"
               data-map-label
               data-kind={m.kind}
+              data-major={major ? '' : undefined}
               style={{ fontSize, ['--tone' as string]: m.color }}
             >
               {m.name}

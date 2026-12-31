@@ -10,7 +10,7 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { createCameraRig, type CameraPose, type CameraRig } from '@/components/three/cameraRig';
 import { selectCameraPlace } from '@/components/three/cameraPlace';
 import { crossfadeFrom } from '@/components/three/viewCrossfade';
-import { homePose, mapView, reframe } from '@/components/map/scene/mapView';
+import { homePose, mapView, reframe, wholeGalaxy } from '@/components/map/scene/mapView';
 
 /** How far a held pointer must travel before it counts as a drag and not a click. */
 const DRAG_START_PX = 3;
@@ -66,7 +66,9 @@ export function CameraController() {
   const camera = useThree((s) => s.camera);
   const canvas = useThree((s) => s.gl.domElement);
   const eventSource = useThree((s) => s.events.connected as HTMLElement | undefined);
-  const [rig] = useState(() => createCameraRig(prefersReducedMotion, homePose));
+  const [rig] = useState(() =>
+    createCameraRig(prefersReducedMotion, homePose, () => wholeGalaxy().distance),
+  );
   const shownPlaceRef = useRef<string | null | undefined>(undefined);
   const setsOff = useRef(false);
 

@@ -115,6 +115,17 @@ describe('supabaseStorage hyperlane system mapping', () => {
     expect((systems[0].planets[0] as { population?: unknown }).population).toBeUndefined();
   });
 
+  it('saves whether an admin made it a major place, and nothing if nobody did', async () => {
+    for (const major of [true, false, undefined]) {
+      const system = buildSystem('system-1');
+      system.planets[0].major = major;
+      await insertCustomSystem(system, 'user-1');
+      const [row] = getLatestFromCall().insert.mock.calls[0];
+      expect('major' in row.planets[0]).toBe(major !== undefined);
+      expect(row.planets[0].major).toBe(major);
+    }
+  });
+
   it('persists hyperlanes and omits legacy population keys on system insert', async () => {
     await insertCustomSystem(
       buildSystem('system-1', ['Hydian Way', 'Perlemian Trade Route']),
