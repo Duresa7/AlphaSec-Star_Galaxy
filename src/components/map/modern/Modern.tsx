@@ -372,12 +372,7 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
               <AnimatePresence initial={false}>
                 {/* A pad for each place: one that is leaving would take a new place along with it. */}
                 {pad && resolved ? (
-                  <Datapad
-                    key={idOf(resolved)}
-                    resolved={resolved}
-                    width={padWidth}
-                    onBack={goBack}
-                  />
+                  <Datapad key={idOf(resolved)} resolved={resolved} width={padWidth} />
                 ) : (
                   tallPanel && <SidePanel key="side">{inspector || factionsPanel}</SidePanel>
                 )}

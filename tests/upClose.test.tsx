@@ -165,6 +165,8 @@ it.each(['#000000', '#0000ff', '#1a0505', '#808080', '#ffffff', '#ffff00'])(
 
 const data = () => useGalaxyDataStore.getState();
 const looks = { Modern, Console };
+/** In the corner in Modern, on the datapad in Console. Finding two of them would fail. */
+const WAY_BACK = /^Galaxy( map)?$/;
 type Look = typeof Modern;
 const show = (Look: Look) =>
   render(
@@ -285,7 +287,7 @@ describe.each(Object.entries(looks))('a fleet up close in %s', (_, Look) => {
   it('has one way back, and leaves it to be found on the map', () => {
     show(Look);
     expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
-    fireEvent.click(button('Galaxy'));
+    fireEvent.click(button(WAY_BACK));
     expect(isCloseUp()).toBe(false);
     expect(useGalaxySelectionStore.getState().selectedFleetId).toBe('f');
   });
@@ -406,7 +408,7 @@ describe('a planet among others', () => {
     useGalaxyDataStore.setState({ systems: [{ ...system, planets }] });
     choose({ kind: 'system', id: system.id, planetId: 'two' }, true);
     show(Look);
-    expect(button('Galaxy')).toBeTruthy();
+    expect(button(WAY_BACK)).toBeTruthy();
     fireEvent.click(button(`Back to the ${system.name} system`));
     expect(isCloseUp()).toBe(true);
     expect(useGalaxySelectionStore.getState().selectedPlanetId).toBeNull();
@@ -426,7 +428,7 @@ describe.each([
     act(() => choose({ kind: 'system', id: 'next' }, true));
     await act(() => new Promise((done) => setTimeout(done, 400)));
     expect(screen.getAllByRole('complementary', { name: 'Details' })).toHaveLength(1);
-    expect(button('Galaxy')).toBeTruthy();
+    expect(button(WAY_BACK)).toBeTruthy();
   });
 });
 

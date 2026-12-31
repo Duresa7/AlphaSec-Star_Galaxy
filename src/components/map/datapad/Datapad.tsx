@@ -59,13 +59,23 @@ interface Page {
   content: ReactNode;
 }
 
-interface PadProps {
+type PadProps = {
   resolved: Resolved;
-  /** In pixels. A phone has a sheet of its own size instead. */
-  width?: number;
-  sheet?: { heights: number[]; snap: number; onSnap: (at: number) => void };
-  onBack: () => void;
-}
+} & (
+  | {
+      /** In pixels. */
+      width: number;
+      sheet?: undefined;
+      /** Left out where the screen has a way back of its own. */
+      onBack?: () => void;
+    }
+  | {
+      /** What a phone has instead. */
+      sheet: { heights: number[]; snap: number; onSnap: (at: number) => void };
+      width?: undefined;
+      onBack: () => void;
+    }
+);
 
 export function Datapad(props: PadProps) {
   const { resolved } = props;
@@ -141,12 +151,14 @@ function Pad({
         <i />
       </div>
       <div className="pad-screen" ref={screen} data-window="">
-        <div className="pad-bar">
-          <button type="button" className="up-key" onClick={onBack}>
-            <ArrowLeft aria-hidden="true" />
-            Galaxy
-          </button>
-        </div>
+        {onBack && (
+          <div className="pad-bar">
+            <button type="button" className="up-key" onClick={onBack}>
+              <ArrowLeft aria-hidden="true" />
+              Galaxy
+            </button>
+          </div>
+        )}
         <LockNote target={targetOf(resolved)} />
         <div className="pad-head">{head}</div>
         <div
