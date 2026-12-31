@@ -19,6 +19,8 @@ export interface Lock extends Draft {
   state: NonNullable<PendingChange['lock']>;
   /** The shared version it was sent for. The server takes it for no other. */
   base: Value;
+  /** The shared version it became. */
+  made?: Value;
   /** Why it is not known whether it arrived. */
   error?: unknown;
   /** Someone deleted it since. */
@@ -160,11 +162,16 @@ export class MapHistory {
   rebase(target: Target, theirs: Value) {
     const own = this.steps.filter((step) => matches(step, target));
     if (!own.length) return;
-    const last = own[own.length - 1];
-    const after = mergeWork<Value>(own[0].before, last.after, theirs).value;
-    this.steps = this.steps.flatMap((step) => {
+    const { after } = own[own.length - 1];
+    this.restart(target, theirs, mergeWork<Value>(own[0].before, after, theirs).value);
+  }
+
+  /** From here on, all the work on one item is one step between these two. */
+  restart(target: Target, before: Value, after: Value) {
+    const last = this.steps.map((step) => matches(step, target)).lastIndexOf(true);
+    this.steps = this.steps.flatMap((step, i) => {
       if (!matches(step, target)) return step;
-      return step === last && !sameWork(theirs, after) ? { ...step, before: theirs, after } : [];
+      return i === last && !sameWork(before, after) ? { ...step, before, after } : [];
     });
     this.seal();
   }

@@ -28,6 +28,7 @@ const db = vi.hoisted(() => {
       order: () => q,
       limit: () => q,
       gt: () => q,
+      abortSignal: () => q,
       returns: () => q,
       eq: (key: string, value: unknown) => (filters.push([key, value]), q),
       update: (next: Row) => ((patch = next), q),
@@ -189,7 +190,9 @@ describe('a live message without its large column', () => {
     await theirs('custom_systems', 2, { marker_size: 5 });
     expect(system()?.planets).toHaveLength(2);
     data().updatePlanetStats('sys', 'a', { climate: 'cold' });
-    await act(() => data().saveAllChanges());
+    // The server refuses it, and then it takes a look at the row, which has to wait as well.
+    void data().saveAllChanges();
+    await settle();
     expect(state.writes).toEqual([]);
     expect(stored('custom_systems').planets).toEqual(planets());
     state.answer = null;

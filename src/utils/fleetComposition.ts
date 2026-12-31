@@ -133,12 +133,27 @@ export function recognizeShips(entries: FleetShipEntry[], known: FleetShipEntry[
   });
 }
 
-/** Puts something else in the place of one entry, or nothing. Every other entry stays as it is. */
-export const replaceShip = (
-  entries: FleetShipEntry[],
-  entry: FleetShipEntry,
-  next: FleetShipEntry | null,
-) => entries.flatMap((e) => (e === entry ? (next ?? []) : e));
+/** Something done to a list of ships. It is handed over as such, because the list can move on. */
+export type ShipsChange = (ships: FleetShipEntry[]) => FleetShipEntry[];
+
+/**
+ * Gives one ship another number, or takes it out with null. Every other entry stays as it is. The
+ * ship is found again in whatever the list is by then: by what it is, and as an old list can hold
+ * it twice, by its turn in the list it was `seen` in.
+ */
+export function countShip(
+  seen: FleetShipEntry[],
+  ship: FleetShipEntry,
+  quantity: number | null,
+): ShipsChange {
+  const turn = seen.filter((entry) => isSameShip(entry, ship)).indexOf(ship);
+  return (ships) => {
+    const found = ships.filter((entry) => isSameShip(entry, ship))[turn];
+    if (quantity === null) return ships.filter((entry) => entry !== found);
+    if (!found) return [...ships, { ...ship, quantity }];
+    return ships.map((entry) => (entry === found ? { ...entry, quantity } : entry));
+  };
+}
 
 /** What leads a fleet whose ships have no model of their own. Everyone else flies Republic ships. */
 const FACTION_SHIP: Partial<Record<string, ShipModelType>> = {

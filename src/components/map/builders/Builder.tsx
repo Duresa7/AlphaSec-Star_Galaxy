@@ -15,9 +15,9 @@ import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import {
   addCatalogShip,
+  countShip,
   escortModels,
   leadModel,
-  replaceShip,
   shipTotal,
   shipTotalAfter,
 } from '@/utils/fleetComposition';
@@ -421,8 +421,8 @@ function FleetBuilder({
         `[data-row="${id}"] :is(.p-stepper button:last-child, .p-button)`,
       ),
     );
-  const setShip = (entry: FleetShipEntry, next: FleetShipEntry | null, contested?: boolean) =>
-    update({ composition: replaceShip(composition, entry, next) }, contested);
+  const setShip = (ship: FleetShipEntry, quantity: number | null, contested?: boolean) =>
+    update({ composition: countShip(composition, ship, quantity)(composition) }, contested);
   const escorts = useMemo(() => escortModels(composition, modelType), [composition, modelType]);
   const flying = new Set([modelType, ...escorts]);
   const lit = useMark(stageTargets).key ?? modelType;
@@ -503,7 +503,7 @@ function FleetBuilder({
                       label={`${ship.name} count`}
                       value={entry.quantity}
                       onChange={(quantity, contested) => {
-                        setShip(entry, quantity ? { ...entry, quantity } : null, contested);
+                        setShip(entry, quantity || null, contested);
                         if (!quantity) passFocusTo(ship.id);
                       }}
                     />

@@ -104,7 +104,7 @@ export function stayInTouch(
 
   async function run() {
     const { isLoading, loadError, initializeData } = map.getState();
-    // A load that succeeds asks again.
+    // A load asks again when it is done, and tries again by itself when it failed.
     if (isLoading || !listening) return;
     sinceRun = stopwatch();
     if (loadError) return void initializeData();
@@ -179,7 +179,9 @@ export function stayInTouch(
   });
 
   const unsubscribe = map.subscribe((state, before) => {
-    if (before.isLoading && !state.isLoading && !state.loadError && listening) ask();
+    if (!before.isLoading || state.isLoading || !listening) return;
+    cancel('catchUp');
+    ask(state.loadError ? step(RETRY_MS, failures++) : 0);
   });
 
   mayBeStale(OPENING_MS);
