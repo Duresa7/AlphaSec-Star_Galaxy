@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion, useIsPresent, useReducedMotion } from 'framer-motion';
 import { ArrowLeft, Maximize2, Move, Pencil, Trash2 } from 'lucide-react';
 import type { Fleet, Planet, StarSystem } from '@/types';
 import { useRole } from '@/hooks/useRole';
@@ -92,6 +92,8 @@ function Pad({
   pages,
 }: PadProps & { head: ReactNode; pages: Page[] }) {
   const reduce = useReducedMotion();
+  // While it slides away the next one may already be there, and only that one is to be used.
+  const present = useIsPresent();
   const dress = useDress(factionOf(resolved));
   const [chosen, setPage] = useState(0);
   // Whoever can no longer edit has one page less.
@@ -124,7 +126,7 @@ function Pad({
       if (isCloseUp() || !pad?.contains(document.activeElement)) return;
       document.querySelector<HTMLElement>('.map-surface')?.focus({ preventScroll: true });
     };
-  }, []);
+  }, [present]);
 
   const turn = (to: number) => {
     setPage(to);
@@ -215,6 +217,8 @@ function Pad({
     <motion.aside
       className="up pad"
       aria-label="Details"
+      inert={!present}
+      aria-hidden={!present || undefined}
       data-case=""
       {...dress}
       style={{ ...dress.style, width }}
