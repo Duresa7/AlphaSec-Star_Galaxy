@@ -30,12 +30,16 @@ import { BAND, base, chevron } from '../src/components/map/scene/markerShapes';
 import {
   hangPicture,
   holdPicture,
+  isNeeded,
+  isWaiting,
   nextSitting,
   PICTURE_SIDES,
   releasePicture,
   type Held,
+  type Sitting,
 } from '../src/components/map/scene/pictureStore';
 import { PLANET_PRESETS } from '../src/config/planetPresets';
+import { WORLD_PRESETS } from '../src/config/worlds';
 import {
   TOPDOWN_MARKER_MAX_SIZE,
   TOPDOWN_MARKER_MIN_SIZE,
@@ -395,6 +399,24 @@ describe('the pictures', () => {
     hangPicture('near', new THREE.Texture(), () => undefined);
     expect(nextSitting()?.key).toBe('far');
     hangPicture('far', new THREE.Texture(), () => undefined);
+  });
+
+  it('of designs that take longer do not keep the others waiting', () => {
+    const [{ appearance }] = PLANET_PRESETS;
+    const world = WORLD_PRESETS[0].appearance;
+    const slow = hold({ from: 'design', key: 'slow', appearance: world, reach: 1.2 });
+    const quick = hold({ from: 'design', key: 'quick', appearance, reach: 1.2 });
+    slow.patience = 1;
+    const simple = (sitting: Sitting) => !sitting.appearance.world;
+    expect(nextSitting()?.key).toBe('slow');
+    expect(nextSitting(simple)?.key).toBe('quick');
+    // Nobody in sight needs that one yet, so it can wait until the map is still.
+    expect(isNeeded(nextSitting(simple)!)).toBe(false);
+    expect(isNeeded(nextSitting()!)).toBe(true);
+    const sitting = nextSitting()!;
+    expect(isWaiting(sitting)).toBe(true);
+    for (const { key } of [slow, quick]) hangPicture(key, new THREE.Texture(), () => undefined);
+    expect(isWaiting(sitting)).toBe(false);
   });
 
   it('of designs are taken only while they are wanted', async () => {

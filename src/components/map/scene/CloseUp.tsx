@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
-import { useFrame, useThree } from '@react-three/fiber';
+import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { stepSpring } from '@/components/three/cameraRig';
 import { Formation, PlanetUpClose } from '@/components/three/models';
@@ -60,9 +60,12 @@ function Sized({
   children: React.ReactNode;
 }) {
   const { ref, fit } = useFitted();
-  useFrame((_, dt) => fit(radiusFilling(share, distance), CENTRE, dt));
+  const size = (dt: number) => {
+    fit(radiusFilling(share, distance), CENTRE, dt);
+    return (ref.current?.scale.x ?? 0) * whole;
+  };
   return (
-    <Arriving id={id} size={() => (ref.current?.scale.x ?? 0) * whole}>
+    <Arriving id={id} size={size}>
       <group ref={ref}>{children}</group>
     </Arriving>
   );
@@ -101,7 +104,7 @@ function FleetUpClose({ fleet }: { fleet: Fleet }) {
   const { lead: length } = fleetSizes(lead, escorts);
   const { ref, fit } = useFitted();
   const fitted = useRef({ key: '', scale: 1, position: new THREE.Vector3() });
-  useFrame((_, dt) => {
+  const size = (dt: number) => {
     const view = framedView();
     const key = [lead, ...escorts, ...Object.values(view.sight), view.pixelsPerUnit].join();
     if (fitted.current.key !== key) {
@@ -109,12 +112,13 @@ function FleetUpClose({ fleet }: { fleet: Fleet }) {
       fitted.current = { key, ...fitFleet({ lead, escorts, radius, ...view, table: true }) };
     }
     fit(fitted.current.scale, fitted.current.position, dt);
-  });
+    // A marker measures a ship by half its length.
+    return ((ref.current?.scale.x ?? 0) * FLEET_SCALE * length) / 2;
+  };
   const picture = fleetPicture(fleet);
   const kept = usePictureKept(picture);
   return (
-    // A marker measures a ship by half its length.
-    <Arriving id={fleet.id} size={() => ((ref.current?.scale.x ?? 0) * FLEET_SCALE * length) / 2}>
+    <Arriving id={fleet.id} size={size}>
       <group ref={ref}>
         <FacingAsBefore pose="ship" turn={FLEET_TURN}>
           <group scale={FLEET_SCALE}>

@@ -376,7 +376,7 @@ const RING_FRAGMENT = /* glsl */ `
 `;
 
 /** Seeds are hashed into a small offset so the noise stays in a precise float range. */
-function seedOffset(seed: number): THREE.Vector3 {
+export function seedOffset(seed: number): THREE.Vector3 {
   const a = Math.abs(Math.sin(seed * 12.9898) * 43758.5453);
   const b = Math.abs(Math.sin(seed * 78.233) * 24634.6345);
   const c = Math.abs(Math.sin(seed * 39.425) * 15731.7431);

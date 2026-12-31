@@ -43,16 +43,23 @@ export interface Sitting {
 }
 const waiting = new Map<string, Sitting>();
 
-/** Whoever can wait the least. They stay in line until their picture is handed in. */
-export function nextSitting(): Sitting | null {
+/** Whoever can wait the least, of those that will do. They stay in line until their picture is handed in. */
+export function nextSitting(suits: (sitting: Sitting) => boolean = () => true): Sitting | null {
   let next: Sitting | null = null;
   let least = Infinity;
   for (const sitting of waiting.values()) {
+    if (!suits(sitting)) continue;
     const patience = held.get(sitting.key)?.patience ?? Infinity;
     if (!next || patience < least) [next, least] = [sitting, patience];
   }
   return next;
 }
+
+/** Whether somebody still wants this picture, and has not got it. */
+export const isWaiting = ({ key }: Sitting) => waiting.has(key);
+
+/** Whether a marker in sight needs it, or it is only being prepared. */
+export const isNeeded = ({ key }: Sitting) => held.get(key)?.patience !== Infinity;
 
 /** Hands in a picture that was taken. Nobody may be waiting for it any more. */
 export function hangPicture(key: string, texture: THREE.Texture, letGo: () => void) {
@@ -135,6 +142,12 @@ export function holdPicture(picture: MarkerPicture, size: PictureSize = 'large')
   entry.users += 1;
   return entry;
 }
+
+const isThere = (key: string) => Boolean(held.get(key)?.texture);
+
+/** The size to ask for first: the small one, if that is there and the one that is wanted is not. */
+export const sizeToStart = ({ key }: MarkerPicture, wanted: PictureSize): PictureSize =>
+  !isThere(key) && isThere(`${key} small`) ? 'small' : wanted;
 
 export function releasePicture(entry: Held) {
   const { key } = entry;

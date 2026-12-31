@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect } from 'react';
+import { Suspense, useCallback, useEffect, useMemo } from 'react';
 import { useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
@@ -9,7 +9,11 @@ import {
   createSurfaceMaterial,
 } from '@/components/three/proceduralPlanetMaterial';
 import { ModelBoundary } from '@/components/three/models';
+import { KindsAhead } from '@/components/three/worlds/KindsAhead';
+import { sampleMaterials } from '@/components/three/worlds/materials';
 import { PLANET_PRESETS } from '@/config/planetPresets';
+import { WORLD_KINDS } from '@/config/worlds';
+import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { getPlanetModelPath } from '@/utils/planetModels';
 import { createTableMaterial } from '../upclose/tableMaterial';
 import { developer, pictureMaterial, sheet as flat } from './markerShapes';
@@ -90,6 +94,17 @@ function DrawnPlanet() {
   return null;
 }
 
+/** Planets with real relief. How their land is made is only prepared for the kinds on the map. */
+function DetailedWorlds() {
+  usePrepared(sampleMaterials, true);
+  const systems = useGalaxyDataStore((s) => s.systems);
+  const kinds = useMemo(() => {
+    const planets = systems.flatMap((system) => system.planets);
+    return WORLD_KINDS.filter((kind) => planets.some((p) => p.appearance?.world?.kind === kind));
+  }, [systems]);
+  return <KindsAhead kinds={kinds} />;
+}
+
 let table: THREE.Mesh | undefined;
 const buildTable = () =>
   (table ??= new THREE.Mesh(new THREE.CircleGeometry(1, 8), createTableMaterial()));
@@ -123,6 +138,7 @@ export function WarmUp() {
   return (
     <>
       <DrawnPlanet />
+      <DetailedWorlds />
       <Table bloomed />
       <Table bloomed={false} />
       <MarkerPictures />

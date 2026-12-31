@@ -14,6 +14,7 @@ import {
   holdPicture,
   PICTURE_SIDES,
   releasePicture,
+  sizeToStart,
   type Held,
   type PictureSize,
 } from './pictureStore';
@@ -64,7 +65,7 @@ function usePicture(picture: Marker['picture']) {
       return null;
     }
     const all = held.current;
-    if (!all.now) all.now = holdPicture(picture, size);
+    if (!all.now) all.now = holdPicture(picture, sizeToStart(picture, size));
     else if (size === 'large' && all.now.size === 'small') all.next ??= holdPicture(picture, size);
     if (all.next?.texture) {
       releasePicture(all.now);

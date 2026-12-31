@@ -32,8 +32,11 @@ export function Arriving({
 }: {
   /** The marker it belongs to. */
   id: string;
-  /** Its size right now, in the measure of the marker. */
-  size: () => number;
+  /**
+   * Gives it its own size and tells that, in the measure of the marker. It is asked once a frame,
+   * right here: a size set any later would be multiplied by one worked out for the frame before.
+   */
+  size: (dt: number) => number;
   children: ReactNode;
 }) {
   const group = useRef<THREE.Group>(null);
@@ -42,7 +45,7 @@ export function Arriving({
   const rate = useRef(0);
   const last = useRef(0);
   useFrame((_, dt) => {
-    const now = size();
+    const now = size(dt);
     if (!group.current || !now) return;
     if (before.current === undefined) {
       before.current = markerBefore(id);
