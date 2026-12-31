@@ -2510,3 +2510,144 @@ describe('two planets of one system with the same ID', () => {
     ]);
   });
 });
+
+describe('a burst of incomplete live messages', () => {
+  async function listen() {
+    await openMap();
+    await wait(15_000);
+    expect(server.channels().some((channel) => channel.listening)).toBe(true);
+    server.requests = [];
+    // A complete message takes the immediate turn. The next messages are handled together.
+    server.tell('custom_systems', 'UPDATE', server.tables.custom_systems[0]);
+    vi.spyOn(server, 'told').mockImplementation(
+      ({ composition: _, planets: _planets, ...row }) => row,
+    );
+  }
+
+  it('reads only the changed fleets in bounded groups, even with slow replies', async () => {
+    const ids = Array.from({ length: 100 }, (_, i) => `fixture-${i}`);
+    server.tables.custom_fleets.push(...ids.map((id) => FLEET(id, id)));
+    await listen();
+    server.intercept = async (_, answer) => {
+      const result = answer();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return result;
+    };
+    for (const id of ids.slice().reverse()) server.edit('custom_fleets', id, { commander: id });
+    await wait(150);
+    expect(server.requests).toHaveLength(2);
+    expect(
+      server.requests
+        .flatMap(({ method, table, params }) => {
+          expect([method, table]).toEqual(['GET', 'custom_fleets']);
+          expect(params.get('id')).toMatch(/^in\.\(/);
+          return params.get('id')!.slice(4, -1).split(',');
+        })
+        .sort(),
+    ).toEqual(ids.slice().sort());
+    await wait(250);
+    for (const id of ids) expect(fleet(id)?.commander).toBe(id);
+    expect(server.requests).toHaveLength(2);
+  });
+
+  it('keeps local work when a dropped request succeeds on retry', async () => {
+    await listen();
+    act(() => data().updateFleetStats('dawn', { commander: 'Local' }));
+    server.intercept = () => {
+      server.intercept = null;
+      throw new TypeError('Failed to fetch');
+    };
+    for (const id of ['dawn', 'dusk']) server.edit('custom_fleets', id, { commander: 'Remote' });
+    await wait(200);
+    expect(fleet('dusk')?.commander).toBe('Old');
+    await wait(5000);
+    expect(fleet('dusk')?.commander).toBe('Remote');
+    expect(fleet()?.commander).toBe('Local');
+    expect(data().conflicts).toMatchObject([{ id: 'dawn', deleted: false }]);
+    expect(data().loadError).toBeNull();
+    expect(server.requests.map((r) => r.method)).toEqual(['GET', 'GET']);
+  });
+
+  it('drops deleted and superseded results and repeats only the row asked for again', async () => {
+    server.tables.custom_fleets.push(FLEET('third', 'Third'));
+    await listen();
+    let finish = () => {};
+    server.intercept = (_, answer) => {
+      server.intercept = null;
+      const result = answer();
+      return new Promise((resolve) => (finish = () => resolve(result)));
+    };
+    for (const id of ['dawn', 'dusk', 'third'])
+      server.edit('custom_fleets', id, { commander: 'First' });
+    await wait(150);
+    server.remove('custom_fleets', 'dawn');
+    server.edit('custom_fleets', 'dusk', { commander: 'Second' });
+    server.edit('custom_fleets', 'dusk', { commander: 'Last' });
+    vi.mocked(server.told).mockRestore();
+    server.edit('custom_fleets', 'third', { commander: 'Complete' });
+    await wait(150);
+    finish();
+    await wait();
+    expect(fleet()).toBeUndefined();
+    expect(fleet('dusk')?.commander).toBe('Last');
+    expect(fleet('third')?.commander).toBe('Complete');
+    expect(server.requests.map((r) => r.params.get('id'))).toEqual([
+      'in.(dawn,dusk,third)',
+      'eq.dusk',
+    ]);
+  });
+
+  it('checks access before believing an empty batch and recovers when access returns', async () => {
+    await listen();
+    for (const id of ['dawn', 'dusk']) server.edit('custom_fleets', id, { commander: 'Remote' });
+    server.tables.profiles[0].role = 'user';
+    await wait();
+    expect(
+      server.requests.filter((r) => r.table === 'custom_fleets').map((r) => r.params.get('id')),
+    ).toEqual(['in.(dawn,dusk)', 'eq.dawn', 'eq.dusk']);
+    expect(server.requests.filter((r) => r.table === 'profiles')).toHaveLength(2);
+    expect(data().fleets).toHaveLength(2);
+    server.tables.profiles[0].role = 'admin';
+    await wait(1500);
+    expect(data().fleets.map((f) => f.commander)).toEqual(['Remote', 'Remote']);
+    expect(data().loadError).toBeNull();
+  });
+
+  it('confirms only the missing row and skips a read cancelled in the same turn', async () => {
+    server.tables.custom_fleets.push(FLEET('third', 'Third'));
+    await listen();
+    for (const id of ['dawn', 'dusk', 'third'])
+      server.edit('custom_fleets', id, { commander: 'Remote' });
+    // The delete for the first fleet never arrives. The last fleet is deleted before dispatch.
+    server.tables.custom_fleets.shift();
+    server.remove('custom_fleets', 'third');
+    await wait();
+    expect(data().fleets).toMatchObject([{ id: 'dusk', commander: 'Remote' }]);
+    expect(
+      server.requests.filter((r) => r.params.get('id')?.startsWith('eq.')).map((r) => r.table),
+    ).toEqual(['custom_fleets', 'profiles']);
+    expect(server.requests[0].params.get('id')).toBe('in.(dawn,dusk)');
+    expect(server.requests.some((r) => r.params.get('id') === 'eq.dawn')).toBe(true);
+  });
+
+  it('separates systems from fleets and leaves long or quoted IDs to single reads', async () => {
+    const unusual = ['a,b', 'f'.repeat(100)];
+    server.tables.custom_fleets.push(...unusual.map((id) => FLEET(id, id)));
+    server.tables.custom_systems.push(SYSTEM('dawn', 'Other'));
+    await listen();
+    for (const id of ['dawn', 'dusk', ...unusual])
+      server.edit('custom_fleets', id, { commander: 'Remote' });
+    for (const id of ['dawn', 'vhal']) server.edit('custom_systems', id, { marker_size: 4 });
+    await wait();
+    expect(server.requests.map((r) => [r.table, r.params.get('id')])).toEqual(
+      expect.arrayContaining([
+        ['custom_systems', 'in.(dawn,vhal)'],
+        ['custom_fleets', 'in.(dawn,dusk)'],
+        ...unusual.map((id) => ['custom_fleets', `eq.${id}`]),
+      ]),
+    );
+    expect(server.requests).toHaveLength(4);
+    expect(system('dawn')?.markerSize).toBe(4);
+    expect(fleet()?.commander).toBe('Remote');
+  });
+});
