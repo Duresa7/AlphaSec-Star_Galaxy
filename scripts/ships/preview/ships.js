@@ -1,7 +1,7 @@
 // The build can photograph new ships before the map catalogue adds their entries.
 import { shipCatalog } from '/src/data/shipCatalog.ts';
 
-const craft = ['sunlance_fighter', 'glaive_fighter', 'kiln_bomber', 'ward_shuttle'];
+const craft = ['star_guard_fighter', 'supremacy_fighter', 'extinction_bomber', 'imperial_shuttle'];
 const folder = '/models/fleet/v1';
 export const ships = [...shipCatalog];
 for (const id of craft) {

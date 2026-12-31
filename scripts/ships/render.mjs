@@ -74,10 +74,10 @@ const LABELS = {
   terminus_destroyer: 'Terminus-class Destroyer',
   interdictor_cruiser: 'Interdictor-class Cruiser',
   hutt_cartel_cruiser: 'Hutt Cartel Cruiser',
-  sunlance_fighter: 'Sunlance',
-  glaive_fighter: 'Glaive',
-  kiln_bomber: 'Kiln',
-  ward_shuttle: 'Ward',
+  star_guard_fighter: 'FT-8 Star Guard',
+  supremacy_fighter: 'Supremacy-class Starfighter',
+  extinction_bomber: 'B28 Extinction-class Bomber',
+  imperial_shuttle: 'Imperial Shuttle',
 };
 /** Every ship once in Fleet View light and once in the proposed light. */
 const contact = () => ({

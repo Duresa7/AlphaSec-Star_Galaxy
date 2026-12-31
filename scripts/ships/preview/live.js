@@ -1,5 +1,6 @@
 // Draws live ships at exact moments in time. Driven by ../live.mjs.
 import * as THREE from 'three';
+import { exactCamera } from './camera.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -37,6 +38,21 @@ globalThis.ready = (async () => {
 
 const ships = {};
 let shown = null;
+/** A camera on a sphere round the target, unless the exact one of a reference is given. */
+function viewpoint(v, w, h) {
+  if (v.eye) return exactCamera({ ...v, w, h });
+  const cam = new THREE.PerspectiveCamera(v.fov ?? 32, w / h, 0.004, 50);
+  const target = new THREE.Vector3(...(v.target ?? [0, 0, 0]));
+  const az = THREE.MathUtils.degToRad(v.az);
+  const el = THREE.MathUtils.degToRad(v.el);
+  cam.position
+    .set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el))
+    .multiplyScalar(v.dist ?? 1.9)
+    .add(target);
+  cam.lookAt(target);
+  return cam;
+}
+
 /** Draw one frame: { url, quality, look, az, el, dist, fov, target, time, effects, w, h }. */
 globalThis.frame = async (v) => {
   await globalThis.ready;
@@ -61,15 +77,7 @@ globalThis.frame = async (v) => {
   const w = v.w ?? 900;
   const h = v.h ?? 560;
   renderer.setSize(w, h);
-  const cam = new THREE.PerspectiveCamera(v.fov ?? 32, w / h, 0.004, 50);
-  const target = new THREE.Vector3(...(v.target ?? [0, 0, 0]));
-  const az = THREE.MathUtils.degToRad(v.az);
-  const el = THREE.MathUtils.degToRad(v.el);
-  cam.position
-    .set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el))
-    .multiplyScalar(v.dist ?? 1.9)
-    .add(target);
-  cam.lookAt(target);
+  const cam = viewpoint(v, w, h);
   clock.time = v.time ?? 3;
   advanceClock(0, false);
   ship.update();

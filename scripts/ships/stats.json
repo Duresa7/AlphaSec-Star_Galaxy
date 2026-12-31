@@ -1,19 +1,19 @@
 {
-  "full/glaive_fighter": {
-    "triangles": 19775,
-    "bytes": 1110980
+  "full/extinction_bomber": {
+    "triangles": 71999,
+    "bytes": 2156288
   },
   "full/hutt_cartel_cruiser": {
     "triangles": 155979,
     "bytes": 5022656
   },
+  "full/imperial_shuttle": {
+    "triangles": 58751,
+    "bytes": 1827748
+  },
   "full/interdictor_cruiser": {
     "triangles": 82685,
     "bytes": 3461732
-  },
-  "full/kiln_bomber": {
-    "triangles": 26848,
-    "bytes": 1269712
   },
   "full/republic_frigate": {
     "triangles": 86249,
@@ -23,9 +23,13 @@
     "triangles": 115942,
     "bytes": 3818416
   },
-  "full/sunlance_fighter": {
-    "triangles": 24757,
-    "bytes": 1297968
+  "full/star_guard_fighter": {
+    "triangles": 67889,
+    "bytes": 2034972
+  },
+  "full/supremacy_fighter": {
+    "triangles": 53190,
+    "bytes": 1769144
   },
   "full/terminus_destroyer": {
     "triangles": 91824,
@@ -39,25 +43,21 @@
     "triangles": 154068,
     "bytes": 4889576
   },
-  "full/ward_shuttle": {
-    "triangles": 22652,
-    "bytes": 1186872
-  },
-  "light/glaive_fighter": {
-    "triangles": 2104,
-    "bytes": 153228
+  "light/extinction_bomber": {
+    "triangles": 6279,
+    "bytes": 234404
   },
   "light/hutt_cartel_cruiser": {
     "triangles": 24804,
     "bytes": 979500
   },
+  "light/imperial_shuttle": {
+    "triangles": 7276,
+    "bytes": 246040
+  },
   "light/interdictor_cruiser": {
     "triangles": 15874,
     "bytes": 751128
-  },
-  "light/kiln_bomber": {
-    "triangles": 4234,
-    "bytes": 193176
   },
   "light/republic_frigate": {
     "triangles": 23668,
@@ -67,9 +67,13 @@
     "triangles": 24364,
     "bytes": 931748
   },
-  "light/sunlance_fighter": {
-    "triangles": 4182,
-    "bytes": 206892
+  "light/star_guard_fighter": {
+    "triangles": 7372,
+    "bytes": 254648
+  },
+  "light/supremacy_fighter": {
+    "triangles": 5190,
+    "bytes": 208772
   },
   "light/terminus_destroyer": {
     "triangles": 16361,
@@ -82,9 +86,5 @@
   "light/valor_cruiser": {
     "triangles": 23716,
     "bytes": 916952
-  },
-  "light/ward_shuttle": {
-    "triangles": 3196,
-    "bytes": 176508
   }
 }

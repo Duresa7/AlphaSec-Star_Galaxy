@@ -1,6 +1,7 @@
 // Draws a raw ship as plain grey clay from an exact camera. Driven by ../shapes.mjs.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { exactCamera, site } from './camera.js';
 
 const renderer = new THREE.WebGLRenderer({
   antialias: true,
@@ -23,8 +24,6 @@ const clay = new THREE.MeshStandardMaterial({
 const glow = new THREE.MeshBasicMaterial({ color: '#fff3c4', toneMapped: false });
 const flat = new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false });
 
-// model scripts use +y nose, +z up; the site uses +z nose, +y up
-const site = ([x, y, z]) => new THREE.Vector3(-x, z, y);
 const ships = {};
 
 globalThis.shape = async (v) => {
@@ -41,13 +40,8 @@ globalThis.shape = async (v) => {
     node.visible = part !== 'exhaust';
     node.material = v.mask ? flat : part === 'engine_glow' ? glow : clay;
   });
-  const [cx, cy, cz, k] = v.frame;
-  const local = (p) => site([(p[0] - cx) * k, (p[1] - cy) * k, (p[2] - cz) * k]);
   renderer.setSize(v.w, v.h);
-  const cam = new THREE.PerspectiveCamera(v.fov, v.w / v.h, 0.01, 100);
-  cam.matrixAutoUpdate = false;
-  cam.matrix.makeBasis(site(v.right), site(v.up), site(v.back)).setPosition(local(v.eye));
-  cam.matrixWorldNeedsUpdate = true;
+  const cam = exactCamera(v);
   const from = (r, u, b) => site(v.right.map((c, i) => c * r + v.up[i] * u + v.back[i] * b));
   key.position.copy(from(...(v.key ?? [-0.7, 0.9, 0.7])));
   rim.position.copy(from(0.8, 0.2, -0.6));

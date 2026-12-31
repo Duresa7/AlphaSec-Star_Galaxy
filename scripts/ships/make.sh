@@ -12,7 +12,7 @@ BLENDER="${BLENDER:-blender}"
 PY=$(command -v python3 || command -v python)
 read -ra details <<<"${DETAIL:-plain}"
 modules=("$@")
-[ ${#modules[@]} -gt 0 ] || modules=(hammerhead thranta valor harrower terminus interdictor hutt sunlance glaive kiln ward)
+[ ${#modules[@]} -gt 0 ] || modules=(hammerhead thranta valor harrower terminus interdictor hutt star_guard supremacy extinction shuttle)
 # only the paint schemes that these ships wear
 schemes=$(for m in "${modules[@]}"; do
   # Small craft share the ship constructor with their grey shape.

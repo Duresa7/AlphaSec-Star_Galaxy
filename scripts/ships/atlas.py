@@ -207,17 +207,18 @@ SCHEMES["terminus"] = {
 }
 
 
-# Small craft have fewer service panels per metre and one continuous canopy.
-for name, side, seed, base, accent, glass, wear in (
-    ("sunlance", "republic", 101, (0.97, 0.945, 0.875), (0.86, 0.21, 0.11), (0.12, 0.31, 0.44), 0.45),
-    ("glaive", "sith", 103, (0.78, 0.81, 0.85), (0.34, 0.37, 0.425), (0.2, 0.38, 0.47), 0.38),
-    ("kiln", "sith", 107, (0.81, 0.805, 0.79), (0.45, 0.445, 0.43), (0.43, 0.29, 0.15), 0.86),
-    ("ward", "sith", 109, (0.84, 0.855, 0.87), (0.42, 0.45, 0.48), (0.13, 0.29, 0.37), 0.67),
+# Small craft have few service panels per metre. "accent" is their second large coat: the red
+# of the Star Guard's wings, the near black of the Imperial wing panels. "accent2" is
+# its yellow trim, "glass" the canopy and "ember" the small working lights.
+for name, side, seed, look in (
+    ("starguard", "republic", 101, dict(base=(0.985, 0.98, 0.955), second=(0.60, 0.52, 0.45), accent=(0.78, 0.13, 0.10), accent2=(0.93, 0.70, 0.10), glass=(0.13, 0.18, 0.24), metal=(0.72, 0.68, 0.63))),
+    ("supremacy", "sith", 103, dict(base=(0.80, 0.83, 0.875), second=(0.44, 0.46, 0.50), accent=(0.165, 0.17, 0.18), glass=(0.10, 0.17, 0.24))),
+    ("extinction", "sith", 107, dict(base=(0.74, 0.765, 0.81), second=(0.40, 0.42, 0.455), accent=(0.175, 0.185, 0.20), glass=(0.045, 0.06, 0.09))),
+    ("shuttle", "sith", 109, dict(base=(0.84, 0.845, 0.87), second=(0.42, 0.44, 0.48), accent=(0.50, 0.53, 0.59), glass=(0.33, 0.055, 0.045))),
 ):
-    finish = dict(blocks=(10, 300, 1500, 0.94, 1.05), dashes=(45, 80, 600, 3, 10, 0.84, 1.08),
-                  seams=3, covers=2, rivets=4, scratches=8, wear=wear, soot=wear)
-    SCHEMES[name] = dict(SCHEMES[side], seed=seed, base=base, accent=accent, glass=glass,
-                         style=finish, coat=dict(finish, worn=-0.32, fade=0.035, scratches=12))
+    wear = {"starguard": 0.38, "supremacy": 0.5, "extinction": 0.75, "shuttle": 0.65}[name]
+    finish = dict(blocks=(12, 260, 1300, 0.93, 1.05), dashes=(45, 80, 600, 3, 9, 0.84, 1.08), seams=4, covers=3, rivets=4, scratches=8, wear=wear, soot=0.5 if side == "sith" else 0.25)
+    SCHEMES[name] = {**SCHEMES[side], **look, "seed": seed, "crest": side, "ember": (0.92, 0.045, 0.03) if side == "sith" else (1.0, 0.72, 0.25), "style": finish, "coat": dict(finish, worn=-0.30, fade=0.03, scratches=10)}
 
 
 # --------------------------------------------------------------------------
@@ -774,6 +775,8 @@ def draw_region(name, index, fine=False):
     """Draw and shade one atlas region at full size."""
     s = SCHEMES[name]
     key, (x, y, w, h) = list(REGIONS.items())[index]
+    if key == "INSIGNIA" and "crest" in s:
+        s = {**s, "accent": (0.95, 0.96, 0.98), "base": s["second"]}
     if key == "A1" and "accent2" in s:  # a second, lighter accent such as replaced panels
         s = {**s, "accent": s["accent2"]}
     t = Tile(w, h, np.random.default_rng(s["seed"] * 100 + index))
@@ -803,7 +806,11 @@ def draw_region(name, index, fine=False):
     elif y >= 1536:
         draw_strip(t, key, s)
     else:
-        draw_small(t, key, s, name)
+        draw_small(t, key, s, s.get("crest", name))
+    if key == "HOT" and "ember" in s:  # small working lights
+        c = np.broadcast_to(np.array(s["ember"], float), (t.h, t.w, 3))
+        solid = lambda rgb: np.broadcast_to(rgb, c.shape)
+        return down(c * 0.4), down(solid((0.5, 0.5, 1))), down(solid((1, 0.5, 0))), down(c)
     if key == "GLASS" and "glass" in s:
         # The laminated windscreen picks up the sky above a smoked lower edge.
         v = np.linspace(0, 1, t.h)[:, None, None]
