@@ -18,6 +18,7 @@ generated here. No third-party models or images are used.
 | `shapes.mjs`     | Renders those forms from exact cameras                          |
 | `compare.py`     | Lays them beside the private reference pictures                 |
 | `stills.mjs`     | Pictures for the fleet builder                                  |
+| `markers.mjs`    | Pictures of ships and planets for the galaxy map                |
 | `browser.mjs`    | Starts headless Chrome on a chosen graphics chip                |
 | `publish.sh`     | Copies built ships into the app                                 |
 | `check-live.mjs` | Tests the map component: a crowd, a slow file, a missing file   |
@@ -45,6 +46,7 @@ python3 compare.py jobs .cache/shapes.json && node shapes.mjs .cache/shapes.json
 ```
 
 `bash publish.sh` copies the built full and light versions into the app and takes their pictures.
+After a planet's model changed, take its picture for the map with `node markers.mjs korriban`.
 A map that is open keeps the ships it has, so once a version is live, changed ships need a new folder (`v2`).
 
 Set `BLENDER` to the Blender to use. The ships were built with 5.3.0. The browser scripts run on Windows and

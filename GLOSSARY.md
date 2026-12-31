@@ -34,8 +34,12 @@ The large ship in front when a fleet is open. While nothing else is pointed out,
 The sign shown beside a faction's name, in the faction's colour. A Star Wars emblem or a general sign, picked when the faction is made or edited. A faction without one has the icon it comes with. Markers keep their shapes.
 _Avoid_: logo, badge
 
+**Marker**:
+What stands for a system or fleet on the galaxy map. From afar a disc or an arrow in the faction's colour. Close by on a desktop it is the planet, or the **Lead Ship**, with a line in that colour around it. A contested planet has a broken line, and a fleet none of whose ships have a model shows the sign of their class.
+_Avoid_: icon, pin
+
 **Marker Size**:
-How large a system or fleet is drawn on the galaxy map, from 0.5 to 6. Set per system or fleet; a system without one takes a default from its importance.
+How large a system or fleet is drawn on the galaxy map, from 0.5 to 6. Close by they grow more slowly than the map, so none gets huge. Set per system or fleet; a system without one takes a default from its importance.
 _Avoid_: planet size, scale
 
 **Map Label**:

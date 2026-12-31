@@ -9,6 +9,7 @@ import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { useFactionStore } from '@/store/factionStore';
 import { count } from '../core/text';
+import { fleetPicture, planetPicture, type MarkerPicture } from './markerPictures';
 
 export interface Marker {
   id: string;
@@ -23,6 +24,11 @@ export interface Marker {
   custom: boolean;
   /** Higher wins when two labels want the same space. */
   weight: number;
+  contested: boolean;
+  /** Someone gave its planet a look of its own, which it has on every screen. */
+  designed: boolean;
+  /** What it shows close by. Null for a system without planets. */
+  picture: MarkerPicture | null;
   system?: StarSystem;
 }
 
@@ -30,6 +36,8 @@ export interface ScreenSpot {
   x: number;
   y: number;
   r: number;
+  /** How far from its middle a press still counts. */
+  reach: number;
 }
 
 /** Where every marker sits on screen right now. Written once a frame, read by the pointer code. */
@@ -89,6 +97,9 @@ export function useMarkers(charted: boolean): Marker[] {
           z: system.position.z,
           custom: Boolean(system.isCustom),
           weight: size + (system.importance === 'capital' ? 10 : 0),
+          contested: markerFaction(system) === 'contested',
+          designed: Boolean(system.planets[0]?.appearance),
+          picture: system.planets[0] ? planetPicture(system.planets[0]) : null,
           system,
         };
       });
@@ -107,6 +118,9 @@ export function useMarkers(charted: boolean): Marker[] {
         z: fleet.position.z,
         custom: Boolean(fleet.isCustom),
         weight: size + 2,
+        contested: fleet.faction === 'contested',
+        designed: false,
+        picture: fleetPicture(fleet),
       });
     }
     return markers;

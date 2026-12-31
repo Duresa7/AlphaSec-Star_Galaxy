@@ -90,7 +90,8 @@ export function PlanetUpClose({ planet, radius }: { planet: Planet; radius: numb
   const drawn = <ProceduralPlanet appearance={appearance} radius={radius} />;
   if (!hasPlanetModel(planet.id)) return drawn;
   return (
-    <ModelBoundary fallback={drawn} files={[getPlanetModelPath(planet.id)]}>
+    // Every model is measured anew. Another one's measurements would put it off centre.
+    <ModelBoundary key={planet.id} fallback={drawn} files={[getPlanetModelPath(planet.id)]}>
       <Suspense fallback={drawn}>
         <Turning>
           <Fitted size={radius * 2}>
@@ -162,12 +163,25 @@ function FleetShip({
 }
 
 /** The lead ship with the fleet's other ships behind it. */
-export function Formation({ lead, escorts }: { lead: ShipModelType; escorts: ShipModelType[] }) {
+export function Formation({
+  lead,
+  escorts,
+  waiting,
+}: {
+  lead: ShipModelType;
+  escorts: ShipModelType[];
+  /** Stands in for the lead ship, a unit long, until its first file is here. */
+  waiting?: ReactNode;
+}) {
   return (
     <>
       <group scale={LEAD_SIZE}>
         {/* The light version arrives sooner, and stays if the full one cannot be loaded. */}
-        <FleetShip type={lead} version="full" waiting={<FleetShip type={lead} version="light" />} />
+        <FleetShip
+          type={lead}
+          version="full"
+          waiting={<FleetShip type={lead} version="light" waiting={waiting} />}
+        />
       </group>
       {escorts.map((type, i) => (
         <group key={i} position={WING[i]} scale={ESCORT_SIZE}>

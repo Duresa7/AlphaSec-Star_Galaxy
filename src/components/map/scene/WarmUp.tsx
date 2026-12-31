@@ -12,15 +12,38 @@ import { ModelBoundary } from '@/components/three/models';
 import { PLANET_PRESETS } from '@/config/planetPresets';
 import { getPlanetModelPath } from '@/utils/planetModels';
 import { createTableMaterial } from '../upclose/tableMaterial';
+import { developer, pictureMaterial, sheet as flat } from './markerShapes';
 
 /** Any planet with a model of its own. They are all drawn the same way. */
 const MODEL_PLANET = 'tatooine-prime';
 
 /**
+ * The first use of a prepared material asks the graphics chip how it went. While it is busy
+ * drawing, the answer takes several frames, so this is asked now, one material at a time.
+ */
+function breakIn(gl: THREE.WebGLRenderer, subject: THREE.Object3D) {
+  const materials = new Set<THREE.Material>();
+  subject.traverse((node) => {
+    if (node instanceof THREE.Mesh) for (const m of [node.material].flat()) materials.add(m);
+  });
+  const waiting = [...materials];
+  const next = () => {
+    const material = waiting.pop();
+    if (!material) return;
+    const { currentProgram } = gl.properties.get(material) as {
+      currentProgram?: { getUniforms: () => unknown };
+    };
+    currentProgram?.getUniforms();
+    window.setTimeout(next);
+  };
+  next();
+}
+
+/**
  * Prepares what a close-up needs while the map is still loading. Building these on first use
  * holds the page for up to a second, in the middle of the first flight.
  */
-function usePrepared(build: () => THREE.Object3D, bloomed: boolean) {
+function usePrepared(build: () => THREE.Object3D, bloomed: boolean, alone = false) {
   const { gl, scene, camera } = useThree();
   useEffect(() => {
     const subject = build();
@@ -30,14 +53,15 @@ function usePrepared(build: () => THREE.Object3D, bloomed: boolean) {
       const before = gl.getRenderTarget();
       // Planets are drawn into a buffer first, for their glow, and that changes how they are built.
       if (bloomed) gl.setRenderTarget(buffer);
-      void gl.compileAsync(subject, camera, scene);
+      // On its own it is drawn without the lights of the map, which are part of how it is built.
+      void gl.compileAsync(subject, camera, alone ? null : scene).then(() => breakIn(gl, subject));
       gl.setRenderTarget(before);
     });
     return () => {
       cancelAnimationFrame(frame);
       buffer.dispose();
     };
-  }, [gl, scene, camera, build, bloomed]);
+  }, [gl, scene, camera, build, bloomed, alone]);
 }
 
 // Kept for as long as the page lives: letting go of them would undo the work.
@@ -76,6 +100,18 @@ function Table({ bloomed }: { bloomed: boolean }) {
   return null;
 }
 
+let sheet: THREE.Mesh | undefined;
+const buildSheet = () => (sheet ??= new THREE.Mesh(flat, pictureMaterial()));
+let paper: THREE.Mesh | undefined;
+const buildPaper = () => (paper ??= new THREE.Mesh(flat, developer()));
+
+/** Showing a picture on a marker, and turning one that was just taken into a picture. */
+function MarkerPictures() {
+  usePrepared(buildSheet, false);
+  usePrepared(buildPaper, true, true);
+  return null;
+}
+
 function Model({ path, bloomed }: { path: string; bloomed: boolean }) {
   const { scene } = useGLTF(path);
   const build = useCallback(() => scene.clone(), [scene]);
@@ -89,6 +125,7 @@ export function WarmUp() {
       <DrawnPlanet />
       <Table bloomed />
       <Table bloomed={false} />
+      <MarkerPictures />
       <ModelBoundary files={[getPlanetModelPath(MODEL_PLANET)]}>
         <Suspense fallback={null}>
           <Model path={getPlanetModelPath(MODEL_PLANET)} bloomed />

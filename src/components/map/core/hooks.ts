@@ -34,6 +34,9 @@ function useMedia(query: string) {
 
 export const useIsPhone = () => useMedia('(max-width: 760px)');
 
+/** On phones and tablets the markers stay simple signs. */
+export const usePlainMarkers = () => useMedia('(max-width: 760px), (hover: none)');
+
 const onResize = (notify: () => void) => {
   window.addEventListener('resize', notify);
   return () => window.removeEventListener('resize', notify);

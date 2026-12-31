@@ -11,6 +11,8 @@ const PLANET_MODEL_PATHS: Record<string, string> = {
   'tython-prime': '/models/planets/tython.glb',
 };
 
+export const planetIdsWithModel = Object.keys(PLANET_MODEL_PATHS);
+
 export function hasPlanetModel(planetId: string): boolean {
   return planetId in PLANET_MODEL_PATHS;
 }

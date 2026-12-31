@@ -13,6 +13,10 @@ export const MAP_FOV = 60;
 export const FRAMING_SPEED = 7;
 const HALF_VIEW = Math.tan((MAP_FOV * Math.PI) / 360);
 
+/** How many pixels something of a size takes up at some distance from the camera. */
+export const paintedRadius = (size: number, distance: number, screen: number) =>
+  (size * screen) / (2 * distance * HALF_VIEW);
+
 /** Pixels along each edge of the screen that an interface covers. */
 export interface Insets {
   left: number;

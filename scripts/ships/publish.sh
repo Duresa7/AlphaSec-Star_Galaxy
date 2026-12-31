@@ -17,6 +17,7 @@ for s in "${ships[@]}"; do
   cp ".cache/out/light/$s.glb" "$M/light/"
 done
 node stills.mjs "${ships[@]}"
+node markers.mjs "${ships[@]}"
 "$(command -v python3 || command -v python)" - "$M" stats.json <<'PY'
 import json, os, struct, sys
 out = {}

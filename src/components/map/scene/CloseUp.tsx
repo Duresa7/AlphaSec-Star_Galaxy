@@ -6,8 +6,12 @@ import { Formation, PlanetUpClose } from '@/components/three/models';
 import { crossfadeFrom } from '@/components/three/viewCrossfade';
 import type { Fleet, StarSystem } from '@/types';
 import { escortModels } from '@/utils/fleetComposition';
+import { LEAD_SIZE } from '@/utils/formation';
 import type { Resolved } from '../core/selection';
 import { FleetTable, PlanetTable, SystemTable } from '../upclose/Tables';
+import { Arriving, FacingAsBefore, MarkerStandIn } from './Arriving';
+import { fleetPicture, planetPicture } from './markerPictures';
+import { usePictureKept } from './usePictureKept';
 import { fitFleet, FLEET_DISTANCE, FLEET_SCALE, FLEET_TURN } from './fleetFit';
 import { framedView, FRAMING_SPEED, mapView, radiusFilling } from './mapView';
 
@@ -42,22 +46,33 @@ const CENTRE = { x: 0, y: 0, z: 0 };
 
 /** Sizes its content to the screen once, so it stays put when the interface around it changes. */
 function Sized({
+  id,
+  whole,
   share,
   distance,
   children,
 }: {
+  id: string;
+  /** How much of it the marker showed. */
+  whole: number;
   share: number;
   distance: number;
   children: React.ReactNode;
 }) {
   const { ref, fit } = useFitted();
   useFrame((_, dt) => fit(radiusFilling(share, distance), CENTRE, dt));
-  return <group ref={ref}>{children}</group>;
+  return (
+    <Arriving id={id} size={() => (ref.current?.scale.x ?? 0) * whole}>
+      <group ref={ref}>{children}</group>
+    </Arriving>
+  );
 }
+
+const radiusAmong = (planets: number) => 1 / Math.max(1, planets * 0.8);
 
 function SystemUpClose({ system }: { system: StarSystem }) {
   const middle = (system.planets.length - 1) / 2;
-  const radius = 1 / Math.max(1, system.planets.length * 0.8);
+  const radius = radiusAmong(system.planets.length);
   const places = system.planets.map((_, i) => (i - middle) * radius * 2.9);
   return (
     <group rotation={[0, ARRIVAL.azimuth, 0]}>
@@ -94,13 +109,27 @@ function FleetUpClose({ fleet }: { fleet: Fleet }) {
     }
     fit(fitted.current.scale, fitted.current.position, dt);
   });
+  const picture = fleetPicture(fleet);
+  const kept = usePictureKept(picture);
   return (
-    <group ref={ref}>
-      <group rotation={[0, FLEET_TURN, 0]} scale={FLEET_SCALE}>
-        <Formation lead={lead} escorts={escorts} />
-        <FleetTable faction={fleet.faction} lead={lead} escorts={escorts} spin={SIGN_TURN} />
+    // A marker measures a ship by half its length.
+    <Arriving
+      id={fleet.id}
+      size={() => ((ref.current?.scale.x ?? 0) * FLEET_SCALE * LEAD_SIZE) / 2}
+    >
+      <group ref={ref}>
+        <FacingAsBefore pose="ship" turn={FLEET_TURN}>
+          <group scale={FLEET_SCALE}>
+            <Formation
+              lead={lead}
+              escorts={escorts}
+              waiting={<MarkerStandIn picture={kept} reach={picture.reach / 2} />}
+            />
+            <FleetTable faction={fleet.faction} lead={lead} escorts={escorts} spin={SIGN_TURN} />
+          </group>
+        </FacingAsBefore>
       </group>
-    </group>
+    </Arriving>
   );
 }
 
@@ -121,18 +150,31 @@ export function CloseUp({ resolved }: { resolved: Resolved }) {
       </group>
     );
   }
+  return <PlaceUpClose resolved={resolved} />;
+}
+
+function PlaceUpClose({ resolved }: { resolved: Exclude<Resolved, { kind: 'fleet' }> }) {
+  const { system } = resolved;
+  usePictureKept(system.planets[0] ? planetPicture(system.planets[0]) : null);
   return (
-    <group position={resolved.system.position}>
-      <Sized share={0.48} distance={ARRIVAL.system}>
+    <group position={system.position}>
+      <Sized
+        id={system.id}
+        whole={resolved.kind === 'planet' ? 1 : radiusAmong(system.planets.length)}
+        share={0.48}
+        distance={ARRIVAL.system}
+      >
         {resolved.kind === 'planet' ? (
           <group position-y={RAISED}>
-            <PlanetUpClose planet={resolved.planet} radius={1} />
+            <FacingAsBefore pose="planet">
+              <PlanetUpClose planet={resolved.planet} radius={1} />
+            </FacingAsBefore>
             <group rotation={[0, ARRIVAL.azimuth, 0]}>
               <PlanetTable planet={resolved.planet} />
             </group>
           </group>
         ) : (
-          <SystemUpClose system={resolved.system} />
+          <SystemUpClose system={system} />
         )}
       </Sized>
     </group>

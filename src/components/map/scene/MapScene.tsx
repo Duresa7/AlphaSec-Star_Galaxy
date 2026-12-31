@@ -14,7 +14,6 @@ import { stepSpring } from '@/components/three/cameraRig';
 import { crossfadeFrom } from '@/components/three/viewCrossfade';
 import { PlanetEffects } from '@/components/three/PlanetEffects';
 import { ModelBoundary } from '@/components/three/models';
-import { ProceduralPlanet } from '@/components/three/ProceduralPlanet';
 import { useSharpness } from '@/components/three/sharpness';
 import { SpeedWatch } from '@/components/three/SpeedWatch';
 import { CivilianTrafficLayer } from '@/components/galaxy/CivilianTrafficLayer';
@@ -31,6 +30,7 @@ import { useFactionStore } from '@/store/factionStore';
 import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { cancelMarkerMove, commitMarkerMove, previewMarkerMove } from '../core/actions';
+import { usePlainMarkers } from '../core/hooks';
 import { choose, isCloseUp, useCloseUp, useResolved } from '../core/selection';
 import { markerMatches } from '../core/search';
 import { closeUpTargets } from '../upclose/targets';
@@ -38,6 +38,10 @@ import { Backdrop, Lights } from './Backdrop';
 import { CloseUp } from './CloseUp';
 import { WarmUp } from './WarmUp';
 import { mapHandlers } from './handlers';
+import { MapMarker } from './MapMarker';
+import { chevron, disc, ring } from './markerShapes';
+import { drawnRadius } from './markerPictures';
+import { PictureStudio } from './PictureStudio';
 import {
   frameListeners,
   framedOffset,
@@ -48,6 +52,7 @@ import {
   mapView,
   middlePixel,
   middleSpot,
+  paintedRadius,
 } from './mapView';
 import {
   labelBoxes,
@@ -58,73 +63,16 @@ import {
   type ScreenSpot,
 } from './markers';
 
-/** A marker covers a handful of pixels, so it does not need the close-up's geometry. */
-const MARKER_DETAIL = 24;
 const SMALLEST_LABEL_PX = 12;
+const SMALLEST_REACH_PX = 13;
 
 /* ── Inside the canvas ───────────────────────────────────── */
 
-const chevron = (() => {
-  const shape = new THREE.Shape();
-  shape.moveTo(0, 1.05);
-  shape.lineTo(0.92, -0.85);
-  shape.lineTo(0, -0.38);
-  shape.lineTo(-0.92, -0.85);
-  shape.closePath();
-  return new THREE.ShapeGeometry(shape);
-})();
-const disc = new THREE.CircleGeometry(1, 40);
-const ring = new THREE.RingGeometry(1.28, 1.42, 48);
-const BACKING = new THREE.Color('#04060a');
-
-function MapMarker({ marker }: { marker: Marker }) {
-  const group = useRef<THREE.Group>(null);
-  const face = useRef<THREE.MeshBasicMaterial>(null);
-  const back = useRef<THREE.MeshBasicMaterial>(null);
-  const halo = useRef<THREE.MeshBasicMaterial>(null);
-  const grown = useRef(1);
-  const appearance = marker.system?.planets[0]?.appearance;
-  const fleet = marker.kind === 'fleet';
-
-  useFrame(({ camera }, dt) => {
-    if (!group.current) return;
-    const { searchQuery, hoveredId } = useGalaxyUIStore.getState();
-    const matched = markerMatches(marker, searchQuery);
-    const target = hoveredId === marker.id ? 1.18 : 1;
-    grown.current += (target - grown.current) * Math.min(1, dt * 16);
-    group.current.scale.setScalar(marker.size * grown.current * (matched || !appearance ? 1 : 0.4));
-    group.current.quaternion.copy(camera.quaternion);
-    const alpha = matched ? 1 : 0.14;
-    if (face.current) face.current.opacity = alpha;
-    if (back.current) back.current.opacity = alpha * 0.7;
-    if (halo.current) halo.current.opacity = alpha * 0.55;
-  });
-
-  return (
-    <group ref={group} position={[marker.x, 0, marker.z]}>
-      {appearance ? (
-        <ProceduralPlanet appearance={appearance} detail={MARKER_DETAIL} />
-      ) : (
-        <>
-          <mesh geometry={fleet ? chevron : disc} scale={1.22} position={[0, 0, -0.02]}>
-            <meshBasicMaterial ref={back} color={BACKING} transparent depthWrite={false} />
-          </mesh>
-          <mesh geometry={fleet ? chevron : disc}>
-            <meshBasicMaterial ref={face} color={marker.color} transparent depthWrite={false} />
-          </mesh>
-        </>
-      )}
-      {(marker.custom || appearance) && !fleet && (
-        <mesh geometry={ring}>
-          <meshBasicMaterial ref={halo} color={marker.color} transparent depthWrite={false} />
-        </mesh>
-      )}
-    </group>
-  );
-}
+/** The size of whatever is being placed. */
+const LANDING_SIZE = 2.2;
 
 /** Stands in for the planet or fleet being placed until it is set down. */
-function Landing() {
+function Landing({ plain }: { plain: boolean }) {
   const placement = useGalaxyUIStore((s) => s.placement);
   const factionColor = useFactionStore((s) => s.getFactionMarkerColor);
   const ref = useRef<THREE.Group>(null);
@@ -133,6 +81,13 @@ function Landing() {
     const at = landing.point ?? middleSpot();
     ref.current.position.set(at.x, 0.4, at.z);
     ref.current.quaternion.copy(camera.quaternion);
+    const painted = paintedRadius(
+      LANDING_SIZE,
+      camera.position.distanceTo(ref.current.position),
+      mapView.height,
+    );
+    const share = plain ? 1 : drawnRadius(painted, LANDING_SIZE, mapView.height) / painted;
+    ref.current.scale.setScalar(LANDING_SIZE * share);
   });
   if (!placement) return null;
   const color =
@@ -143,7 +98,7 @@ function Landing() {
   const fleet =
     placement.kind === 'fleet' || (placement.kind === 'move' && placement.target === 'fleet');
   return (
-    <group ref={ref} scale={2.2}>
+    <group ref={ref}>
       <mesh geometry={fleet ? chevron : disc}>
         <meshBasicMaterial color={color} transparent opacity={0.85} depthTest={false} />
       </mesh>
@@ -195,7 +150,7 @@ type Box = [x: number, y: number, w: number, h: number];
 
 /** Top-left corner of a label on one side of its marker. */
 function labelCorner(spot: ScreenSpot, w: number, h: number, side: Side): [number, number] {
-  if (side === 'below') return [spot.x - w / 2, spot.y + spot.r * 1.35 + 3];
+  if (side === 'below') return [spot.x - w / 2, spot.y + spot.r * 1.4 + 3];
   if (side === 'above') return [spot.x - w / 2, spot.y - spot.r * 1.4 - 4 - h];
   const gap = spot.r * 1.4 + 7;
   return [side === 'right' ? spot.x + gap : spot.x - gap - w, spot.y - h / 2];
@@ -208,10 +163,12 @@ const NAMED_ANYWAY = 2;
 /** Moves labels, the ring around the selection and anything else pinned to the map. */
 function Projector({
   markers,
+  plain,
   labels,
   reticle,
 }: {
   markers: Marker[];
+  plain: boolean;
   labels: RefObject<Map<string, HTMLElement>>;
   reticle: RefObject<HTMLDivElement | null>;
 }) {
@@ -230,10 +187,13 @@ function Projector({
 
     const spotOf = (x: number, z: number, radius: number): ScreenSpot | null => {
       const depth = camera.position.distanceTo(point.current.set(x, 0, z));
-      const r = (radius * h) / (2 * depth * Math.tan((MAP_FOV * Math.PI) / 360));
+      const painted = paintedRadius(radius, depth, h);
+      const r = plain ? painted : drawnRadius(painted, radius, h);
+      // Drawn smaller than it would be, it is no harder to hit.
+      const reach = Math.max(painted * 1.15, SMALLEST_REACH_PX);
       point.current.project(camera);
       if (point.current.z > 1) return null;
-      return { x: ((point.current.x + 1) / 2) * w, y: ((1 - point.current.y) / 2) * h, r };
+      return { x: ((point.current.x + 1) / 2) * w, y: ((1 - point.current.y) / 2) * h, r, reach };
     };
     screenSpots.clear();
     for (const m of markers) {
@@ -242,7 +202,7 @@ function Projector({
     }
     if (ui.placement) {
       const at = landing.point ?? middleSpot();
-      const spot = spotOf(at.x, at.z, 2.2);
+      const spot = spotOf(at.x, at.z, LANDING_SIZE);
       if (spot) screenSpots.set(LANDING_SPOT, spot);
     }
 
@@ -363,8 +323,8 @@ function markerAt(markers: Marker[], x: number, y: number): Marker | null {
     const box = labelBoxes.get(m.id);
     const onLabel = box && Math.abs(x - box.x) <= box.w / 2 && y >= box.y && y <= box.y + box.h;
     // The marker itself comes first, then a name, then the margin that makes small ones easy to hit.
-    const reach = Math.max(spot.r * 1.15, 13);
-    const score = d <= spot.r ? d / spot.r : onLabel ? 1.5 : d <= reach ? 2 + d / reach : Infinity;
+    const { r, reach } = spot;
+    const score = d <= r ? d / r : onLabel ? 1.5 : d <= reach ? 2 + d / reach : Infinity;
     if (score < bestScore) [best, bestScore] = [m, score];
   }
   return best;
@@ -389,6 +349,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
   const markers = useMarkers(charted);
   const resolved = useResolved();
   const closeUp = useCloseUp();
+  const plain = usePlainMarkers();
   const placement = useGalaxyUIStore((s) => s.placement);
   const covered = useGalaxyUIStore((s) => s.builder !== null) && isAdmin;
   const uiHidden = useGalaxyUIStore((s) => s.uiHidden);
@@ -611,7 +572,10 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
         <PlanetEffects enabled={!charted || (closeUp && resolved?.kind !== 'fleet')} />
         {closeUp
           ? resolved && <CloseUp resolved={resolved} />
-          : markers.map((marker) => <MapMarker key={marker.id} marker={marker} />)}
+          : markers.map((marker, i) => (
+              <MapMarker key={marker.id} marker={marker} rank={i + 1} plain={plain} />
+            ))}
+        <PictureStudio />
         {!closeUp && (
           <ModelBoundary files={CIVILIAN_MODEL_PATHS}>
             <Suspense fallback={null}>
@@ -621,10 +585,10 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
         )}
         {/* Right behind a ship its flames fill the screen, which is more than some chips can do. */}
         {closeUp && resolved?.kind === 'fleet' && <SpeedWatch onSample={sample} onGone={restore} />}
-        {!closeUp && <Landing />}
+        {!closeUp && <Landing plain={plain} />}
         <CameraController />
         <Framing />
-        <Projector markers={markers} labels={labels} reticle={reticle} />
+        <Projector markers={markers} plain={plain} labels={labels} reticle={reticle} />
       </Canvas>
       <div className="map-overlay" aria-hidden="true">
         <div ref={reticle} className="map-reticle">
