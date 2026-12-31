@@ -15,6 +15,18 @@ export interface Fact {
   values: string[];
 }
 
+/** The lists that describe a planet: what each is called, and an example of what goes in it. */
+export const PLANET_LISTS = {
+  climate: ['Climate', 'Such as temperate'],
+  terrain: ['Terrain', 'Such as forests'],
+  nativeInhabitants: ['Inhabitants', 'Who lives here'],
+  hyperlanes: ['Hyperlanes', 'Routes that pass by'],
+  notable: ['Points of interest', 'Such as a city or ruin'],
+} as const;
+export type PlanetList = keyof typeof PLANET_LISTS;
+
+export const WORLD_LISTS = ['climate', 'terrain', 'nativeInhabitants', 'hyperlanes'] as const;
+
 export const systemFacts = (system: StarSystem): Fact[] => [
   { label: 'Region', values: [formatRegion(system.region)] },
   { label: 'Star', values: [capitalizeFirst(system.starType)] },

@@ -362,7 +362,7 @@ export interface FactionRequest {
   state: 'asked' | 'busy' | 'failed';
 }
 
-export type MapLook = 'modern' | 'console';
+export type MapLook = 'classic' | 'modern' | 'console';
 
 export interface GalaxyUIStore {
   showFleets: boolean;

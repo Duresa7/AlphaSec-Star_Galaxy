@@ -36,6 +36,7 @@ vi.mock('../src/components/map/builders/ShipPreview', () => ({
 }));
 
 import Builder from '../src/components/map/builders/Builder';
+import Classic from '../src/components/map/classic/Classic';
 import Console from '../src/components/map/console/Console';
 import {
   cancelMarkerMove,
@@ -65,7 +66,7 @@ import { normalizeFactionControl } from '../src/utils/factionControl';
 const data = () => useGalaxyDataStore.getState();
 const ui = () => useGalaxyUIStore.getState();
 
-const looks = { Modern, Console };
+const looks = { Classic, Modern, Console };
 type Look = typeof Modern;
 let version = 0;
 const stored = () => ({
@@ -259,6 +260,9 @@ describe.each(Object.entries(looks))('%s: planets and the year', (_, Look) => {
     show(Look);
     if (Look === (Modern as Look)) {
       fireEvent.click(screen.getByRole('button', { name: /^Year .* ATC$/ }));
+    }
+    if (Look === (Classic as Look)) {
+      fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
     }
     const field = screen.getByRole('textbox', { name: 'Year' });
     type(field, '250');
@@ -764,7 +768,9 @@ describe('the builders', () => {
 });
 
 describe.each(Object.entries(looks))('%s: deleting', (_, Look) => {
-  const turnTo = (page: string) => fireEvent.click(screen.getByRole('tab', { name: page }));
+  // Classic shows it all on one panel.
+  const turnTo = (page: string) =>
+    Look === Classic || fireEvent.click(screen.getByRole('tab', { name: page }));
 
   it('names the whole system and every planet that goes with it', () => {
     theirSystem(several());
@@ -791,14 +797,15 @@ describe.each(Object.entries(looks))('%s: deleting', (_, Look) => {
   });
 
   it('offers the marker colour only on the planet it belongs to', () => {
+    const label = Look === Classic ? 'Planet color' : 'Marker colour';
     theirSystem(several());
     choose({ kind: 'system', id: 'sys-1', planetId: 'p2' }, true);
     show(Look);
     turnTo('The world');
-    expect(screen.queryByLabelText('Marker colour')).toBeNull();
+    expect(screen.queryByLabelText(label)).toBeNull();
     act(() => choose({ kind: 'system', id: 'sys-1', planetId: 'p1' }, true));
     turnTo('The world');
-    expect(screen.getByLabelText('Marker colour')).toBeTruthy();
+    expect(screen.getByLabelText(label)).toBeTruthy();
   });
 
   it('asks again when a planet was added while the question was open', () => {
@@ -831,6 +838,13 @@ it('asks about planets that were added while a menu was open', () => {
   expect(ui().question?.body).toContain('Ord Vaxal');
 });
 
+const openShares = (Look: Look) =>
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: Look === Classic ? 'Edit Influence' : 'Edit Who controls it',
+    }),
+  );
+
 describe.each(Object.entries(looks))('%s: control shares', (_, Look) => {
   const shares = { galactic_republic: 60, old_clans: 30, sith_empire: 10 };
   const open = () => {
@@ -839,7 +853,7 @@ describe.each(Object.entries(looks))('%s: control shares', (_, Look) => {
     });
     choose({ kind: 'system', id: 'sys-1' }, true);
     show(Look);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Who controls it' }));
+    openShares(Look);
   };
   const slider = (name: RegExp | string) => screen.getByRole<HTMLInputElement>('slider', { name });
 
@@ -878,7 +892,7 @@ describe.each(Object.entries(looks))('%s: control shares', (_, Look) => {
     });
     choose({ kind: 'system', id: 'sys-1' }, true);
     show(Look);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Who controls it' }));
+    openShares(Look);
     fireEvent.change(slider('Galactic Republic'), { target: { value: '50' } });
     expect(system().planets[0].faction).toBe('sith_empire');
     fireEvent.click(
@@ -894,7 +908,7 @@ describe.each(Object.entries(looks))('%s: who controls a shared planet', (_, Loo
     theirSystem({ faction, planets: [planet('p1', 'Vhal', { faction, factionControl })] });
     choose({ kind: 'system', id: 'sys-1' }, true);
     show(Look);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Who controls it' }));
+    openShares(Look);
   };
   const halves = { galactic_republic: 50, sith_empire: 50 };
   const held = () => system().planets[0];
@@ -1169,9 +1183,9 @@ describe('older data', () => {
   it('shows a system without planets as a system, and gives it none', () => {
     theirSystem({ planets: [] });
     choose({ kind: 'system', id: 'sys-1' }, true);
-    for (const Look of [Modern, Console]) {
+    for (const Look of Object.values(looks)) {
       show(Look as Look);
-      expect(screen.getAllByText(/0 planets/).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/0 planets/i).length).toBeGreaterThan(0);
       cleanup();
     }
     act(() => data().renameCustomSystem('sys-1', 'Ord'));

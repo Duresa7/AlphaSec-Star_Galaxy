@@ -19,7 +19,7 @@ import { capitalizeFirst } from '@/utils/format';
 import { hasPlanetModel } from '@/utils/planetModels';
 import { fleetMarkerSize, systemMarkerColor, systemMarkerSize } from '../scene/markers';
 import { designPlanet, outfitFleet, removeControl, setControl, setMarkerSize } from './actions';
-import type { Fact } from './describe';
+import { PLANET_LISTS, WORLD_LISTS, type Fact, type PlanetList } from './describe';
 import { editFleet, editPlanet, presetOf } from './edits';
 import { FactionIcon } from './FactionIcon';
 import {
@@ -236,61 +236,35 @@ export function PlanetNameFields({ planet, system }: { planet: Planet; system: S
   );
 }
 
-export function PlanetWorldFields({ planet }: { planet: Planet }) {
-  return (
-    <>
-      <ListField
-        label="Climate"
-        items={splitList(planet.climate)}
-        placeholder="Such as temperate"
-        onChange={(change, contested) =>
-          editPlanet(planet, (p) => ({ climate: inText(change, p.climate) }), contested)
-        }
-      />
-      <ListField
-        label="Terrain"
-        items={splitList(planet.terrain)}
-        placeholder="Such as forests"
-        onChange={(change, contested) =>
-          editPlanet(planet, (p) => ({ terrain: inText(change, p.terrain) }), contested)
-        }
-      />
-      <ListField
-        label="Inhabitants"
-        items={splitList(planet.nativeInhabitants)}
-        placeholder="Who lives here"
-        onChange={(change, contested) =>
-          editPlanet(
-            planet,
-            (p) => ({ nativeInhabitants: inText(change, p.nativeInhabitants) }),
-            contested,
-          )
-        }
-      />
-      <ListField
-        label="Hyperlanes"
-        items={planet.hyperlanes ?? []}
-        placeholder="Routes that pass by"
-        onChange={(change, contested) =>
-          editPlanet(planet, (p) => ({ hyperlanes: inList(change, p.hyperlanes) }), contested)
-        }
-      />
-    </>
-  );
-}
-
-export function NotablePlacesField({ planet }: { planet: Planet }) {
+/** What a planet has several of. Some of it is kept as one line of text. */
+export function PlanetListField({ planet, list }: { planet: Planet; list: PlanetList }) {
+  const [label, placeholder] = PLANET_LISTS[list];
+  const items = planet[list];
   return (
     <ListField
-      label="Points of interest"
-      items={planet.notable ?? []}
-      placeholder="Such as a city or ruin"
+      label={label}
+      items={Array.isArray(items) ? items : splitList(items)}
+      placeholder={placeholder}
       onChange={(change, contested) =>
-        editPlanet(planet, (p) => ({ notable: inList(change, p.notable) }), contested)
+        editPlanet(
+          planet,
+          (p) =>
+            list === 'hyperlanes' || list === 'notable'
+              ? { [list]: inList(change, p[list]) }
+              : { [list]: inText(change, p[list]) },
+          contested,
+        )
       }
     />
   );
 }
+
+export const PlanetWorldFields = ({ planet }: { planet: Planet }) =>
+  WORLD_LISTS.map((list) => <PlanetListField key={list} planet={planet} list={list} />);
+
+export const NotablePlacesField = ({ planet }: { planet: Planet }) => (
+  <PlanetListField planet={planet} list="notable" />
+);
 
 export function PlanetRecordField({ planet }: { planet: Planet }) {
   return (
@@ -391,9 +365,10 @@ export function LookEditor({ planet, system }: { planet: Planet; system: StarSys
   );
 }
 
-export function MarkerSizeOf({ resolved }: { resolved: Resolved }) {
+export function MarkerSizeOf({ resolved, label }: { resolved: Resolved; label?: string }) {
   return (
     <MarkerSizeField
+      label={label}
       value={
         resolved.kind === 'fleet'
           ? fleetMarkerSize(resolved.fleet)
@@ -409,12 +384,14 @@ export function MarkerSizeOf({ resolved }: { resolved: Resolved }) {
 export function LeadShipSelect({
   value,
   onChange,
+  label = 'Lead ship',
 }: {
   value: Fleet['modelType'];
   onChange: (modelType: Fleet['modelType']) => void;
+  label?: string;
 }) {
   return (
-    <Field label="Lead ship">
+    <Field label={label}>
       {(id) => (
         <select
           id={id}

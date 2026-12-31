@@ -22,31 +22,44 @@ import { OutOfDate, QuestionHost, ToastHost } from '@/components/map/core/overla
 import { Tooltips } from '@/components/map/core/Tooltips';
 import { clearSelection, useCloseUp, useResolved } from '@/components/map/core/selection';
 import { startOver } from '@/components/map/scene/mapView';
-import type { LoadState } from '@/components/map/core/hooks';
-import type { LookProps } from '@/components/map/core/look';
+import { useIsPhone, type LoadState } from '@/components/map/core/hooks';
+import { lookFor, type LookProps } from '@/components/map/core/look';
 import { finishTyping, onceFieldsAreGone } from '@/components/map/core/useDraft';
 import { useSharedMap } from '@/components/map/core/useSharedMap';
 import { warnAboutUnsavedChanges } from '@/components/map/core/unsaved';
 import '@/components/map/core/base.css';
 
 const TOUR_STORAGE_KEY = 'map_tour_completed';
+/** The tour of the map before there were several looks, which showed much the same as Classic. */
+const OLD_TOUR_STORAGE_KEY = 'onboarding_tour_completed';
 const TOUR_DELAY_MS = 800;
 
 // Only the look in use is needed to begin with. The rest follows once the map is there, because an
 // update of the site takes the old files away from tabs that are still open.
 const parts = {
+  classic: () => import('@/components/map/classic/Classic'),
   modern: () => import('@/components/map/modern/Modern'),
   console: () => import('@/components/map/console/Console'),
   builder: () => import('@/components/map/builders/Builder'),
 };
-const LOOKS = { modern: lazy(parts.modern), console: lazy(parts.console) };
+const LOOKS = {
+  classic: lazy(parts.classic),
+  modern: lazy(parts.modern),
+  console: lazy(parts.console),
+};
 const Builder = lazy(parts.builder);
 const PARTS_DELAY_MS = 3000;
 const LOOK_FADE_MS = 180;
 
-const LOOK_CLASS: Record<MapLook, string> = { modern: 'mod', console: 'con' };
+const LOOK_CLASS: Record<MapLook, string> = { classic: 'cls', modern: 'mod', console: 'con' };
 
 warnAboutUnsavedChanges();
+
+function hasSeenTour() {
+  const seen = (key: string) => window.localStorage.getItem(key) === 'true';
+  const classic = useGalaxyUIStore.getState().look === 'classic';
+  return seen(TOUR_STORAGE_KEY) || (classic && seen(OLD_TOUR_STORAGE_KEY));
+}
 
 function useLoadState(): LoadState {
   const isLoading = useGalaxyDataStore((s) => s.isLoading);
@@ -92,7 +105,8 @@ export function MapPage() {
   useSharedMap();
   const load = useLoadState();
   const { isAdmin } = useRole();
-  const wanted = useGalaxyUIStore((s) => s.look);
+  const chosen = useGalaxyUIStore((s) => s.look);
+  const wanted = lookFor(chosen, useIsPhone());
   // The current look stays until the other one has been downloaded.
   const look = useDeferredValue(wanted);
   const builder = useGalaxyUIStore((s) => s.builder);
@@ -115,7 +129,7 @@ export function MapPage() {
 
   const [tour, setTour] = useState(false);
   useEffect(() => {
-    if (load !== 'ready' || window.localStorage.getItem(TOUR_STORAGE_KEY) === 'true') return;
+    if (load !== 'ready' || hasSeenTour()) return;
     const timer = window.setTimeout(() => setTour(true), TOUR_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [load]);

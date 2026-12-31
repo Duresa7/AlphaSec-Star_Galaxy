@@ -3,11 +3,13 @@ import type { GalaxyUIStore, MapLook } from '@/types';
 
 const LOOK_STORAGE_KEY = 'map_look';
 
+/** Classic for everyone, except for who picked another look. */
 function rememberedLook(): MapLook {
   try {
-    return window.localStorage.getItem(LOOK_STORAGE_KEY) === 'console' ? 'console' : 'modern';
+    const look = window.localStorage.getItem(LOOK_STORAGE_KEY);
+    return look === 'modern' || look === 'console' ? look : 'classic';
   } catch {
-    return 'modern';
+    return 'classic';
   }
 }
 

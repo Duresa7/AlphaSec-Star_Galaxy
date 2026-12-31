@@ -22,7 +22,7 @@ function useArrived(id: string) {
   return arrived;
 }
 
-/** What lies over the picture while something is seen up close, in both looks. */
+/** What lies over the picture while something is seen up close, in Modern and Console. */
 export function UpClose({ resolved }: { resolved: Resolved }) {
   const id = idOf(resolved);
   const arrived = useArrived(markerIdOf(resolved));

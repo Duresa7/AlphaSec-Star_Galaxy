@@ -99,7 +99,7 @@ import './console.css';
  * Console: you sit at the helm. The galaxy is worked from one desk along the bottom, by station, and
  * new things are set down by steering the map under a fixed crosshair. The desk folds down until
  * only its raised edge is left, and whatever cannot wait is then said on plates standing on that
- * edge. Up close it leaves altogether, for the same datapad that the other look has.
+ * edge. Up close it leaves altogether, for the same datapad that Modern has.
  */
 
 type Station = 'navigate' | 'factions' | 'display' | 'build' | 'menu';

@@ -244,7 +244,7 @@ export function useLoadProblem() {
 const summaryOf = (changes: PendingChange[]) =>
   changes.map((c) => `${changeName(c)}: ${changeSummary(c)}`).join('. ');
 
-/** Everything about unsaved work, in the words both looks use. Null when there is none. */
+/** Everything about unsaved work, in the words all looks use. Null when there is none. */
 export function useSaving(): SavingState | null {
   const changes = useGalaxyDataStore((s) => s.pendingChanges);
   const canUndo = useGalaxyDataStore((s) => s.canUndo);

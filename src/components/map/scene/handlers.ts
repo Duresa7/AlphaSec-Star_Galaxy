@@ -16,8 +16,10 @@ export interface MapHandlers {
   /**
    * pin: what is being placed stays where it is put, and a click moves it.
    * middle: the map slides under a fixed crosshair.
+   * drop: it hangs on the pointer, and a click is meant to set it down.
    */
-  placing: 'pin' | 'middle';
+  placing: 'pin' | 'middle' | 'drop';
+  onDrop?: () => void;
 }
 
 export const mapHandlers: { current: MapHandlers } = {

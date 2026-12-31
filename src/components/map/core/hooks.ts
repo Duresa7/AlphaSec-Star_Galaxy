@@ -18,6 +18,7 @@ import { whyLocked, type Target } from '@/store/mapLocks';
 import { sharesOf } from '@/utils/factionControl';
 import { mapView, reframe, type Insets } from '../scene/mapView';
 import { lockOf, undo } from './actions';
+import { LOOKS, lookFor } from './look';
 import { unknownFaction } from './text';
 
 export type LoadState = 'loading' | 'failed' | 'ready';
@@ -35,6 +36,16 @@ function useMedia(query: string) {
 }
 
 export const useIsPhone = () => useMedia('(max-width: 760px)');
+
+/** The look on screen and the ones there are to choose from, which on a phone leaves out Classic. */
+export function useLooks() {
+  const phone = useIsPhone();
+  const look = useGalaxyUIStore((s) => s.look);
+  return {
+    look: lookFor(look, phone),
+    looks: LOOKS.filter(({ id }) => lookFor(id, phone) === id),
+  };
+}
 
 /** On phones and tablets the markers stay simple signs. */
 export const usePlainMarkers = () => useMedia('(max-width: 760px), (hover: none)');
@@ -69,7 +80,7 @@ const typing = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
-/** Shortcuts both looks share. Escape goes one step back, whatever that is right now. */
+/** Shortcuts all looks share. Escape goes one step back, whatever that is right now. */
 export function useMapKeys(handlers: { onSearch: () => void; onEscape: () => void }) {
   const { isAdmin } = useRole();
   // A look that is fading out no longer answers.

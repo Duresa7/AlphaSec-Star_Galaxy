@@ -34,6 +34,7 @@ vi.mock('../src/components/map/builders/ShipPreview', () => ({
 }));
 
 import Builder from '../src/components/map/builders/Builder';
+import Classic from '../src/components/map/classic/Classic';
 import Console from '../src/components/map/console/Console';
 import {
   askToSignOut,
@@ -100,7 +101,7 @@ const system = (name: string, planetName: string): StarSystem => ({
 function Page() {
   const look = useGalaxyUIStore((s) => s.look);
   const builder = useGalaxyUIStore((s) => s.builder);
-  const Look = look === 'modern' ? Modern : Console;
+  const Look = { classic: Classic, modern: Modern, console: Console }[look];
   return (
     <MemoryRouter>
       <div className="map-root">
@@ -405,19 +406,23 @@ describe('half-finished planets and fleets', () => {
 
 describe('a half-typed faction', () => {
   const openNew = (look: MapLook) => {
+    if (look === 'classic') press('Map Controls');
     if (look === 'console') press('Factions');
-    press('Manage factions');
-    press('New faction');
+    press(/^Manage factions$/i);
+    press(/^(New|Create) faction$/i);
   };
-  const other = { modern: 'console', console: 'modern' } as const;
+  const other = { classic: 'modern', modern: 'console', console: 'classic' } as const;
 
-  it.each(['modern', 'console'] as const)('is still there after switching from %s', (look) => {
-    show(look);
-    openNew(look);
-    type(nameField(), 'Typed Faction');
-    act(() => switchLook(other[look], true));
-    expect(nameField().value).toBe('Typed Faction');
-  });
+  it.each(['classic', 'modern', 'console'] as const)(
+    'is still there after switching from %s',
+    (look) => {
+      show(look);
+      openNew(look);
+      type(nameField(), 'Typed Faction');
+      act(() => switchLook(other[look], true));
+      expect(nameField().value).toBe('Typed Faction');
+    },
+  );
 
   it('is still there after closing the panel, and after editing another one', async () => {
     show('modern');
@@ -473,36 +478,41 @@ describe('a half-typed faction', () => {
   });
 });
 
-describe.each(['modern', 'console'] as const)('%s: focus after a builder closes', (look) => {
-  const open = () => {
-    choose({ kind: 'fleet', id: 'f1' }, true);
-    show(look);
-    fireEvent.click(screen.getByRole('tab', { name: 'Ships' }));
-    press('Edit Ships');
-    const opener = screen.getByRole('button', { name: 'Open fleet builder' });
-    opener.focus();
-    fireEvent.click(opener);
-    expect(document.activeElement?.closest('dialog')).toBeTruthy();
-    return opener;
-  };
+describe.each(['classic', 'modern', 'console'] as const)(
+  '%s: focus after a builder closes',
+  (look) => {
+    const open = () => {
+      choose({ kind: 'fleet', id: 'f1' }, true);
+      show(look);
+      if (look !== 'classic') {
+        fireEvent.click(screen.getByRole('tab', { name: 'Ships' }));
+        press('Edit Ships');
+      }
+      const opener = screen.getByRole('button', { name: 'Open fleet builder' });
+      opener.focus();
+      fireEvent.click(opener);
+      expect(document.activeElement?.closest('dialog')).toBeTruthy();
+      return opener;
+    };
 
-  it('returns to what opened it', async () => {
-    const opener = open();
-    fireEvent.click(screen.getByRole('button', { name: 'Close the builder', hidden: true }));
-    await settle();
-    expect(ui().builder).toBeNull();
-    expect(document.activeElement).toBe(opener);
-  });
+    it('returns to what opened it', async () => {
+      const opener = open();
+      fireEvent.click(screen.getByRole('button', { name: 'Close the builder', hidden: true }));
+      await settle();
+      expect(ui().builder).toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
 
-  it('goes to the map when that is gone', async () => {
-    open();
-    act(() => data().applyRemoteFleetDelete('f1'));
-    fireEvent.click(screen.getByRole('button', { name: 'Close the builder', hidden: true }));
-    await settle();
-    expect(document.activeElement).not.toBe(document.body);
-    expect(document.activeElement?.isConnected).toBe(true);
-  });
-});
+    it('goes to the map when that is gone', async () => {
+      open();
+      act(() => data().applyRemoteFleetDelete('f1'));
+      fireEvent.click(screen.getByRole('button', { name: 'Close the builder', hidden: true }));
+      await settle();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.isConnected).toBe(true);
+    });
+  },
+);
 
 it('goes to the button that sets a new planet down after its builder in Console', async () => {
   show('console');
@@ -518,8 +528,8 @@ it('goes to the button that sets a new planet down after its builder in Console'
   expect(document.activeElement?.textContent).toContain('Set it down here');
 });
 
-describe.each(['modern', 'console'] as const)('sharing a faction from %s', (look) => {
-  const other = look === 'modern' ? 'console' : 'modern';
+describe.each(['classic', 'modern', 'console'] as const)('sharing a faction from %s', (look) => {
+  const other = ({ classic: 'console', modern: 'classic', console: 'modern' } as const)[look];
   const CLANS = {
     id: 'clans',
     label: 'Clans',
@@ -536,12 +546,12 @@ describe.each(['modern', 'console'] as const)('sharing a faction from %s', (look
     return { answer, ...settleWith };
   };
   const openFactions = (at: MapLook) => {
-    press(at === 'modern' ? /^Filters/ : 'Factions');
-    press(/^Manage( factions)?$/);
+    press({ classic: 'Map Controls', modern: /^Filters/, console: 'Factions' }[at]);
+    press(/^Manage( factions)?$/i);
   };
   const shareNew = () => {
     openFactions(look);
-    press('New faction');
+    press(/^(New|Create) faction$/i);
     type(nameField(), 'War Clans');
     press('Add faction');
     press('Share it');
@@ -590,7 +600,7 @@ describe.each(['modern', 'console'] as const)('sharing a faction from %s', (look
     expect(new Set(ids()).size).toBe(1);
     expect(toast()).toBe('Peace Clans added for everyone');
     // The next one is a faction of its own.
-    press('New faction');
+    press(/^(New|Create) faction$/i);
     type(nameField(), 'Others');
     press('Add faction');
     press('Share it');

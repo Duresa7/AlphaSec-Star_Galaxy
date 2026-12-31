@@ -7,7 +7,7 @@ import { useFaction } from './hooks';
 import { splitList, unknownFaction } from './text';
 import { useDraft, useHandOver, type Commit } from './useDraft';
 
-/* Small controls both looks and both builders use. They carry no layout of their own. */
+/* Small controls all looks and both builders use. They carry no layout of their own. */
 
 export function IconButton({
   label,
@@ -360,9 +360,16 @@ export function Slider({
   );
 }
 
-export const MarkerSizeField = (props: { value: number; onChange: (n: number) => void }) => (
+export const MarkerSizeField = ({
+  label = 'Marker size',
+  ...props
+}: {
+  value: number;
+  onChange: (n: number) => void;
+  label?: string;
+}) => (
   <Slider
-    label="Marker size"
+    label={label}
     min={TOPDOWN_MARKER_MIN_SIZE}
     max={TOPDOWN_MARKER_MAX_SIZE}
     step={0.1}

@@ -23,12 +23,16 @@ _Avoid_: FLT
 **Planet View**, **System View**, **Fleet View**:
 The close-up opened from the galaxy map, named after what is open. System View is for a system that differs from its planets, with no planet picked yet.
 
+**Classic**, **Modern**, **Console**:
+The looks of the galaxy map. Classic is the interface from before there was a choice, and what everyone starts with. Modern takes its place on phones. They share the galaxy and everything that is saved.
+_Avoid_: theme, old site
+
 **Holotable**:
-The glowing table under whatever is open in a close-up, with the **Faction Icon** in its middle. Under a planet its outer ring is shared out between the factions that control it.
+The glowing table under whatever is open in a close-up in Modern and Console, with the **Faction Icon** in its middle. Under a planet its outer ring is shared out between the factions that control it.
 _Avoid_: disc, platform
 
 **Datapad**:
-The panel beside a close-up, in a case that shows which faction made it. Both looks use it. In the Console look the desk leaves while it is open, and returns with the galaxy map.
+The panel beside a close-up, in a case that shows which faction made it. Modern and Console use it. In the Console look the desk leaves while it is open, and returns with the galaxy map.
 _Avoid_: side panel, inspector (that is the plain panel on the galaxy map)
 
 **Lead Ship**:

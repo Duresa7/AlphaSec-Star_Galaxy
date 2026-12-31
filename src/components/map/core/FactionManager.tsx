@@ -319,7 +319,7 @@ function FactionForm({
   );
 }
 
-export function FactionManager() {
+export function FactionManager({ addLabel = 'New faction' }: { addLabel?: string }) {
   const stats = useFactionStats();
   const { open } = useGalaxyUIStore((s) => s.factionForms);
   const setOpen = (id: string | null) => useGalaxyUIStore.getState().setFactionForms({ open: id });
@@ -348,7 +348,7 @@ export function FactionManager() {
       <ul>
         {stats.map((f) => (
           <li key={f.id}>
-            <div className="p-faction-head">
+            <div className="p-faction-head" style={{ ['--tone' as string]: f.barColor }}>
               <FactionIcon faction={f} />
               <span>{f.label}</span>
               {open !== f.id && (
@@ -376,7 +376,7 @@ export function FactionManager() {
         <FactionForm initial={NEW_FACTION} />
       ) : (
         <button type="button" className="p-button" onClick={() => setOpen(NEW_FACTION_ID)}>
-          New faction
+          {addLabel}
         </button>
       )}
     </div>

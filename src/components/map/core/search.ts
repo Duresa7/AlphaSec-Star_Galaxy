@@ -8,6 +8,7 @@ import { count } from './text';
 
 export interface SearchHit {
   key: string;
+  kind: 'planet' | 'system' | 'fleet';
   name: string;
   /** What it is, in full words. */
   detail: string;
@@ -33,6 +34,7 @@ export function findPlaces(query: string, systems: StarSystem[], fleets: Fleet[]
       {
         // Planets of two systems can share an ID in old rows.
         key: `planet-${system.id}-${planet.id}`,
+        kind: 'planet',
         name: planet.name,
         detail: result.parentName ? `Planet in ${result.parentName}` : 'Planet',
         faction: planet.faction,
@@ -44,6 +46,7 @@ export function findPlaces(query: string, systems: StarSystem[], fleets: Fleet[]
 
 export const fleetHit = (fleet: Fleet): SearchHit => ({
   key: `fleet-${fleet.id}`,
+  kind: 'fleet',
   name: fleet.name,
   detail: describeFleet(fleet),
   faction: fleet.faction,
@@ -53,6 +56,7 @@ export const fleetHit = (fleet: Fleet): SearchHit => ({
 /** A system as one result. One that is really a single planet is called a planet. */
 export const systemHit = (system: StarSystem): SearchHit => ({
   key: `system-${system.id}`,
+  kind: getSolePlanet(system) ? 'planet' : 'system',
   name: system.name,
   detail: getSolePlanet(system) ? 'Planet' : `System, ${count(system.planets.length, 'planet')}`,
   faction: system.faction,

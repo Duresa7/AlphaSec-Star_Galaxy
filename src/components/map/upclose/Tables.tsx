@@ -90,6 +90,8 @@ function Whereabouts({ targets, shapes }: { targets: Targets; shapes: Shape[] })
 /** On the map, the table waits for the camera. */
 const cameraNear = () => mapView.remaining < 0.35;
 
+/* Without the table, `bare`, there is still something to point at and press. */
+
 /** Goes in with a formation, in the same measure and turned the same way. */
 export function FleetTable({
   faction,
@@ -97,11 +99,13 @@ export function FleetTable({
   escorts,
   spin,
   targets = closeUpTargets,
+  bare,
 }: Pick<Fleet, 'faction'> & {
   lead: ShipModelType;
   escorts: ShipModelType[];
   spin: number;
   targets?: Targets;
+  bare?: boolean;
 }) {
   const sizes = useMemo(() => fleetSizes(lead, escorts), [lead, escorts]);
   const shapes = useMemo(
@@ -124,14 +128,16 @@ export function FleetTable({
   return (
     <>
       <Whereabouts targets={targets} shapes={shapes} />
-      <Holotable
-        targets={targets}
-        faction={faction}
-        {...TABLE}
-        spin={spin}
-        feet={feet}
-        arrived={targets === closeUpTargets ? cameraNear : undefined}
-      />
+      {!bare && (
+        <Holotable
+          targets={targets}
+          faction={faction}
+          {...TABLE}
+          spin={spin}
+          feet={feet}
+          arrived={targets === closeUpTargets ? cameraNear : undefined}
+        />
+      )}
     </>
   );
 }
@@ -210,6 +216,15 @@ export function PlanetTable({
     </>
   );
 }
+/** The planet alone, so that a press on it is not one beside it. */
+export function PlanetSpot({ id }: { id: string }) {
+  const shapes = useMemo((): Shape[] => {
+    const around = Array.from({ length: 12 }, (_, i) => (i / 12) * Math.PI * 2);
+    return [{ key: id, points: around.map((a) => new THREE.Vector3(Math.cos(a), Math.sin(a), 0)) }];
+  }, [id]);
+  return <Whereabouts targets={closeUpTargets} shapes={shapes} />;
+}
+
 const PLANET_FEET: Foot[] = [{ key: '', x: 0, z: 0, top: -1 }];
 
 /** For a system: all its planets on one table. */
@@ -217,12 +232,14 @@ export function SystemTable({
   system,
   radius,
   places,
+  bare,
 }: {
   system: StarSystem;
   /** Of one planet. */
   radius: number;
   /** How far each planet is from the middle. */
   places: number[];
+  bare: boolean;
 }) {
   const ids = system.planets.map((p) => p.id).join();
   const at = places.join();
@@ -243,16 +260,18 @@ export function SystemTable({
   return (
     <>
       <Whereabouts targets={closeUpTargets} shapes={shapes} />
-      <Holotable
-        targets={closeUpTargets}
-        faction={system.faction}
-        radius={Math.max(...places) + radius * 1.5}
-        y={-radius * 1.5}
-        spin={0}
-        light={BESIDE_PLANETS}
-        feet={feet}
-        arrived={cameraNear}
-      />
+      {!bare && (
+        <Holotable
+          targets={closeUpTargets}
+          faction={system.faction}
+          radius={Math.max(...places) + radius * 1.5}
+          y={-radius * 1.5}
+          spin={0}
+          light={BESIDE_PLANETS}
+          feet={feet}
+          arrived={cameraNear}
+        />
+      )}
     </>
   );
 }

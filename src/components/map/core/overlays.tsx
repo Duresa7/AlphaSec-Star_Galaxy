@@ -9,13 +9,14 @@ import { switchLook, undoDeletion } from './actions';
 import { Dialog } from './Dialog';
 import { FactionIcon } from './FactionIcon';
 import { IconButton } from './fields';
-import { useFaction } from './hooks';
-import { LOOKS } from './look';
+import { useFaction, useLooks } from './hooks';
 import { factionOf, isCloseUp, markerIdOf, nameOf, type Resolved } from './selection';
 import { Translation } from './Translation';
 
 const TOAST_MS = 4200;
 const TOAST_UNDO_MS = 7000;
+/** What a longer message takes to read. */
+const MS_PER_LETTER = 110;
 
 export function ToastHost() {
   const toast = useGalaxyUIStore((s) => s.toast);
@@ -28,7 +29,10 @@ export function ToastHost() {
   const canUndo = useGalaxyDataStore((s) => Boolean(deletion && s.canUndoDeletion(deletion)));
   useEffect(() => {
     if (!toast || paused) return;
-    const timer = window.setTimeout(dismiss, toast.undo ? TOAST_UNDO_MS : TOAST_MS);
+    const timer = window.setTimeout(
+      dismiss,
+      Math.max(toast.undo ? TOAST_UNDO_MS : TOAST_MS, toast.message.length * MS_PER_LETTER),
+    );
     return () => window.clearTimeout(timer);
   }, [toast, paused, dismiss]);
   return (
@@ -151,11 +155,11 @@ export function ArrivalTitle({ resolved }: { resolved: Resolved | null }) {
 
 /** Switches the interface over the map. Everything else stays as it is. */
 export function LookPicker() {
-  const look = useGalaxyUIStore((s) => s.look);
+  const { look, looks } = useLooks();
   const { isAdmin } = useRole();
   return (
     <div className="p-looks" role="group" aria-label="Map style">
-      {LOOKS.map(({ id, name }) => (
+      {looks.map(({ id, name }) => (
         <button
           key={id}
           type="button"

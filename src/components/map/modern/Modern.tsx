@@ -93,10 +93,11 @@ import {
   useHiddenFactions,
   useInsets,
   useIsPhone,
+  useLooks,
   useMapKeys,
   type LoadState,
 } from '../core/hooks';
-import { otherLook, type LookProps } from '../core/look';
+import type { LookProps } from '../core/look';
 import { LockNote } from '../core/LockNote';
 import { ArrivalTitle, LookPicker } from '../core/overlays';
 import {
@@ -1159,7 +1160,7 @@ function Palette({
   const ui = useGalaxyUIStore();
   const query = ui.searchQuery;
   const account = useAccount();
-  const other = otherLook(ui.look);
+  const { look, looks } = useLooks();
   const hits = useMemo(() => findPlaces(query, systems, fleets), [systems, fleets, query]);
 
   const typedYear = /^(?:year\s*)?(-?\d{1,5})$/i.exec(query.trim())?.[1];
@@ -1217,12 +1218,14 @@ function Palette({
       icon: <Download />,
       run: account.download,
     },
-    {
-      label: `Switch to the ${other.name} style`,
-      words: 'look theme interface',
-      icon: <PanelsTopLeft />,
-      run: () => switchLook(other.id, admin),
-    },
+    ...looks
+      .filter(({ id }) => id !== look)
+      .map(({ id, name }) => ({
+        label: `Switch to the ${name} style`,
+        words: 'look theme interface old new',
+        icon: <PanelsTopLeft />,
+        run: () => switchLook(id, admin),
+      })),
     {
       label: 'Hide interface',
       words: 'ui clean',

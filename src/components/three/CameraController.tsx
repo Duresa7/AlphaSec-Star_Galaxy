@@ -68,6 +68,7 @@ export function CameraController() {
   const eventSource = useThree((s) => s.events.connected as HTMLElement | undefined);
   const [rig] = useState(() => createCameraRig(prefersReducedMotion, homePose));
   const shownPlaceRef = useRef<string | null | undefined>(undefined);
+  const setsOff = useRef(false);
 
   const viewMode = useGalaxySelectionStore((s) => s.viewMode);
   const selectedSystemId = useGalaxySelectionStore((s) => s.selectedSystemId);
@@ -86,7 +87,7 @@ export function CameraController() {
     const controls = controlsRef.current;
     if (!controls) return;
     const placeChanged = shownPlaceRef.current !== placeId;
-    if (placeChanged) reframe();
+    if (placeChanged) setsOff.current = true;
     if (shownPlaceRef.current !== undefined) {
       rig.sync(readPose(camera, controls));
       if (placeChanged) {
@@ -190,6 +191,11 @@ export function CameraController() {
   useFrame((_, delta) => {
     const controls = controlsRef.current;
     if (!controls) return;
+    // Not before the first frame: the interface may open its panel just after the scene hears of it.
+    if (setsOff.current) {
+      setsOff.current = false;
+      reframe();
+    }
     rig.sync(readPose(camera, controls));
 
     const store = useGalaxySelectionStore.getState();

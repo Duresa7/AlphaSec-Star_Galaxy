@@ -66,6 +66,7 @@ import { forgetUnsavedWork } from '../src/store/unsavedWork';
 
 // Loaded once up front, so that no test waits for a download.
 import '../src/components/map/builders/Builder';
+import '../src/components/map/classic/Classic';
 import '../src/components/map/console/Console';
 import '../src/components/map/modern/Modern';
 
@@ -146,7 +147,8 @@ async function loseSession() {
   await wait(240_000);
 }
 const mayEdit = () =>
-  screen.queryAllByRole('button', { name: /^(Add a planet or fleet|Build)$/ }).length > 0;
+  screen.queryAllByRole('button', { name: /^(Add a planet or fleet|Build|Create Planet)$/ })
+    .length > 0;
 const note = () => /may be out of date/i.test(page());
 const wholeReads = () =>
   server.requests.filter(
@@ -227,93 +229,96 @@ afterEach(async () => {
   useGalaxyUIStore.setState(useGalaxyUIStore.getInitialState(), true);
 });
 
-describe.each(['modern', 'console'] as const)('%s: a session that cannot be renewed', (look) => {
-  it('leaves the map, the rights and the work of whoever is there alone', async () => {
-    await openMap(look, 120);
-    expect(mayEdit()).toBe(true);
-    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
-    await loseSession();
-    expect(page()).not.toContain('Access Restricted');
-    expect(mayEdit()).toBe(true);
-    expect(fleet()?.commander).toBe('Mine');
-    expect(fleet('dusk')).toBeDefined();
-    expect(data().currentYear).toBe(190);
-    expect(page()).not.toMatch(/Someone else/);
-  });
-
-  it('counts opening the map again as a failed load, not as an empty map', async () => {
-    await openMap(look, 120);
-    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
-    await visit('/');
-    await loseSession();
-    await visit('/map');
-    await wait(5000);
-    expect(page()).not.toMatch(/Someone else deleted|Let it go|Access Restricted/);
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
-    expect(page()).toMatch(/sign-in/i);
-    expect(data().pendingChanges).toHaveLength(1);
-    expect(fleet()?.commander).toBe('Mine');
-
-    server.edit('custom_fleets', 'dusk', { commander: 'Theirs' });
-    server.renewal = 'works';
-    await wait(120_000);
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
-    expect(data().loadError).toBeNull();
-    expect(fleet()?.commander).toBe('Mine');
-    expect(fleet('dusk')?.commander).toBe('Theirs');
-    expect(data().currentYear).toBe(190);
-    expect(data().conflicts).toEqual([]);
-  });
-
-  it('catches up and hears changes again once it is renewed', async () => {
-    await openMap(look, 120);
-    await loseSession();
-    expect(note()).toBe(true);
-    server.edit('custom_fleets', 'dusk', { commander: 'Meanwhile' });
-    await wait(1000);
-    expect(fleet('dusk')?.commander).toBe('Old');
-    server.renewal = 'works';
-    await wait(120_000);
-    expect(fleet('dusk')?.commander).toBe('Meanwhile');
-    expect(note()).toBe(false);
-    server.edit('custom_fleets', 'dusk', { commander: 'Later' });
-    await wait(1000);
-    expect(fleet('dusk')?.commander).toBe('Later');
-  });
-
-  it('says why it cannot save, and saves later', async () => {
-    await openMap(look, 120);
-    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
-    await loseSession();
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await wait(1000);
-    expect(page()).toMatch(/confirm that you are signed in/i);
-    expect(data().pendingChanges).toHaveLength(1);
-    server.renewal = 'works';
-    await wait(120_000);
-    fireEvent.click(screen.getByRole('button', { name: /^(Save|Try again)$/ }));
-    await wait(1000);
-    expect(data().pendingChanges).toEqual([]);
-    expect(server.tables.custom_fleets[0].commander).toBe('Mine');
-  });
-
-  it('does not show a map or send anyone away when it is opened in that state', async () => {
-    server.renewal = 'unreachable';
-    await openMap(look, -10);
-    for (const seconds of [6, 10, 30]) {
-      await wait(seconds * 1000);
-      expect(path).toBe('/map');
-      expect(document.querySelector('.map-look')).toBeNull();
+describe.each(['classic', 'modern', 'console'] as const)(
+  '%s: a session that cannot be renewed',
+  (look) => {
+    it('leaves the map, the rights and the work of whoever is there alone', async () => {
+      await openMap(look, 120);
+      expect(mayEdit()).toBe(true);
+      act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+      await loseSession();
       expect(page()).not.toContain('Access Restricted');
-    }
-    expect(page()).toMatch(/could not confirm your sign-in/i);
-    server.renewal = 'works';
-    await wait(120_000);
-    expect(document.querySelector('.map-look')).not.toBeNull();
-    expect(mayEdit()).toBe(true);
-    expect(fleet()).toBeDefined();
-  });
-});
+      expect(mayEdit()).toBe(true);
+      expect(fleet()?.commander).toBe('Mine');
+      expect(fleet('dusk')).toBeDefined();
+      expect(data().currentYear).toBe(190);
+      expect(page()).not.toMatch(/Someone else/);
+    });
+
+    it('counts opening the map again as a failed load, not as an empty map', async () => {
+      await openMap(look, 120);
+      act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+      await visit('/');
+      await loseSession();
+      await visit('/map');
+      await wait(5000);
+      expect(page()).not.toMatch(/Someone else deleted|Let it go|Access Restricted/);
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+      expect(page()).toMatch(/sign-in/i);
+      expect(data().pendingChanges).toHaveLength(1);
+      expect(fleet()?.commander).toBe('Mine');
+
+      server.edit('custom_fleets', 'dusk', { commander: 'Theirs' });
+      server.renewal = 'works';
+      await wait(120_000);
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      expect(data().loadError).toBeNull();
+      expect(fleet()?.commander).toBe('Mine');
+      expect(fleet('dusk')?.commander).toBe('Theirs');
+      expect(data().currentYear).toBe(190);
+      expect(data().conflicts).toEqual([]);
+    });
+
+    it('catches up and hears changes again once it is renewed', async () => {
+      await openMap(look, 120);
+      await loseSession();
+      expect(note()).toBe(true);
+      server.edit('custom_fleets', 'dusk', { commander: 'Meanwhile' });
+      await wait(1000);
+      expect(fleet('dusk')?.commander).toBe('Old');
+      server.renewal = 'works';
+      await wait(120_000);
+      expect(fleet('dusk')?.commander).toBe('Meanwhile');
+      expect(note()).toBe(false);
+      server.edit('custom_fleets', 'dusk', { commander: 'Later' });
+      await wait(1000);
+      expect(fleet('dusk')?.commander).toBe('Later');
+    });
+
+    it('says why it cannot save, and saves later', async () => {
+      await openMap(look, 120);
+      act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+      await loseSession();
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await wait(1000);
+      expect(page()).toMatch(/confirm that you are signed in/i);
+      expect(data().pendingChanges).toHaveLength(1);
+      server.renewal = 'works';
+      await wait(120_000);
+      fireEvent.click(screen.getByRole('button', { name: /^(Save|Try again)$/ }));
+      await wait(1000);
+      expect(data().pendingChanges).toEqual([]);
+      expect(server.tables.custom_fleets[0].commander).toBe('Mine');
+    });
+
+    it('does not show a map or send anyone away when it is opened in that state', async () => {
+      server.renewal = 'unreachable';
+      await openMap(look, -10);
+      for (const seconds of [6, 10, 30]) {
+        await wait(seconds * 1000);
+        expect(path).toBe('/map');
+        expect(document.querySelector('.map-look')).toBeNull();
+        expect(page()).not.toContain('Access Restricted');
+      }
+      expect(page()).toMatch(/could not confirm your sign-in/i);
+      server.renewal = 'works';
+      await wait(120_000);
+      expect(document.querySelector('.map-look')).not.toBeNull();
+      expect(mayEdit()).toBe(true);
+      expect(fleet()).toBeDefined();
+    });
+  },
+);
 
 describe('someone who may no longer see the map', () => {
   it('does not find everything deleted', async () => {
@@ -381,7 +386,7 @@ describe('without a valid session', () => {
   });
 });
 
-describe.each(['modern', 'console'] as const)('%s: a connection that breaks', (look) => {
+describe.each(['classic', 'modern', 'console'] as const)('%s: a connection that breaks', (look) => {
   /** Away for this long, and what others do in the meantime. */
   async function away(ms: number, meanwhile: () => void) {
     server.live = false;
@@ -790,115 +795,118 @@ describe('many changes at once', () => {
   });
 });
 
-describe.each(['modern', 'console'] as const)('%s: rights that are taken away', (look) => {
-  const role = async (name: string) => {
-    server.tables.profiles[0].role = name;
-    await wait(61_000);
-  };
-  const openName = async () => {
-    act(() => choose({ kind: 'fleet', id: 'dawn' }, true));
-    await wait(500);
-    fireEvent.click(screen.getByRole('button', { name: /^Name: / }));
-    return screen.getByRole('textbox', { name: 'Name' });
-  };
-
-  it('keeps what was being typed with the other unsaved work, and says so', async () => {
-    await openMap(look);
-    const field = await openName();
-    fireEvent.change(field, { target: { value: 'Half a na' } });
-    server.tables.profiles[0].role = 'galaxy_user';
-    await wait(59_800);
-    // Read the message before it goes away by itself.
-    for (let i = 0; i < 8 && !useGalaxyUIStore.getState().toast; i++) await wait(500);
-    expect(useGalaxyUIStore.getState().toast?.message).toMatch(/no longer edit/);
-    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
-    expect(data().pendingChanges.map((c) => c.fields)).toEqual([['name']]);
-    await role('admin');
-    expect(fleet()?.name).toBe('Half a na');
-    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
-  });
-
-  it.each([
-    ['the map is taken away as well', () => void (server.tables.profiles[0].role = 'user')],
-    ['the session ends', () => void supabase.auth.signOut({ scope: 'local' })],
-  ])('keeps what was being typed when %s', async (_, leave) => {
-    await openMap(look);
-    const field = await openName();
-    fireEvent.change(field, { target: { value: 'Half a na' } });
-    leave();
-    await wait(61_000);
-    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
-    expect(data().pendingChanges.map((c) => c.fields)).toEqual([['name']]);
-  });
-
-  it('lets go of what was being typed when its owner chose to sign out', async () => {
-    await openMap(look);
-    const field = await openName();
-    fireEvent.change(field, { target: { value: 'Half a na' } });
-    act(() => {
-      forgetUnsavedWork();
-      void supabase.auth.signOut({ scope: 'local' });
-    });
-    await wait(1000);
-    expect(data().pendingChanges).toEqual([]);
-  });
-
-  it('shows the shared map until the rights come back, and then the unsaved work again', async () => {
-    await openMap(look);
-    act(() => {
-      void data().removeCustomFleet('dawn');
-      data().updateFleetStats('dusk', { name: 'Mine' });
-      void data().addCustomFleet({ ...fleet('dusk')!, id: 'fresh', name: 'Fresh' });
-    });
-    const names = () => data().fleets.map((f) => f.name);
-    expect(names()).toEqual(['Mine', 'Fresh']);
-    await role('galaxy_user');
-    expect(names().sort()).toEqual(['Dawn', 'Dusk']);
-    server.edit('custom_fleets', 'dawn', { name: 'Theirs' });
-    await wait(500);
-    expect(names().sort()).toEqual(['Dusk', 'Theirs']);
-    expect(data().pendingChanges).toHaveLength(3);
-    await role('admin');
-    expect(names()).toEqual(['Mine', 'Fresh']);
-    expect(data().conflicts).toMatchObject([{ id: 'dawn', deleted: false }]);
-  });
-
-  it('does not hand it to whoever signs in next', async () => {
-    await openMap(look);
-    const field = await openName();
-    fireEvent.change(field, { target: { value: 'Half a na' } });
-    server.tables.profiles[1].role = 'galaxy_user';
-    void supabase.auth.signInWithPassword({ email: 'ben@example.test', password: 'x' });
-    await wait(2000);
-    expect(mayEdit()).toBe(false);
-    expect(data().pendingChanges).toEqual([]);
-    expect(fleet()?.name).toBe('Dawn');
-  });
-
-  it.each([
-    ['a change', () => data().updateFleetStats('dawn', { commander: 'Mine' })],
-    ['a deletion', () => void data().removeCustomFleet('dawn')],
-    [
-      'something new',
-      () => void data().addCustomFleet({ ...fleet()!, id: 'fresh', name: 'Fresh' }),
-    ],
-  ])('says so when %s is refused', async (_, change) => {
-    for (const name of ['galaxy_user', 'user']) {
-      server.tables.profiles[0].role = 'admin';
-      await openMap(look);
-      act(change);
+describe.each(['classic', 'modern', 'console'] as const)(
+  '%s: rights that are taken away',
+  (look) => {
+    const role = async (name: string) => {
       server.tables.profiles[0].role = name;
-      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await wait(61_000);
+    };
+    const openName = async () => {
+      act(() => choose({ kind: 'fleet', id: 'dawn' }, true));
+      await wait(500);
+      fireEvent.click(screen.getByRole('button', { name: /^Name: / }));
+      return screen.getByRole('textbox', { name: 'Name' });
+    };
+
+    it('keeps what was being typed with the other unsaved work, and says so', async () => {
+      await openMap(look);
+      const field = await openName();
+      fireEvent.change(field, { target: { value: 'Half a na' } });
+      server.tables.profiles[0].role = 'galaxy_user';
+      await wait(59_800);
+      // Read the message before it goes away by itself.
+      for (let i = 0; i < 8 && !useGalaxyUIStore.getState().toast; i++) await wait(500);
+      expect(useGalaxyUIStore.getState().toast?.message).toMatch(/no longer edit/);
+      expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
+      expect(data().pendingChanges.map((c) => c.fields)).toEqual([['name']]);
+      await role('admin');
+      expect(fleet()?.name).toBe('Half a na');
+      expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+    });
+
+    it.each([
+      ['the map is taken away as well', () => void (server.tables.profiles[0].role = 'user')],
+      ['the session ends', () => void supabase.auth.signOut({ scope: 'local' })],
+    ])('keeps what was being typed when %s', async (_, leave) => {
+      await openMap(look);
+      const field = await openName();
+      fireEvent.change(field, { target: { value: 'Half a na' } });
+      leave();
+      await wait(61_000);
+      expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
+      expect(data().pendingChanges.map((c) => c.fields)).toEqual([['name']]);
+    });
+
+    it('lets go of what was being typed when its owner chose to sign out', async () => {
+      await openMap(look);
+      const field = await openName();
+      fireEvent.change(field, { target: { value: 'Half a na' } });
+      act(() => {
+        forgetUnsavedWork();
+        void supabase.auth.signOut({ scope: 'local' });
+      });
       await wait(1000);
-      expect(page()).toMatch(/no longer change the map/i);
-      expect(page()).not.toMatch(/Someone else|Check your connection/);
-      expect(data().pendingChanges).toHaveLength(1);
-      expect(fleet('dusk')).toBeDefined();
-      cleanup();
-      data().forgetChanges();
-    }
-  });
-});
+      expect(data().pendingChanges).toEqual([]);
+    });
+
+    it('shows the shared map until the rights come back, and then the unsaved work again', async () => {
+      await openMap(look);
+      act(() => {
+        void data().removeCustomFleet('dawn');
+        data().updateFleetStats('dusk', { name: 'Mine' });
+        void data().addCustomFleet({ ...fleet('dusk')!, id: 'fresh', name: 'Fresh' });
+      });
+      const names = () => data().fleets.map((f) => f.name);
+      expect(names()).toEqual(['Mine', 'Fresh']);
+      await role('galaxy_user');
+      expect(names().sort()).toEqual(['Dawn', 'Dusk']);
+      server.edit('custom_fleets', 'dawn', { name: 'Theirs' });
+      await wait(500);
+      expect(names().sort()).toEqual(['Dusk', 'Theirs']);
+      expect(data().pendingChanges).toHaveLength(3);
+      await role('admin');
+      expect(names()).toEqual(['Mine', 'Fresh']);
+      expect(data().conflicts).toMatchObject([{ id: 'dawn', deleted: false }]);
+    });
+
+    it('does not hand it to whoever signs in next', async () => {
+      await openMap(look);
+      const field = await openName();
+      fireEvent.change(field, { target: { value: 'Half a na' } });
+      server.tables.profiles[1].role = 'galaxy_user';
+      void supabase.auth.signInWithPassword({ email: 'ben@example.test', password: 'x' });
+      await wait(2000);
+      expect(mayEdit()).toBe(false);
+      expect(data().pendingChanges).toEqual([]);
+      expect(fleet()?.name).toBe('Dawn');
+    });
+
+    it.each([
+      ['a change', () => data().updateFleetStats('dawn', { commander: 'Mine' })],
+      ['a deletion', () => void data().removeCustomFleet('dawn')],
+      [
+        'something new',
+        () => void data().addCustomFleet({ ...fleet()!, id: 'fresh', name: 'Fresh' }),
+      ],
+    ])('says so when %s is refused', async (_, change) => {
+      for (const name of ['galaxy_user', 'user']) {
+        server.tables.profiles[0].role = 'admin';
+        await openMap(look);
+        act(change);
+        server.tables.profiles[0].role = name;
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await wait(1000);
+        expect(page()).toMatch(/no longer change the map/i);
+        expect(page()).not.toMatch(/Someone else|Check your connection/);
+        expect(data().pendingChanges).toHaveLength(1);
+        expect(fleet('dusk')).toBeDefined();
+        cleanup();
+        data().forgetChanges();
+      }
+    });
+  },
+);
 
 /**
  * Holds on to the next change to the map. `arrive` lets the server store it, `answer` tells this tab
@@ -1128,7 +1136,7 @@ describe('while something is being saved', () => {
     expect(page()).not.toMatch(/You can change it again/);
   });
 
-  describe.each(['modern', 'console'] as const)('%s', (look) => {
+  describe.each(['classic', 'modern', 'console'] as const)('%s', (look) => {
     it('keeps what is being typed, and hands it over when that is done', async () => {
       await openMap(look);
       act(COMMANDER);
@@ -1310,7 +1318,9 @@ const PLACES: Array<[RegExp, page: string, part?: string]> = [
 const reveal = (label: string) => {
   const [, tab, part] = PLACES.find(([name]) => name.test(label)) ?? [];
   if (!tab) return;
-  fireEvent.click(screen.getByRole('tab', { name: tab }));
+  // Classic has no pages to turn to.
+  const page = screen.queryByRole('tab', { name: tab });
+  if (page) fireEvent.click(page);
   const closed = part
     ? screen.queryByRole('button', { name: `Edit ${part}` })
     : screen.queryByRole('button', { name: new RegExp(`^${label}: `) });
@@ -1341,27 +1351,30 @@ describe('several things typed into one item while it is being saved', () => {
     reveal('Ships in total');
   };
 
-  it.each(['console', 'modern'] as const)('keeps every number of ships (%s)', async (look) => {
-    await openShips(look, [ship('Valor', 10), ship('Swift', 2), ship('Nova', 5)]);
-    commander();
-    const held = holdSave();
-    await save();
-    type('Valor count', '13');
-    type('Swift count', '7');
-    // Whoever thinks again means the last one.
-    type('Swift count', '8');
-    held.answer();
-    await wait(500);
-    expect(data().conflicts).toEqual([]);
-    expect(numbers(fleet()?.composition)).toEqual([13, 8, 5]);
-    // Each is a step of its own to take back.
-    act(undo);
-    expect(numbers(fleet()?.composition)).toEqual([13, 2, 5]);
-    type('Swift count', '8');
-    await save(500);
-    expect(data().pendingChanges).toEqual([]);
-    expect(numbers(row()?.composition)).toEqual([13, 8, 5]);
-  });
+  it.each(['console', 'modern', 'classic'] as const)(
+    'keeps every number of ships (%s)',
+    async (look) => {
+      await openShips(look, [ship('Valor', 10), ship('Swift', 2), ship('Nova', 5)]);
+      commander();
+      const held = holdSave();
+      await save();
+      type('Valor count', '13');
+      type('Swift count', '7');
+      // Whoever thinks again means the last one.
+      type('Swift count', '8');
+      held.answer();
+      await wait(500);
+      expect(data().conflicts).toEqual([]);
+      expect(numbers(fleet()?.composition)).toEqual([13, 8, 5]);
+      // Each is a step of its own to take back.
+      act(undo);
+      expect(numbers(fleet()?.composition)).toEqual([13, 2, 5]);
+      type('Swift count', '8');
+      await save(500);
+      expect(data().pendingChanges).toEqual([]);
+      expect(numbers(row()?.composition)).toEqual([13, 8, 5]);
+    },
+  );
 
   it('keeps them next to what someone else changed, and tells two of the same ship apart', async () => {
     const twice = [

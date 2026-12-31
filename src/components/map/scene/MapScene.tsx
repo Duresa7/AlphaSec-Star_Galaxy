@@ -147,6 +147,8 @@ function Framing() {
 
 type Side = 'below' | 'above' | 'right' | 'left';
 const SIDES: Side[] = ['below', 'above', 'right', 'left'];
+/** Where names were on the map that Classic keeps. */
+const CLASSIC_SIDES: Side[] = ['above', 'below', 'right', 'left'];
 type Box = [x: number, y: number, w: number, h: number];
 
 /** Top-left corner of a label on one side of its marker. */
@@ -173,11 +175,14 @@ function namedAnyway(ordered: Marker[]) {
 function Projector({
   markers,
   plain,
+  sides,
   labels,
   reticle,
 }: {
   markers: Marker[];
   plain: boolean;
+  /** The best side for a name first. */
+  sides: Side[];
   labels: RefObject<Map<string, HTMLElement>>;
   reticle: RefObject<HTMLDivElement | null>;
 }) {
@@ -252,14 +257,14 @@ function Projector({
         // The side a name is already on is tried first and made a little easier to keep, so names
         // do not hop about. Next best is the side that hides the least of other markers.
         let choice: { box: Box; side: Side; hides: number } | null = null;
-        for (const side of was ? [was, ...SIDES.filter((x) => x !== was)] : SIDES) {
+        for (const side of was ? [was, ...sides.filter((x) => x !== was)] : sides) {
           const [x, y] = labelCorner(spot, lw, lh, side);
           const pad = was === side ? -2 : 3;
           const clash = taken.some(
             ([tx, ty, tw, th]) =>
               x < tx + tw + pad && x + lw + pad > tx && y < ty + th + pad && y + lh + pad > ty,
           );
-          if (clash && !(force && side === 'below')) continue;
+          if (clash && !(force && side === sides[0])) continue;
           const slack = was === side ? 5 : 0;
           let hides = 0;
           for (const [id, o] of screenSpots) {
@@ -380,6 +385,8 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
   const markers = useMarkers(charted);
   const resolved = useResolved();
   const closeUp = useCloseUp();
+  // Classic shows what is opened by itself, without a table under it.
+  const bare = look === 'classic';
   const plain = usePlainMarkers();
   const placement = useGalaxyUIStore((s) => s.placement);
   const covered = useGalaxyUIStore((s) => s.builder !== null) && isAdmin;
@@ -445,10 +452,12 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
     const p = press.current;
     if (!p) {
       if (e.pointerType === 'touch') return;
+      if (placing && mapHandlers.current.placing === 'drop') landing.point = ground(at.x, at.y);
       if (closeUp) {
         const key = closeUpTargets.at(at.x, at.y);
         closeUpTargets.point(key, 'view');
-        surface.current!.dataset.over = key ? 'marker' : '';
+        surface.current!.dataset.over =
+          key && !(bare && resolved?.kind !== 'system') ? 'marker' : '';
         return;
       }
       const over = placing ? null : markerAt(markers, at.x, at.y);
@@ -496,7 +505,9 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
     }
     if (p.button !== 0 || e.type === 'pointercancel') return;
     if (placing) {
-      if (mapHandlers.current.placing === 'pin') landing.point = ground(p.x, p.y);
+      const { placing: how, onDrop } = mapHandlers.current;
+      if (how !== 'middle') landing.point = ground(p.x, p.y);
+      if (how === 'drop') onDrop?.();
       return;
     }
     if (p.marker) return pick(p.marker);
@@ -544,7 +555,9 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
     if (e.key === '+' || e.key === '=') store.requestZoom(-1);
     else if (e.key === '-') store.requestZoom(1);
     else if (e.key === '0') store.requestCameraReset();
-    else if (e.key === 'Enter' && !placing) {
+    else if (e.key === 'Enter' && placing && mapHandlers.current.onDrop) {
+      mapHandlers.current.onDrop();
+    } else if (e.key === 'Enter' && !placing) {
       const nearest = closeUp ? null : nearestToMiddle(markers);
       if (nearest) pick(nearest);
     } else return;
@@ -604,7 +617,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
         {/* On once behind the loading screen, so that its first use does not hold up a flight. */}
         <PlanetEffects enabled={!charted || (closeUp && resolved?.kind !== 'fleet')} />
         {closeUp
-          ? resolved && <CloseUp resolved={resolved} />
+          ? resolved && <CloseUp resolved={resolved} bare={bare} />
           : markers.map((marker, i) => (
               <MapMarker key={marker.id} marker={marker} rank={i + 1} plain={plain} />
             ))}
@@ -621,7 +634,13 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
         {!closeUp && <Landing plain={plain} />}
         <CameraController />
         <Framing />
-        <Projector markers={markers} plain={plain} labels={labels} reticle={reticle} />
+        <Projector
+          markers={markers}
+          plain={plain}
+          sides={look === 'classic' ? CLASSIC_SIDES : SIDES}
+          labels={labels}
+          reticle={reticle}
+        />
       </Canvas>
       <div className="map-overlay" aria-hidden="true">
         <div ref={reticle} className="map-reticle">
@@ -640,7 +659,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
               className="map-label"
               data-map-label
               data-kind={m.kind}
-              style={{ fontSize }}
+              style={{ fontSize, ['--tone' as string]: m.color }}
             >
               {m.name}
               {m.detail && (

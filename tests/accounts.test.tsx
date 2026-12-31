@@ -87,6 +87,7 @@ import { useGalaxyUIStore } from '../src/store/galaxyUIStore';
 
 // Loaded once up front, so that no test waits for a download.
 import '../src/components/map/builders/Builder';
+import '../src/components/map/classic/Classic';
 import '../src/components/map/console/Console';
 import '../src/components/map/modern/Modern';
 
@@ -338,98 +339,98 @@ describe('unsaved work and who it belongs to', () => {
   });
 });
 
-describe.each(['modern', 'console'] as const)('%s, for someone who may not edit', (look) => {
-  const editing = () =>
-    [
-      ...screen.queryAllByRole('dialog'),
-      ...screen.queryAllByRole('textbox').filter((e) => !e.closest('[cmdk-root], [role=search]')),
-      ...screen.queryAllByRole('button', {
-        name: /^(Add a planet or fleet|Create here|Set it down here|Move here|Move|Delete|Undo|Save|Share it|Add faction|New faction|Build|Throw away|Start over|Manage.*)$/,
-      }),
-    ].map((e) => e.getAttribute('aria-label') ?? e.textContent);
+describe.each(['classic', 'modern', 'console'] as const)(
+  '%s, for someone who may not edit',
+  (look) => {
+    const editing = () =>
+      [
+        ...screen.queryAllByRole('dialog'),
+        ...screen.queryAllByRole('textbox').filter((e) => !e.closest('[cmdk-root], [role=search]')),
+        ...screen.queryAllByRole('button', {
+          name: /^(Add a planet or fleet|Create Planet|Create Fleet|Create here|Set it down here|Move here|Move|Delete|Undo|Save|Share it|Add faction|New faction|Build|Throw away|Start over|Manage.*)$/,
+        }),
+      ].map((e) => e.getAttribute('aria-label') ?? e.textContent);
 
-  it('never lends out the rights of whoever was there before', async () => {
-    await openMap(look);
-    let arrive = () => {};
-    db.profile = new Promise((resolve) => (arrive = resolve));
-    await tell('SIGNED_IN', 'vic');
-    expect(editing()).toEqual([]);
-    arrive();
-    await settle(60);
-    expect(document.querySelector('.map-look')).not.toBeNull();
-    expect(editing()).toEqual([]);
-  });
+    it('never lends out the rights of whoever was there before', async () => {
+      await openMap(look);
+      let arrive = () => {};
+      db.profile = new Promise((resolve) => (arrive = resolve));
+      await tell('SIGNED_IN', 'vic');
+      expect(editing()).toEqual([]);
+      arrive();
+      await settle(60);
+      expect(document.querySelector('.map-look')).not.toBeNull();
+      expect(editing()).toEqual([]);
+    });
 
-  it.each([
-    ['an open builder', () => leaveWork()],
-    [
-      'something being placed',
-      () =>
-        act(() => startPlacing({ kind: 'planet', draft: { ...newPlanetDraft(), name: 'Mid' } })),
-    ],
-    [
-      'an open question',
-      () =>
-        act(() =>
-          ui().setQuestion({ title: 'Sure?', body: '', confirm: 'Delete', onConfirm: vi.fn() }),
-        ),
-    ],
-    [
-      'an undo in a message',
-      () => {
-        act(() => {
-          void data().removeCustomFleet('f1');
-          ui().notify('Dawn deleted', { kind: 'fleet', id: 'f1' });
-        });
-        expect(document.querySelector('.p-toast')?.textContent).toContain('Undo');
-      },
-    ],
-    [
-      'details open for editing',
-      async () => {
-        act(() => choose({ kind: 'fleet', id: 'f1' }, true));
-        await settle(300);
-        fireEvent.click(screen.getByRole('button', { name: /^Name: / }));
-        expect(screen.getAllByRole('textbox').length).toBeGreaterThan(0);
-      },
-    ],
-  ])('puts away %s when the role is lost', async (_, begin) => {
-    await openMap(look);
-    await begin();
-    await settle();
-    await becomes('ada', 'galaxy_user');
-    await settle(300);
-    expect(document.querySelector('.map-look')).not.toBeNull();
-    expect(editing()).toEqual([]);
-    expect(screen.queryByRole('switch', { name: 'Edit' })).toBeNull();
-    // The keyboard still works for looking around, and undoes nothing.
-    const changes = data().pendingChanges.length;
-    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
-    expect(data().pendingChanges).toHaveLength(changes);
-    fireEvent.keyDown(document.body, { key: 'h' });
-    expect(ui().uiHidden).toBe(true);
-  });
+    it.each([
+      ['an open builder', () => leaveWork()],
+      [
+        'something being placed',
+        () =>
+          act(() => startPlacing({ kind: 'planet', draft: { ...newPlanetDraft(), name: 'Mid' } })),
+      ],
+      [
+        'an open question',
+        () =>
+          act(() =>
+            ui().setQuestion({ title: 'Sure?', body: '', confirm: 'Delete', onConfirm: vi.fn() }),
+          ),
+      ],
+      [
+        'an undo in a message',
+        () => {
+          act(() => {
+            void data().removeCustomFleet('f1');
+            ui().notify('Dawn deleted', { kind: 'fleet', id: 'f1' });
+          });
+          expect(document.querySelector('.p-toast')?.textContent).toContain('Undo');
+        },
+      ],
+      [
+        'details open for editing',
+        async () => {
+          act(() => choose({ kind: 'fleet', id: 'f1' }, true));
+          await settle(300);
+          fireEvent.click(screen.getByRole('button', { name: /^Name: / }));
+          expect(screen.getAllByRole('textbox').length).toBeGreaterThan(0);
+        },
+      ],
+    ])('puts away %s when the role is lost', async (_, begin) => {
+      await openMap(look);
+      await begin();
+      await settle();
+      await becomes('ada', 'galaxy_user');
+      await settle(300);
+      expect(document.querySelector('.map-look')).not.toBeNull();
+      expect(editing()).toEqual([]);
+      expect(screen.queryByRole('switch', { name: 'Edit' })).toBeNull();
+      // The keyboard still works for looking around, and undoes nothing.
+      const changes = data().pendingChanges.length;
+      fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+      expect(data().pendingChanges).toHaveLength(changes);
+      fireEvent.keyDown(document.body, { key: 'h' });
+      expect(ui().uiHidden).toBe(true);
+    });
 
-  it('brings the work back when the role returns, and mentions it only to an editor', async () => {
-    await openMap(look);
-    leaveWork();
-    await becomes('ada', 'galaxy_user');
-    expect(ui().toast?.message).toMatch(/no longer edit/);
-    await becomes('ada', 'admin');
-    expect(ui().toast).toBeNull();
-    await becomes('ada', 'galaxy_user');
-    act(() => ui().dismissToast());
-    await settle(300);
-    if (look === 'console') {
-      fireEvent.click(screen.getByRole('button', { name: 'Display' }));
-    } else {
-      fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
-    }
-    fireEvent.click(
-      screen.getByRole('button', { name: look === 'console' ? /^Modern/ : /^Console/ }),
-    );
-    expect(ui().toast).toBeNull();
-    await becomes('ada', 'admin');
-    expect(work()).toEqual(EVERYTHING);
-  });
-});
+    it('brings the work back when the role returns, and mentions it only to an editor', async () => {
+      await openMap(look);
+      leaveWork();
+      await becomes('ada', 'galaxy_user');
+      expect(ui().toast?.message).toMatch(/no longer edit/);
+      await becomes('ada', 'admin');
+      expect(ui().toast).toBeNull();
+      await becomes('ada', 'galaxy_user');
+      act(() => ui().dismissToast());
+      await settle(300);
+      const under = { classic: 'Try our new look', modern: 'Menu', console: 'Display' }[look];
+      fireEvent.click(screen.getByRole('button', { name: under }));
+      fireEvent.click(
+        screen.getByRole('button', { name: look === 'console' ? /^Modern/ : /^Console/ }),
+      );
+      expect(ui().toast).toBeNull();
+      await becomes('ada', 'admin');
+      expect(work()).toEqual(EVERYTHING);
+    });
+  },
+);

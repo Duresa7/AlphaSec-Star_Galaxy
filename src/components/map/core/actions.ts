@@ -23,11 +23,19 @@ import { handOverLater, whyLocked, type Target } from '@/store/mapLocks';
 import { addCatalogShip, fitting, shipTotal, shipTotalAfter } from '@/utils/fleetComposition';
 import { getSolePlanet } from '@/utils/places';
 import { landing, middleSpot } from '../scene/mapView';
-import { choose, clearSelection, isCustom, markerIdOf, type Resolved } from './selection';
+import { knowsNewLooks, knowsWayBack, LOOKS_ARE_UNDER } from './look';
+import {
+  backToMap,
+  choose,
+  clearSelection,
+  isCustom,
+  markerIdOf,
+  type Resolved,
+} from './selection';
 import { count, listOf } from './text';
 
 /*
- * Everything someone can do on the map, once, for both looks. Changes to planets, fleets and the
+ * Everything someone can do on the map, once, for all looks. Changes to planets, fleets and the
  * year are kept by the data store until Save. Factions are the exception: they are shared at once.
  */
 
@@ -132,10 +140,11 @@ export function newThing(kind: NewKind): NewThing {
 
 const labelOf = ({ kind, draft }: NewThing) => draft.name.trim() || `Your ${kind}`;
 
+const keptNote = (thing: NewThing) =>
+  `${labelOf(thing)} is kept for when you add a ${thing.kind} again`;
+
 function mentionKept(thing: NewThing) {
-  if (isWorkedOn(thing)) {
-    ui().notify(`${labelOf(thing)} is kept for when you add a ${thing.kind} again`);
-  }
+  if (isWorkedOn(thing)) ui().notify(keptNote(thing));
 }
 
 /** Empties a draft, wherever it is being worked on. */
@@ -185,7 +194,9 @@ export function startPlacing(placement: Placement, spot: Spot | null = null) {
   // Whatever was being placed until now can be taken up again.
   const before = ui().placement;
   if (before && before.kind !== 'move') keep(before);
-  if (placement.kind !== 'move') clearSelection();
+  // Where it goes is chosen on the map, also for what is open up close.
+  if (placement.kind === 'move') backToMap();
+  else clearSelection();
   landing.point = spot;
   ui().setPlacement(placement);
   // By now a message that something is kept has done its work, and on a phone it covers the name.
@@ -618,14 +629,27 @@ export function undoDeletion(deletion: Deletion) {
   ui().dismissToast();
 }
 
-/** Changes the interface. An editor hears of half-made things that the other one does not show. */
+/**
+ * Changes the interface. An editor hears of half-made things that the next one does not show, and
+ * whoever leaves Classic for the first time hears where to find it again.
+ */
 export function switchLook(look: MapLook, isAdmin: boolean) {
-  const { setLook, placement, drafts } = ui();
+  const { setLook, look: before, placement, drafts, toast, notify, dismissToast } = ui();
   setLook(look);
-  if (placement || !isAdmin) return;
-  const kinds: NewKind[] = drafts.kind === 'planet' ? ['planet', 'fleet'] : ['fleet', 'planet'];
-  const kept = kinds.map(newThing).find(isWorkedOn);
-  if (kept) mentionKept(kept);
+  knowsNewLooks.set();
+  const notes: string[] = [];
+  if (!placement && isAdmin) {
+    const kinds: NewKind[] = drafts.kind === 'planet' ? ['planet', 'fleet'] : ['fleet', 'planet'];
+    const kept = kinds.map(newThing).find(isWorkedOn);
+    if (kept) notes.push(keptNote(kept));
+  }
+  if (before === 'classic' && look !== 'classic' && !knowsWayBack.get()) {
+    knowsWayBack.set();
+    notes.push(`To go back to the old look, open ${LOOKS_ARE_UNDER[look]} and pick Classic`);
+  }
+  if (notes.length) notify(notes.join('. '));
+  // Whoever is back needs no word on how to get back.
+  else if (look === 'classic' && !toast?.undo) dismissToast();
 }
 
 /** Another page takes over. What is half made waits here until the map is opened again. */

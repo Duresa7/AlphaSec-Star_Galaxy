@@ -8,7 +8,7 @@ import type { Fleet, StarSystem } from '@/types';
 import { escortModels } from '@/utils/fleetComposition';
 import { fleetSizes } from '@/utils/formation';
 import type { Resolved } from '../core/selection';
-import { FleetTable, PlanetTable, SystemTable } from '../upclose/Tables';
+import { FleetTable, PlanetSpot, PlanetTable, SystemTable } from '../upclose/Tables';
 import { Arriving, FacingAsBefore, MarkerStandIn } from './Arriving';
 import { fleetPicture, planetPicture } from './markerPictures';
 import { usePictureKept } from './usePictureKept';
@@ -73,7 +73,7 @@ function Sized({
 
 const radiusAmong = (planets: number) => 1 / Math.max(1, planets * 0.8);
 
-function SystemUpClose({ system }: { system: StarSystem }) {
+function SystemUpClose({ system, bare }: { system: StarSystem; bare: boolean }) {
   const middle = (system.planets.length - 1) / 2;
   const radius = radiusAmong(system.planets.length);
   const places = system.planets.map((_, i) => (i - middle) * radius * 2.9);
@@ -84,7 +84,7 @@ function SystemUpClose({ system }: { system: StarSystem }) {
           <PlanetUpClose planet={planet} radius={radius} />
         </group>
       ))}
-      <SystemTable system={system} radius={radius} places={places} />
+      <SystemTable system={system} radius={radius} places={places} bare={bare} />
     </group>
   );
 }
@@ -95,7 +95,7 @@ const SIGN_TURN = FLEET_TURN - ARRIVAL.azimuth;
 /** The share of the free area a lead ship is sized by. */
 const FLEET_SHARE = 0.5;
 
-function FleetUpClose({ fleet }: { fleet: Fleet }) {
+function FleetUpClose({ fleet, bare }: { fleet: Fleet; bare: boolean }) {
   const escorts = useMemo(
     () => escortModels(fleet.composition ?? [], fleet.modelType),
     [fleet.composition, fleet.modelType],
@@ -106,10 +106,10 @@ function FleetUpClose({ fleet }: { fleet: Fleet }) {
   const fitted = useRef({ key: '', scale: 1, position: new THREE.Vector3() });
   const size = (dt: number) => {
     const view = framedView();
-    const key = [lead, ...escorts, ...Object.values(view.sight), view.pixelsPerUnit].join();
+    const key = [lead, ...escorts, ...Object.values(view.sight), view.pixelsPerUnit, bare].join();
     if (fitted.current.key !== key) {
       const radius = radiusFilling(FLEET_SHARE, FLEET_DISTANCE);
-      fitted.current = { key, ...fitFleet({ lead, escorts, radius, ...view, table: true }) };
+      fitted.current = { key, ...fitFleet({ lead, escorts, radius, ...view, table: !bare }) };
     }
     fit(fitted.current.scale, fitted.current.position, dt);
     // A marker measures a ship by half its length.
@@ -127,7 +127,13 @@ function FleetUpClose({ fleet }: { fleet: Fleet }) {
               escorts={escorts}
               waiting={<MarkerStandIn picture={kept} reach={picture.reach / 2} />}
             />
-            <FleetTable faction={fleet.faction} lead={lead} escorts={escorts} spin={SIGN_TURN} />
+            <FleetTable
+              faction={fleet.faction}
+              lead={lead}
+              escorts={escorts}
+              spin={SIGN_TURN}
+              bare={bare}
+            />
           </group>
         </FacingAsBefore>
       </group>
@@ -135,8 +141,8 @@ function FleetUpClose({ fleet }: { fleet: Fleet }) {
   );
 }
 
-/** The planet, system or fleet the camera is at, full size. */
-export function CloseUp({ resolved }: { resolved: Resolved }) {
+/** The planet, system or fleet the camera is at, full size. `bare` leaves out the table under it. */
+export function CloseUp({ resolved, bare }: { resolved: Resolved; bare: boolean }) {
   const canvas = useThree((s) => s.gl.domElement);
   // From a system to its first planet the camera does not move, so the swap needs its own dissolve.
   const kind = useRef(resolved.kind);
@@ -148,14 +154,20 @@ export function CloseUp({ resolved }: { resolved: Resolved }) {
   if (resolved.kind === 'fleet') {
     return (
       <group position={resolved.fleet.position}>
-        <FleetUpClose fleet={resolved.fleet} />
+        <FleetUpClose fleet={resolved.fleet} bare={bare} />
       </group>
     );
   }
-  return <PlaceUpClose resolved={resolved} />;
+  return <PlaceUpClose resolved={resolved} bare={bare} />;
 }
 
-function PlaceUpClose({ resolved }: { resolved: Exclude<Resolved, { kind: 'fleet' }> }) {
+function PlaceUpClose({
+  resolved,
+  bare,
+}: {
+  resolved: Exclude<Resolved, { kind: 'fleet' }>;
+  bare: boolean;
+}) {
   const { system } = resolved;
   usePictureKept(system.planets[0] ? planetPicture(system.planets[0]) : null);
   return (
@@ -167,16 +179,20 @@ function PlaceUpClose({ resolved }: { resolved: Exclude<Resolved, { kind: 'fleet
         distance={ARRIVAL.system}
       >
         {resolved.kind === 'planet' ? (
-          <group position-y={RAISED}>
+          <group position-y={bare ? 0 : RAISED}>
             <FacingAsBefore pose="planet">
               <PlanetUpClose planet={resolved.planet} radius={1} />
             </FacingAsBefore>
             <group rotation={[0, ARRIVAL.azimuth, 0]}>
-              <PlanetTable planet={resolved.planet} />
+              {bare ? (
+                <PlanetSpot id={resolved.planet.id} />
+              ) : (
+                <PlanetTable planet={resolved.planet} />
+              )}
             </group>
           </group>
         ) : (
-          <SystemUpClose system={system} />
+          <SystemUpClose system={system} bare={bare} />
         )}
       </Sized>
     </group>

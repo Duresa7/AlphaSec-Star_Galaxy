@@ -11,6 +11,7 @@ vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ session: null, profile: null, signOut: vi.fn() }),
 }));
 
+import Classic from '../src/components/map/classic/Classic';
 import Console from '../src/components/map/console/Console';
 import { finishBuilder, outfitFleet, remove, setControl } from '../src/components/map/core/actions';
 import { choose, resolveSelection } from '../src/components/map/core/selection';
@@ -52,7 +53,7 @@ const fleet: Fleet = {
 };
 
 const data = () => useGalaxyDataStore.getState();
-const looks = { Modern, Console };
+const looks = { Classic, Modern, Console };
 
 beforeAll(() => {
   vi.stubGlobal(
@@ -85,7 +86,7 @@ function show(Look: typeof Modern) {
 }
 
 describe.each(Object.entries(looks))('%s', (_, Look) => {
-  it('shows the same place, selection and unsaved changes as the other look', () => {
+  it('shows the same place, selection and unsaved changes as the other looks', () => {
     choose({ kind: 'system', id: 'custom-1' }, true);
     show(Look);
     expect(screen.getAllByText('Vhal').length).toBeGreaterThan(0);

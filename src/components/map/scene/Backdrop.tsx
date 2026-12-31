@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { SpiralGalaxy } from '@/components/three/SpiralGalaxy';
 import { Starfield } from '@/components/three/Starfield';
 import { ProceduralSkybox } from '@/components/three/ProceduralSkybox';
+import { ClassicGrid } from './ClassicGrid';
 import { SUN_POSITION } from '@/config/lightingConfig';
 import type { MapLook } from '@/types';
 
@@ -16,6 +17,17 @@ interface SceneTheme {
 }
 
 const THEMES: Record<MapLook, SceneTheme> = {
+  classic: {
+    background: '#030308',
+    galaxy: {
+      core: '#dceefc',
+      inner: '#7fb6cf',
+      mid: '#2d5f7a',
+      outer: '#0c1e2e',
+      brightness: 0.85,
+    },
+    grid: null,
+  },
   modern: {
     background: '#030308',
     galaxy: {
@@ -108,6 +120,7 @@ export function Backdrop({ look, closeUp }: { look: MapLook; closeUp: boolean })
         />
       </group>
       {theme.grid && !closeUp && <Grid color={theme.grid} />}
+      {look === 'classic' && !closeUp && <ClassicGrid />}
     </>
   );
 }

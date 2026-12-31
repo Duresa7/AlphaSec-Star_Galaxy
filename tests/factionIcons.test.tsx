@@ -24,6 +24,7 @@ vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ session: null, profile: null, signOut: vi.fn() }),
 }));
 
+import Classic from '../src/components/map/classic/Classic';
 import Console from '../src/components/map/console/Console';
 import { choose } from '../src/components/map/core/selection';
 import Modern from '../src/components/map/modern/Modern';
@@ -59,7 +60,7 @@ function withoutIcons() {
 }
 
 function Page({ look }: { look: MapLook }) {
-  const Look = look === 'modern' ? Modern : Console;
+  const Look = { classic: Classic, modern: Modern, console: Console }[look];
   return (
     <MemoryRouter>
       <div className="map-root">
@@ -75,8 +76,8 @@ const show = (look: MapLook) => {
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const manage = (look: MapLook) => {
   show(look);
-  press(look === 'modern' ? 'Filters' : 'Factions');
-  press(/^Manage( factions)?$/);
+  press({ classic: 'Map Controls', modern: 'Filters', console: 'Factions' }[look]);
+  press(/^Manage( factions)?$/i);
 };
 const nameField = () => screen.getByRole<HTMLInputElement>('textbox', { name: /^Name/ });
 const search = () => screen.getByRole('searchbox', { name: 'Search icons' });
@@ -265,7 +266,7 @@ describe('which icon a faction has', () => {
   });
 });
 
-describe.each(['modern', 'console'] as const)('choosing an icon in %s', (look) => {
+describe.each(['classic', 'modern', 'console'] as const)('choosing an icon in %s', (look) => {
   it('changes a built-in faction and sends only the icon', async () => {
     manage(look);
     press('Edit Hutt Cartel');
@@ -294,7 +295,7 @@ describe.each(['modern', 'console'] as const)('choosing an icon in %s', (look) =
 
   it('gives a new faction what suits its name, unless someone chooses', async () => {
     manage(look);
-    press('New faction');
+    press(/^(New|Create) faction$/i);
     fireEvent.change(nameField(), { target: { value: 'Void Pirates' } });
     expect(screen.getByRole('group', { name: 'Icon' }).textContent).toContain(
       'Pirates, suggested for this name',
@@ -302,7 +303,7 @@ describe.each(['modern', 'console'] as const)('choosing an icon in %s', (look) =
     await share('Add faction');
     expect(writes()[0].body).toMatchObject({ label: 'Void Pirates', icon: 'pirates' });
 
-    press('New faction');
+    press(/^(New|Create) faction$/i);
     fireEvent.change(nameField(), { target: { value: 'Moon Pirates' } });
     press('Change icon');
     pick('Witches');
@@ -370,7 +371,7 @@ describe.each(['modern', 'console'] as const)('choosing an icon in %s', (look) =
     withoutIcons();
     // Nothing has been loaded since, so the refusal comes as a surprise.
     manage(look);
-    press('New faction');
+    press(/^(New|Create) faction$/i);
     fireEvent.change(nameField(), { target: { value: 'Void Pirates' } });
     await share('Add faction');
     const [added] = server.tables.custom_factions.filter((f) => f.label === 'Void Pirates');
