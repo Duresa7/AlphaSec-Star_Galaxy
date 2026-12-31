@@ -47,6 +47,9 @@ const options = {
   onDelete: vi.fn(),
 };
 
+/** The kind and IDs of each read, whatever else it is told. */
+const rowsAskedFor = () => vi.mocked(loadMapRows).mock.calls.map(([kind, ids]) => [kind, ids]);
+
 beforeEach(async () => {
   vi.clearAllMocks();
   data().forgetChanges();
@@ -89,7 +92,7 @@ it('ignores equivalent timestamps and deleted versions but fetches a newer micro
     { ...system, id: 'gone', stored: { updatedAt: next, planets: [] } },
   ]);
   await catchUpWith('system', options);
-  expect(loadMapRows).toHaveBeenCalledExactlyOnceWith('system', ['gone']);
+  expect(rowsAskedFor()).toEqual([['system', ['gone']]]);
   expect(data().holdsVersion('system', 'gone', next)).toBe(true);
 });
 
@@ -112,7 +115,7 @@ it('uses live changes during both reads and deletes only rows still at their ori
     ]),
   );
   await Promise.resolve();
-  expect(loadMapRows).toHaveBeenCalledExactlyOnceWith('fleet', ['late', 'deleted']);
+  expect(rowsAskedFor()).toEqual([['fleet', ['late', 'deleted']]]);
   data().applyRemoteFleetUpsert(fleet('late', latest));
   data().applyRemoteFleetUpsert(fleet('recreated', latest));
   data().applyRemoteFleetDelete('deleted', true);
@@ -131,7 +134,7 @@ it('checks the received version again when a requested row is missing', async ()
     .mockResolvedValueOnce([])
     .mockResolvedValueOnce([fleet('behind', next)]);
   await expect(catchUpWith('fleet', options)).rejects.toThrow('Not every fleet');
-  expect(loadMapRows).toHaveBeenCalledExactlyOnceWith('fleet', ['behind']);
+  expect(rowsAskedFor()).toEqual([['fleet', ['behind']]]);
   await catchUpWith('fleet', options);
   expect(data().holdsVersion('fleet', 'behind', next)).toBe(true);
 });
