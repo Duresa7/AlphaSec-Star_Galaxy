@@ -10,8 +10,6 @@ export interface ShipCatalogEntry {
   model: { light: string; full: string };
   /** The light version, photographed for lists. */
   still: string;
-  /** Seen from above, for the map. Taken by `scripts/ships/markers.mjs`. */
-  marker: string;
 }
 
 /**
@@ -21,10 +19,9 @@ export interface ShipCatalogEntry {
  * and tells browsers to keep it for a year.
  */
 const FILES = '/models/fleet/v1';
-const files = (name: string): Pick<ShipCatalogEntry, 'model' | 'still' | 'marker'> => ({
+const files = (name: string): Pick<ShipCatalogEntry, 'model' | 'still'> => ({
   model: { light: `${FILES}/light/${name}.glb`, full: `${FILES}/full/${name}.glb` },
   still: `${FILES}/stills/${name}.webp`,
-  marker: `${FILES}/markers/${name}.webp`,
 });
 
 export const shipCatalog: ShipCatalogEntry[] = [

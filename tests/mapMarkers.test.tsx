@@ -109,7 +109,8 @@ describe('what a marker shows close by', () => {
       expect(picture.from).toBe('file');
       expect(existsSync(`public${picture.key}`), picture.key).toBe(true);
     }
-    for (const { modelType, marker } of shipCatalog) {
+    for (const { modelType, still } of shipCatalog) {
+      const marker = still.replace('stills', 'markers');
       const picture = fleetPicture({ modelType, composition: [ship('Cruiser', 3, modelType)] });
       expect(picture).toMatchObject({ from: 'file', url: marker });
       expect(existsSync(`public${marker}`), marker).toBe(true);

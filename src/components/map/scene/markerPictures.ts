@@ -1,5 +1,5 @@
 import { planetSurface } from '@/config/planetPresets';
-import { shipOfModel } from '@/data/shipCatalog';
+import { shipOfModel, type ShipCatalogEntry } from '@/data/shipCatalog';
 import type { Fleet, Planet, PlanetAppearance } from '@/types';
 import { getPlanetModelPath, hasPlanetModel, planetIdsWithModel } from '@/utils/planetModels';
 
@@ -34,6 +34,9 @@ const planetFile = (planetId: string) =>
     .replace('/planets/', '/planets/markers/v1/')
     .replace('.glb', '.webp');
 
+/** Seen from above. The pictures for lists, from the side, are in the folder next to it. */
+export const shipFile = (ship: ShipCatalogEntry) => ship.still.replace('/stills/', '/markers/');
+
 /** What `scripts/ships/markers.mjs` takes pictures of, besides the ships. */
 export const picturedPlanets = planetIdsWithModel.map((id) => ({ id, picture: planetFile(id) }));
 
@@ -62,7 +65,7 @@ export function fleetPicture({
 }: Pick<Fleet, 'composition' | 'modelType'>): MarkerPicture {
   const { reach } = MARKER_VIEW.ship;
   const modelled = !composition.length || composition.some((entry) => entry.modelType);
-  if (modelled) return file(shipOfModel(modelType).marker, reach);
+  if (modelled) return file(shipFile(shipOfModel(modelType)), reach);
   const most = composition.reduce((a, b) => ((b.quantity || 0) > (a.quantity || 0) ? b : a));
   return { from: 'sign', key: `sign ${most.shipClass}`, shipClass: most.shipClass, reach };
 }

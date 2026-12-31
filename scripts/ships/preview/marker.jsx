@@ -8,7 +8,11 @@ import { shipCatalog } from '/src/data/shipCatalog.ts';
 import { LiveShip } from '/src/components/three/liveShip/LiveShip.tsx';
 import { PlanetUpClose } from '/src/components/three/models.tsx';
 import { Lights } from '/src/components/map/scene/Backdrop.tsx';
-import { MARKER_VIEW, picturedPlanets } from '/src/components/map/scene/markerPictures.ts';
+import {
+  MARKER_VIEW,
+  picturedPlanets,
+  shipFile,
+} from '/src/components/map/scene/markerPictures.ts';
 
 const root = createRoot(globalThis.document.getElementById('root'));
 
@@ -33,7 +37,7 @@ function Shutter({ taken }) {
 const subjects = {
   ...Object.fromEntries(
     shipCatalog.map((ship) => [
-      ship.marker,
+      shipFile(ship),
       {
         view: MARKER_VIEW.ship,
         toneMapping: THREE.ACESFilmicToneMapping,
