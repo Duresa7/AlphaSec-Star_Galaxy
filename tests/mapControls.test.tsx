@@ -261,6 +261,21 @@ describe('Modern', () => {
     expect(title.hasAttribute('data-open')).toBe(false);
   });
 
+  it('leads back to the galaxy from up close, and only from there to the site', () => {
+    const [world] = data().systems;
+    render(page(Modern));
+    for (const place of [DAWN, { kind: 'system', id: world.id } as const]) {
+      act(() => choose(place, true));
+      expect(screen.queryByRole('link', { name: 'Main site' })).toBeNull();
+      fireEvent.click(button('Galaxy map'));
+      expect(isCloseUp()).toBe(false);
+      expect(screen.queryByRole('button', { name: 'Galaxy map' })).toBeNull();
+      // The second click of a double click lands on the link that took its place.
+      const link = screen.getByRole('link', { name: 'Main site' });
+      expect(fireEvent.click(link, { detail: 2 })).toBe(false);
+    }
+  });
+
   it('keeps adding and zooming apart', () => {
     render(page(Modern));
     const zoom = within(screen.getByRole('group', { name: 'Zoom' }));

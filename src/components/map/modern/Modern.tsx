@@ -320,10 +320,15 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
   }
   return (
     <>
-      <Link to="/" className="mod-back">
-        <ArrowLeft aria-hidden="true" />
-        Main site
-      </Link>
+      {closeUp && load === 'ready' ? (
+        <BackToGalaxy onBack={goBack} />
+      ) : (
+        // It takes the place of the way back to the galaxy, so a double click there stops here.
+        <Link to="/" className="mod-back" onClick={(e) => e.detail > 1 && e.preventDefault()}>
+          <ArrowLeft aria-hidden="true" />
+          Main site
+        </Link>
+      )}
       <MapTitle shown={!closeUp} />
       <ArrivalTitle resolved={resolved} />
       {closeUp && resolved && load === 'ready' && <UpClose resolved={resolved} />}
@@ -422,6 +427,24 @@ export default function Modern({ load, onRetry, tour, onTour }: LookProps) {
       )}
       {tour && load === 'ready' && <Tour steps={TOUR} onClose={() => onTour(false)} />}
     </>
+  );
+}
+
+function BackToGalaxy({ onBack }: { onBack: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  // Whoever goes back with the keyboard goes on from the map.
+  useLayoutEffect(() => {
+    const own = button.current;
+    return () => {
+      if (own !== document.activeElement) return;
+      document.querySelector<HTMLElement>('.map-surface')?.focus({ preventScroll: true });
+    };
+  }, []);
+  return (
+    <button ref={button} type="button" className="mod-back" onClick={onBack}>
+      <ArrowLeft aria-hidden="true" />
+      Galaxy map
+    </button>
   );
 }
 
