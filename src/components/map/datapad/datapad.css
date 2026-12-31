@@ -1,4 +1,7 @@
-/* One screen in a case that shows who made it. The builders are set in the same case. */
+/*
+ * One screen in a case that shows who made it, by what it is made of and which corners are cut off.
+ * The builders are set in the same case.
+ */
 
 [data-make] {
   /* A field unit with no side: what the unknown and the unaligned carry. */
@@ -6,38 +9,44 @@
   --case-edge: rgba(255, 255, 255, 0.42);
   --case-ink: rgba(255, 255, 255, 0.62);
   --glass: #0c0f15;
-  --round: 18px;
-  --key-round: 7px;
+  --tl: 0px;
+  --tr: 16px;
+  --br: 0px;
+  --bl: 16px;
 }
 
-/* Ivory and rounded, as on a Republic cruiser. */
+/* Ivory, with both shoulders taken off like the bow of a Republic cruiser. */
 [data-make='republic'] {
   --case: linear-gradient(155deg, #e2d8c4, #b3a58a 40%, #83755d);
   --case-edge: rgba(255, 255, 255, 0.7);
   --case-ink: #2b2417;
   --glass: #0b1220;
-  --round: 34px;
-  --key-round: 14px;
+  --tl: 24px;
+  --tr: 24px;
+  --bl: 0px;
 }
 
-/* Black, with its corners cut off. */
+/* Black, and cut from corner to corner. */
 [data-make='sith'] {
   --case: linear-gradient(155deg, #3a3b41, #17181c 45%, #0c0d10);
   --case-edge: rgba(255, 90, 100, 0.55);
   --case-ink: rgba(255, 255, 255, 0.45);
   --glass: #0d0709;
-  --round: 2px;
-  --key-round: 1px;
+  --tl: 26px;
+  --tr: 0px;
+  --br: 26px;
+  --bl: 0px;
 }
 
-/* Brass that has been through many hands. */
+/* Brass that has been through many hands, narrow at the foot like the hull of a barge. */
 [data-make='hutt'] {
   --case: linear-gradient(155deg, #b58a4a, #775524 45%, #4a3414);
   --case-edge: rgba(255, 220, 150, 0.55);
   --case-ink: #1d1505;
   --glass: #0f0f08;
-  --round: 26px 26px 54px 54px;
-  --key-round: 20px;
+  --tr: 0px;
+  --br: 26px;
+  --bl: 26px;
 }
 
 /* Made by the faction itself: steel with a shoulder painted in its own colour. */
@@ -56,8 +65,8 @@
     linear-gradient(155deg, oklch(from var(--steel) 0.5 c h), var(--steel) 45%, #24272d);
   --case-edge: rgba(255, 255, 255, 0.3);
   --case-ink: rgba(255, 255, 255, 0.55);
-  --round: 10px 26px;
-  --key-round: 4px;
+  --tr: 22px;
+  --bl: 0px;
 }
 
 /* Fought over: a warning along the top. */
@@ -71,8 +80,8 @@
       top / 100% 7px no-repeat,
     linear-gradient(155deg, #55565c, #303136 45%, #212227);
   --case-edge: transparent;
-  --round: 6px;
-  --key-round: 3px;
+  --tr: 0px;
+  --bl: 0px;
 }
 
 .pad {
@@ -89,23 +98,21 @@
   flex-direction: column;
   max-height: 800px;
   padding: 10px 14px 12px;
-  border-radius: var(--round);
+  border-radius: var(--p-radius);
   background: var(--case);
   box-shadow:
     inset 0 1px 0 var(--case-edge),
     inset 0 0 0 1px rgba(255, 255, 255, 0.08),
-    inset 0 -3px 6px rgba(0, 0, 0, 0.45),
-    0 22px 60px rgba(0, 0, 0, 0.55);
-}
-
-.map-look aside.pad[data-make='sith'] {
+    inset 0 -3px 6px rgba(0, 0, 0, 0.45);
   clip-path: polygon(
-    26px 0,
-    100% 0,
-    100% calc(100% - 26px),
-    calc(100% - 26px) 100%,
-    0 100%,
-    0 26px
+    var(--tl) 0,
+    calc(100% - var(--tr)) 0,
+    100% var(--tr),
+    100% calc(100% - var(--br)),
+    calc(100% - var(--br)) 100%,
+    var(--bl) 100%,
+    0 calc(100% - var(--bl)),
+    0 var(--tl)
   );
 }
 
@@ -149,7 +156,7 @@
 .pad-top i {
   width: 34px;
   height: 6px;
-  border-radius: 3px;
+  border-radius: var(--p-radius);
   background: var(--tone-line);
 }
 
@@ -162,7 +169,7 @@
   padding: 12px 20px 22px;
   overflow: hidden auto;
   overscroll-behavior: contain;
-  border-radius: calc(var(--key-round) + 2px);
+  border-radius: var(--p-radius);
   background:
     linear-gradient(oklch(from var(--tone) 0.28 min(c, 0.032) h / 0.8), transparent 45%),
     var(--glass);
@@ -235,7 +242,7 @@
 .pad-choice {
   padding: 3px 7px;
   margin: -3px -7px;
-  border-radius: 6px;
+  border-radius: var(--p-radius);
   transition: background-color 140ms ease;
 }
 
@@ -356,11 +363,11 @@
 }
 
 .pad .p-chip {
-  border-radius: 4px;
+  border-radius: var(--p-radius);
 }
 
 .pad .p-button {
-  border-radius: var(--key-round);
+  border-radius: var(--p-radius);
 }
 
 .pad-planets {
@@ -421,7 +428,7 @@
   flex: 1;
   min-height: 42px;
   padding: 0 6px;
-  border-radius: var(--key-round);
+  border-radius: var(--p-radius);
   font-weight: 600;
   color: #f1f2f5;
   background: linear-gradient(#41454e, #24272d);
@@ -475,12 +482,8 @@
 
 .mod-sheet.pad {
   padding: 0 10px calc(10px + env(safe-area-inset-bottom));
-  border-radius: 22px 22px 0 0;
+  border-radius: var(--p-radius);
   background: var(--case);
-}
-
-[data-make='sith'] > .mod-sheet.pad {
-  border-radius: 0;
 }
 
 .mod-sheet.pad::after {

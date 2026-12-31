@@ -15,7 +15,6 @@
   --p-field: rgba(0, 0, 0, 0.32);
   --p-line-strong: rgba(255, 255, 255, 0.22);
   --p-switch-off: rgba(255, 255, 255, 0.24);
-  --p-radius: 10px;
   --glass: rgba(26, 27, 32, 0.74);
   --glass-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.1),
@@ -137,7 +136,7 @@
 
 .mod-zoom > * {
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--p-radius);
   pointer-events: auto;
 }
 
@@ -148,7 +147,6 @@
 .mod-zoom .p-icon {
   width: 48px;
   height: 44px;
-  border-radius: 0;
 }
 
 .mod-zoom .p-icon + .p-icon {
@@ -157,7 +155,7 @@
 
 .mod-zoom button:focus-visible {
   outline-offset: -3px;
-  border-radius: 14px;
+  border-radius: var(--p-radius);
 }
 
 .mod-zoom svg {
@@ -217,7 +215,7 @@
   align-items: center;
   gap: 4px;
   padding: 6px;
-  border-radius: 18px;
+  border-radius: var(--p-radius);
 }
 
 .mod-bar > span {
@@ -232,7 +230,7 @@
   min-width: 0;
   height: 44px;
   padding: 0 14px;
-  border-radius: 12px;
+  border-radius: var(--p-radius);
   text-align: left;
   color: var(--p-muted);
   background: rgba(0, 0, 0, 0.3);
@@ -262,7 +260,7 @@
   min-width: 44px;
   height: 44px;
   padding: 0 12px;
-  border-radius: 12px;
+  border-radius: var(--p-radius);
   font-size: 14.5px;
   white-space: nowrap;
   transition: background-color 140ms ease;
@@ -295,7 +293,7 @@
   max-height: min(620px, var(--radix-popover-content-available-height));
   overflow: hidden auto;
   padding: 8px;
-  border-radius: 16px;
+  border-radius: var(--p-radius);
   transform-origin: var(--radix-popover-content-transform-origin);
   animation: mod-pop 170ms var(--p-ease);
 }
@@ -345,7 +343,7 @@
   width: 100%;
   min-height: 42px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--p-radius);
   text-align: left;
 }
 
@@ -402,7 +400,7 @@
   z-index: 2;
   inset: auto 0 0;
   overflow: hidden;
-  border-radius: 18px;
+  border-radius: var(--p-radius);
   background: rgba(26, 27, 32, 0.93);
 }
 
@@ -424,7 +422,7 @@
   gap: 14px;
   min-height: 44px;
   padding: 4px 12px;
-  border-radius: 10px;
+  border-radius: var(--p-radius);
   cursor: pointer;
 }
 
@@ -476,7 +474,7 @@
   justify-self: center;
   max-width: 100%;
   padding: 6px;
-  border-radius: 16px;
+  border-radius: var(--p-radius);
 }
 
 .mod-changes > div {
@@ -516,7 +514,7 @@
   min-width: 190px;
   min-height: 42px;
   padding: 2px 14px;
-  border-radius: 10px;
+  border-radius: var(--p-radius);
   text-align: left;
   line-height: 1.25;
 }
@@ -557,7 +555,7 @@
 .mod-card {
   width: 310px;
   padding: 16px;
-  border-radius: 18px;
+  border-radius: var(--p-radius);
   transform-origin: var(--from, 0%) 44px;
   transition:
     opacity 200ms var(--p-ease),
@@ -673,7 +671,7 @@
   display: flex;
   flex-direction: column;
   width: 400px;
-  border-radius: 22px;
+  border-radius: var(--p-radius);
   background: rgba(26, 27, 32, 0.84);
 }
 
@@ -736,7 +734,7 @@
 .mod-power {
   height: 8px;
   overflow: hidden;
-  border-radius: 4px;
+  border-radius: var(--p-radius);
   background: var(--p-switch-off);
 }
 
@@ -756,7 +754,7 @@
   min-height: 44px;
   padding: 0 12px;
   margin: 0 -12px;
-  border-radius: 10px;
+  border-radius: var(--p-radius);
   text-align: left;
 }
 
@@ -803,7 +801,7 @@
 }
 
 .mod-sheet {
-  border-radius: 20px 20px 0 0;
+  border-radius: var(--p-radius);
   background: rgba(26, 27, 32, 0.96);
 }
 

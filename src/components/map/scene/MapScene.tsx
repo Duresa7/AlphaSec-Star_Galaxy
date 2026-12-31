@@ -274,8 +274,9 @@ function Projector({
           if (!choice || hides < choice.hides) choice = { box: [x, y, lw, lh], side, hides };
           if (!hides) break;
         }
-        // Lesser places wait for their name until there is room for it further in.
-        if (choice?.hides && !force && m.weight < enough) return;
+        // Lesser places wait for their name until there is room for it further in, unless they are
+        // what someone is looking for.
+        if (choice?.hides && !force && !ui.searchQuery && m.weight < enough) return;
         if (!choice) return;
         taken.push(choice.box);
         next.set(m.id, choice.side);

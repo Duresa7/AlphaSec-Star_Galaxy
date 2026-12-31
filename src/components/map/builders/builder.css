@@ -117,7 +117,7 @@
 
 .b-pair button {
   min-height: 36px;
-  border-radius: calc(var(--p-radius) - 3px);
+  border-radius: var(--p-radius);
   font-weight: 550;
 }
 
@@ -205,7 +205,7 @@
 
 /* Console: a workbench. The stage is its screen and the choices are set into metal. */
 .con .map-builder {
-  border-radius: 10px;
+  border-radius: var(--p-radius);
   background: linear-gradient(var(--metal) 40%, var(--metal-lo));
   box-shadow:
     inset 0 0 0 2px var(--metal-hi),
@@ -215,7 +215,7 @@
 .con .b-stage {
   margin: 16px 0 16px 16px;
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: var(--p-radius);
   background: radial-gradient(100% 100% at 50% 50%, #0e3a52, #04121c 70%);
   box-shadow:
     0 0 0 3px #0c0e11,
@@ -236,7 +236,6 @@
 @media (max-width: 760px) {
   .map-builder {
     inset: 0;
-    border-radius: 0 !important;
   }
   .map-builder[open] {
     grid-template-columns: minmax(0, 1fr);
@@ -294,32 +293,26 @@
 .mod .map-builder.up {
   gap: 14px;
   padding: 14px;
-  border-radius: var(--round);
+  border-radius: var(--p-radius);
   background: var(--case);
   box-shadow:
     inset 0 1px 0 var(--case-edge),
-    inset 0 -3px 8px rgba(0, 0, 0, 0.45),
-    0 24px 80px rgba(0, 0, 0, 0.7);
-}
-
-.mod .map-builder[data-make='sith'] {
+    inset 0 -3px 8px rgba(0, 0, 0, 0.45);
   clip-path: polygon(
-    34px 0,
-    100% 0,
-    100% calc(100% - 34px),
-    calc(100% - 34px) 100%,
-    0 100%,
-    0 34px
+    var(--tl) 0,
+    calc(100% - var(--tr)) 0,
+    100% var(--tr),
+    100% calc(100% - var(--br)),
+    calc(100% - var(--br)) 100%,
+    var(--bl) 100%,
+    0 calc(100% - var(--bl)),
+    0 var(--tl)
   );
-}
-
-.mod .map-builder[data-make='hutt'] {
-  border-radius: 34px;
 }
 
 .mod .map-builder > :is(.b-stage, .b-side) {
   overflow: hidden;
-  border-radius: calc(var(--key-round) + 6px);
+  border-radius: var(--p-radius);
   background:
     linear-gradient(oklch(from var(--tone) 0.27 min(c, 0.035) h / 0.8), transparent 50%),
     var(--glass);
@@ -327,7 +320,7 @@
 }
 
 .mod .map-builder .p-button {
-  border-radius: var(--key-round);
+  border-radius: var(--p-radius);
 }
 
 @media (max-width: 760px) {
