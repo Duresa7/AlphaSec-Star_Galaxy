@@ -107,10 +107,14 @@ function totalOf(ships: Ship[], said: number) {
   return ships.some(({ n }) => n === null) ? Math.max(said, sum(ships)) : sum(ships);
 }
 
+/** A share is a number, or one written out the plain way. "5e1" and "0x32" are no shares. */
+const shareIn = (value: unknown) =>
+  typeof value === 'string' && !/^\s*[+-]?[\d.]+\s*$/.test(value) ? null : number(value);
+
 const readShares = (shares: unknown) =>
   Object.fromEntries(
     Object.entries((shares ?? {}) as Row)
-      .map(([id, share]): [string, number] => [id, number(share) ?? 0])
+      .map(([id, share]): [string, number] => [id, shareIn(share) ?? 0])
       .filter(([, share]) => share > 0),
   );
 
