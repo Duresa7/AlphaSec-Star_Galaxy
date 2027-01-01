@@ -165,6 +165,13 @@ const isOlder = (next: string, last: string) => /^\d{4}-/.test(next) && next < l
 const timeline: Target = { kind: 'timeline', id: 'current_year' };
 const history = new MapHistory();
 const deletedVersions = new Map<string, string>();
+
+function holdsVersion(target: Target, current: string | undefined, updatedAt: string | undefined) {
+  const next = comparable(updatedAt);
+  const last = current ?? deletedVersions.get(keyOf(target));
+  return Boolean(next && last && (next === last || isOlder(next, last)));
+}
+
 /** After this long without an answer, it is not known whether a save arrived. */
 const SAVE_MS = 15_000;
 /** One look at the shared map takes no longer, so that the next can begin. */
@@ -978,17 +985,27 @@ export const useGalaxyDataStore = create<GalaxyDataStore>((set, get) => {
     applyRemoteFleetDelete: (id, told = false) => remoteDelete({ kind: 'fleet', id }, told),
     applyRemoteYear: (year) => remote(timeline, year),
     versions: (kind) => {
-      const items: Array<StarSystem | Fleet> =
-        kind === 'system' ? _systemsSnapshot : _fleetsSnapshot;
-      return new Map(items.flatMap((item) => (item.stored ? [[item.id, version(item)]] : [])));
+      const items = kind === 'system' ? _systemsSnapshot : _fleetsSnapshot;
+      const versions = new Map<string, string | undefined>();
+      for (const item of items) {
+        if (item.stored) versions.set(item.id, version(item));
+      }
+      return versions;
     },
     holdsVersion: (kind, id, updatedAt) => {
       const target = { kind, id };
-      const next = comparable(updatedAt);
-      const last =
-        version(shared(target) as StarSystem | Fleet | undefined) ??
-        deletedVersions.get(keyOf(target));
-      return Boolean(next && last && (next === last || isOlder(next, last)));
+      const current = version(shared(target) as StarSystem | Fleet | undefined);
+      return holdsVersion(target, current, updatedAt);
+    },
+    missingVersions: (kind, incoming) => {
+      // Live messages can arrive during either read. Index the shared rows anew for each pass.
+      const current = get().versions(kind);
+      const missing: [string, string][] = [];
+      for (const entry of incoming) {
+        const [id, updatedAt] = entry;
+        if (!holdsVersion({ kind, id }, current.get(id), updatedAt)) missing.push(entry);
+      }
+      return missing;
     },
 
     addCustomSystem: async (system) =>
