@@ -1,5 +1,4 @@
 import {
-  lazy,
   Suspense,
   useCallback,
   useDeferredValue,
@@ -28,6 +27,7 @@ import { lookFor, type LookProps } from '@/components/map/core/look';
 import { finishTyping, onceFieldsAreGone } from '@/components/map/core/useDraft';
 import { useSharedMap } from '@/components/map/core/useSharedMap';
 import { warnAboutUnsavedChanges } from '@/components/map/core/unsaved';
+import { lazyPart } from '@/utils/lazyPart';
 import '@/components/map/core/base.css';
 
 const TOUR_STORAGE_KEY = 'map_tour_completed';
@@ -37,18 +37,12 @@ const TOUR_DELAY_MS = 800;
 
 // Only the look in use is needed to begin with. The rest follows once the map is there, because an
 // update of the site takes the old files away from tabs that are still open.
-const parts = {
-  classic: () => import('@/components/map/classic/Classic'),
-  modern: () => import('@/components/map/modern/Modern'),
-  console: () => import('@/components/map/console/Console'),
-  builder: () => import('@/components/map/builders/Builder'),
-};
 const LOOKS = {
-  classic: lazy(parts.classic),
-  modern: lazy(parts.modern),
-  console: lazy(parts.console),
+  classic: lazyPart(() => import('@/components/map/classic/Classic')),
+  modern: lazyPart(() => import('@/components/map/modern/Modern')),
+  console: lazyPart(() => import('@/components/map/console/Console')),
 };
-const Builder = lazy(parts.builder);
+const BUILDER = lazyPart(() => import('@/components/map/builders/Builder'));
 const PARTS_DELAY_MS = 3000;
 const LOOK_FADE_MS = 180;
 
@@ -77,7 +71,7 @@ function Interface({
   onDrawn,
   ...props
 }: { look: MapLook; onDrawn: () => void } & LookProps) {
-  const Look = LOOKS[look];
+  const Look = LOOKS[look].View;
   const present = useIsPresent();
   // What a look draws first is already in place, so nothing makes an entrance of its own.
   // It goes by the clock: the first look of all has no fade that could say when it is over.
@@ -138,7 +132,7 @@ export function MapPage() {
   useEffect(() => {
     if (load !== 'ready') return;
     const timer = window.setTimeout(() => {
-      for (const part of Object.values(parts)) part().catch(() => {});
+      for (const part of [...Object.values(LOOKS), BUILDER]) part.fetch().catch(() => {});
     }, PARTS_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [load]);
@@ -206,7 +200,9 @@ export function MapPage() {
       {load === 'ready' && <OutOfDate />}
       <Suspense fallback={null}>
         <AnimatePresence>
-          {builder && isAdmin && load === 'ready' && <Builder key="builder" builder={builder} />}
+          {builder && isAdmin && load === 'ready' && (
+            <BUILDER.View key="builder" builder={builder} />
+          )}
         </AnimatePresence>
       </Suspense>
       <QuestionHost />
