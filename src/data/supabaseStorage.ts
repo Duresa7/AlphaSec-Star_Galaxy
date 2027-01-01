@@ -387,9 +387,12 @@ export const isWholeFleet = (row: Partial<DbFleet>): row is DbFleet => holds(row
 // must tell them apart. Never upsert a draft, even when the last insert may have committed
 // without a response.
 export async function loadMapRow(kind: 'system' | 'fleet', id: string, signal?: AbortSignal) {
-  const query = supabase.from(tableOf(kind)).select('*').eq('id', id);
-  const { data, error } = await (signal ? query.abortSignal(signal) : query).maybeSingle();
-  if (error) throw error;
+  const data = await askAgain(async (one) => {
+    const query = supabase.from(tableOf(kind)).select('*').eq('id', id).abortSignal(one);
+    const answer = await query.maybeSingle();
+    if (answer.error) throw answer.error;
+    return answer.data;
+  }, signal);
   if (!data) {
     await believeNothing();
     return null;

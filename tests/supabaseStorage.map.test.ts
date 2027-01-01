@@ -122,6 +122,7 @@ it('looks up a possibly saved create by its exact id and preserves the creator f
   const table = {
     select: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),
+    abortSignal: vi.fn().mockReturnThis(),
     maybeSingle: vi.fn().mockResolvedValue({
       data: { id: 'mine', created_by: 'uid', updated_at: 'v2', planets: [] },
       error: null,

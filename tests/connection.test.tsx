@@ -781,6 +781,22 @@ describe('a read of the map that gets no answer, or a late one', () => {
     expect(data().outOfDate).toBe(false);
   });
 
+  it('asks again for one fleet whose change came without its ships', async () => {
+    await begin();
+    await wait(15_000);
+    server.told = ({ composition: _, ...row }) => row;
+    let asked = 0;
+    server.intercept = (request, answer) =>
+      request.table === 'custom_fleets' && !lists(request) && ++asked === 1 ? never() : answer();
+    server.edit('custom_fleets', 'dusk', { commander: 'Missed' });
+    await wait(30_000);
+    expect(asked).toBe(1);
+    expect(fleet('dusk')?.commander).not.toBe('Missed');
+    await wait(3000);
+    expect(asked).toBe(2);
+    expect(fleet('dusk')?.commander).toBe('Missed');
+  });
+
   it('does not wait for it before trying again after another read failed', async () => {
     await begin();
     let failed = 0;
