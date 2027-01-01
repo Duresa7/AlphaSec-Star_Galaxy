@@ -32,11 +32,12 @@ import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { cancelMarkerMove, commitMarkerMove, previewMarkerMove } from '../core/actions';
 import { usePlainMarkers } from '../core/hooks';
-import { choose, isCloseUp, useCloseUp, useResolved } from '../core/selection';
+import { choose, isCloseUp, useCloseUp, useLoadHovered, useResolved } from '../core/selection';
 import { markerMatches } from '../core/search';
 import { closeUpTargets } from '../upclose/targets';
 import { Backdrop, Lights } from './Backdrop';
 import { CloseUp } from './CloseUp';
+import { ModelsAhead } from './ModelsAhead';
 import { WarmUp } from './WarmUp';
 import { LaneCard } from '../lanes/LaneCard';
 import { Lanes } from '../lanes/Lanes';
@@ -414,6 +415,8 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
   const reticle = useRef<HTMLDivElement>(null);
   const labels = useRef(new Map<string, HTMLElement>());
 
+  const stopLoadingHovered = useLoadHovered();
+
   const placing = placement !== null;
   useEffect(() => {
     if (!placing) landing.point = null;
@@ -439,6 +442,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
   // In the capture phase, so the map knows a marker is held before it starts to pan.
   const onPointerDown = (e: React.PointerEvent) => {
     const at = local(e);
+    stopLoadingHovered();
     if (!e.isPrimary) {
       if (press.current) press.current.moved = true;
       return;
@@ -633,6 +637,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
         <Lights />
         {lanes && <Lanes shown={!closeUp} />}
         <WarmUp />
+        {charted && <ModelsAhead />}
         {/* On once behind the loading screen, so that its first use does not hold up a flight. */}
         <PlanetEffects enabled={!charted || (closeUp && resolved?.kind !== 'fleet')} />
         {closeUp

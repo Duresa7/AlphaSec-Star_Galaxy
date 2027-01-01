@@ -73,6 +73,7 @@ import {
 import type { LookProps } from '../core/look';
 import { ArrivalTitle, LookPicker } from '../core/overlays';
 import { finishTypingFirst, useLoadProblem, useSaving } from '../core/saving';
+import { LoadHighlighted } from '../core/LoadHighlighted';
 import { findPlaces, fleetHit, systemHit } from '../core/search';
 import {
   backToMap,
@@ -709,6 +710,7 @@ function Navigate({ onPick }: { onPick: () => void }) {
       loop
       label="Find a planet or fleet"
     >
+      {searching && <LoadHighlighted hits={hits} />}
       <div className="con-find-side">
         <div className="con-input">
           <Search aria-hidden="true" />

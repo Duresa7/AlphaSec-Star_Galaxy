@@ -1,7 +1,6 @@
 import { useRef, useMemo } from 'react';
-import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import { getPlanetModelPath } from '@/utils/planetModels';
+import { usePlanetModel } from '@/utils/planetModels';
 
 interface PlanetModelProps {
   planetId: string;
@@ -18,8 +17,7 @@ export function PlanetModel({
 }: PlanetModelProps) {
   const groupRef = useRef<THREE.Group>(null);
 
-  const modelPath = getPlanetModelPath(planetId);
-  const { scene } = useGLTF(modelPath);
+  const scene = usePlanetModel(planetId);
   const clonedScene = useMemo(() => scene.clone(), [scene]);
 
   return (

@@ -1,7 +1,9 @@
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { Fleet, Planet, StarSystem } from '@/types';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
+import { useGalaxyUIStore } from '@/store/galaxyUIStore';
+import { hasPlanetModel, preloadPlanetModel } from '@/utils/planetModels';
 import { getOpenPlanet } from '@/utils/places';
 
 /** What someone has chosen on the map. */
@@ -16,8 +18,62 @@ export type Resolved =
 
 const NOTHING = { selectedSystemId: null, selectedPlanetId: null, selectedFleetId: null };
 
+/** The planets with a model of their own that opening this would show. */
+function modelledPlanets(selection: Selection): Planet[] {
+  const target = resolveSelection(selection);
+  if (!target || target.kind === 'fleet') return [];
+  const planets = target.kind === 'planet' ? [target.planet] : target.system.planets;
+  return planets.filter((p) => hasPlanetModel(p.id));
+}
+
+/** Passing over a place says nothing. Staying on it this long does. */
+const REST_MS = 100;
+
+/**
+ * Loads the model of a place someone rests on, as they are likely to open it next. Only ever one:
+ * the others of a system wait until it is chosen. Returns how to call it off.
+ */
+export function loadSoon(selection: Selection) {
+  const timer = window.setTimeout(() => {
+    const [planet] = modelledPlanets(selection);
+    if (planet) preloadPlanetModel(planet.id);
+  }, REST_MS);
+  return () => window.clearTimeout(timer);
+}
+
+/** Does so for the search result that Enter would open. */
+export function useLoadSoon(selection: Selection | undefined) {
+  const system = selection?.kind === 'system' ? selection : undefined;
+  const id = system?.id;
+  const planetId = system?.planetId;
+  useEffect(() => (id ? loadSoon({ kind: 'system', id, planetId }) : undefined), [id, planetId]);
+}
+
+/**
+ * Does so for the marker under the pointer. Returns how to call it off when a button goes down: a
+ * click asks for the model by itself, and while the map is dragged, unpacking would hold it up.
+ */
+export function useLoadHovered() {
+  const callOff = useRef<() => void>(undefined);
+  // Listens by itself: the whole map would be drawn anew if it followed the pointer.
+  useEffect(() => {
+    const stop = useGalaxyUIStore.subscribe(({ hoveredId }, before) => {
+      if (hoveredId === before.hoveredId) return;
+      callOff.current?.();
+      callOff.current = hoveredId ? loadSoon({ kind: 'system', id: hoveredId }) : undefined;
+    });
+    return () => {
+      stop();
+      callOff.current?.();
+    };
+  }, []);
+  return useCallback(() => callOff.current?.(), []);
+}
+
 /** Chooses something without moving, or flies to it when `closeUp` is set. */
 export function choose(selection: Selection, closeUp = isCloseUp()) {
+  // The models get a head start while the map still shows the marker.
+  for (const planet of modelledPlanets(selection)) preloadPlanetModel(planet.id);
   useGalaxySelectionStore.setState(
     selection.kind === 'fleet'
       ? { ...NOTHING, selectedFleetId: selection.id, viewMode: closeUp ? 'fleet' : 'topdown' }

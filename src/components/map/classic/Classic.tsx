@@ -53,6 +53,7 @@ import {
   markerIdOf,
   showWholeGalaxy,
   useCloseUp,
+  useLoadSoon,
   useResolved,
   zoomIn,
   zoomOut,
@@ -422,6 +423,7 @@ function SearchPanel({ onDone }: { onDone: () => void }) {
   const query = useGalaxyUIStore((s) => s.searchQuery);
   const setQuery = useGalaxyUIStore((s) => s.setSearchQuery);
   const hits = findPlaces(query, systems, fleets);
+  useLoadSoon(hits[0]?.selection);
   const go = ({ selection }: SearchHit) => {
     onDone();
     // Nothing can be put down where this leads.
