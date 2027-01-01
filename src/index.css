@@ -1173,6 +1173,15 @@ body {
   background: rgba(124, 58, 237, 0.5);
 }
 
+.galaxy-access-denied__home {
+  margin: 16px 0 0;
+  font-size: 14px;
+}
+
+.galaxy-access-denied__home a {
+  color: #a78bfa;
+}
+
 .galaxy-access-denied__copy code {
   font-family: monospace;
   font-size: 12px;

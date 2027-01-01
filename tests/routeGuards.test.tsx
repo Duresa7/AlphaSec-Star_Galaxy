@@ -9,6 +9,9 @@ import { GalaxyRoute } from '@/components/auth/GalaxyRoute';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import type { AuthContextValue } from '@/contexts/authContextHelpers';
 import App from '@/App';
+import { canDraw3D } from '@/utils/canDraw3D';
+
+vi.mock('@/utils/canDraw3D', () => ({ canDraw3D: vi.fn(() => true) }));
 
 const authState = vi.hoisted(() => ({
   value: {
@@ -245,6 +248,26 @@ describe('route guards', () => {
       );
 
       expect(screen.getByText('map')).toBeTruthy();
+    });
+  });
+
+  describe('GalaxyRoute without 3D graphics', () => {
+    it('says what is wrong instead of opening the map', () => {
+      vi.mocked(canDraw3D).mockReturnValueOnce(false);
+      authState.value.session = { user: { id: 'user-1' } } as never;
+      roleState.value.canAccessGalaxy = true;
+      const Map = vi.fn(() => <div>map</div>);
+
+      renderRoute(
+        '/guard',
+        <GalaxyRoute>
+          <Map />
+        </GalaxyRoute>,
+      );
+
+      expect(screen.getByText(/can’t show the 3D map/)).toBeTruthy();
+      expect(screen.getByRole('link', { name: 'Main site' }).getAttribute('href')).toBe('/');
+      expect(Map).not.toHaveBeenCalled();
     });
   });
 

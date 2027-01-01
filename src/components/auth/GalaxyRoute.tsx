@@ -3,6 +3,7 @@ import { Navigate, useLocation } from 'react-router';
 import { useAuth } from '@/hooks/useAuth';
 import { useRole } from '@/hooks/useRole';
 import { Waiting } from '@/components/map/arrival/arrival';
+import { canDraw3D } from '@/utils/canDraw3D';
 
 const AUTH_GUARD_TIMEOUT_MS = 8_000;
 
@@ -10,10 +11,12 @@ function Notice({
   title,
   children,
   onRetry,
+  home,
 }: {
   title: string;
   children: string;
   onRetry?: () => void;
+  home?: boolean;
 }) {
   return (
     <div className="galaxy-access-denied">
@@ -25,6 +28,11 @@ function Notice({
           <button type="button" className="galaxy-access-denied__retry" onClick={onRetry}>
             Try again
           </button>
+        )}
+        {home && (
+          <p className="galaxy-access-denied__home">
+            <a href="/">Main site</a>
+          </p>
         )}
       </div>
     </div>
@@ -94,6 +102,20 @@ export function GalaxyRoute({ children }: { children: React.ReactNode }) {
       );
     }
     return <Notice title="Access Restricted">Galaxy Map access requires approval.</Notice>;
+  }
+
+  // Before the map is asked for, so that nobody downloads planets they cannot see.
+  if (!canDraw3D()) {
+    return (
+      <Notice
+        title="Your browser can’t show the 3D map"
+        onRetry={() => window.location.reload()}
+        home
+      >
+        Turn on graphics acceleration in your browser’s settings and restart the browser. If that
+        does not help, try another browser or computer.
+      </Notice>
+    );
   }
 
   // Someone else gets a page of their own, without what is half typed on this one.

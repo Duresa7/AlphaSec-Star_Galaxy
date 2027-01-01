@@ -31,3 +31,6 @@ if (typeof window !== 'undefined') {
     value: vi.fn(() => null),
   });
 }
+
+// This one has no graphics at all, and the map would say so instead of opening.
+vi.mock('@/utils/canDraw3D', () => ({ canDraw3D: () => true }));
