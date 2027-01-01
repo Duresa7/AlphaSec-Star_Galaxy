@@ -43,11 +43,12 @@ import { Lanes } from '../lanes/Lanes';
 import { lanePointer } from '../lanes/pointed';
 import { mapHandlers } from './handlers';
 import { comesFirst, farOut, hasRoom, rankNames } from './names';
-import { MapMarker } from './MapMarker';
+import { MapMarkers } from './MapMarkers';
 import { chevron, disc, ring } from './markerShapes';
 import { asideOf, findBerths, forgetAsides, stepAsides } from './berths';
 import { drawnRadius, sizeAt } from './markerPictures';
 import { PictureStudio } from './PictureStudio';
+import { createRest, isResized } from './stillness';
 import {
   frameListeners,
   framedOffset,
@@ -200,6 +201,8 @@ function Projector({
   const point = useRef(new THREE.Vector3());
   const lastSort = useRef(0);
   const shown = useRef(new Map<string, Side>());
+  const rests = useRef(createRest());
+  const resized = useRef(0);
   const byWeight = useMemo(() => [...markers].sort((a, b) => b.weight - a.weight), [markers]);
   const enough = useMemo(() => namedAnyway(byWeight), [byWeight]);
   const ranking = useMemo(() => (sparing ? rankNames(markers) : null), [markers, sparing]);
@@ -213,6 +216,36 @@ function Projector({
     const selectedId = selectedFleetId ?? selectedSystemId;
     const onMap = viewMode === 'topdown';
     camera.updateMatrixWorld();
+    // While nothing moves everything is where it was, and only who listens has to hear of it.
+    const { carrying, hoveredId, look, placement, searchQuery, showLabels } = ui;
+    const rested = rests.current(camera, dt, [
+      markers,
+      plain,
+      sides,
+      sparing,
+      selectedId,
+      viewMode,
+      galaxyDistance(),
+      resized.current,
+      carrying,
+      hoveredId,
+      look,
+      placement,
+      landing.point,
+      searchQuery,
+      showLabels,
+    ]);
+    // Names are measured anyway while something moves. This wakes the next frames as well.
+    const wakes = rested && isResized(labelBoxes, labels.current);
+    if (wakes) resized.current += 1;
+    if (rested && !wakes) {
+      // Names would have come out the same, and keep the rhythm in which they are looked at.
+      if (clock.elapsedTime - lastSort.current > LABEL_SORT_SECONDS) {
+        lastSort.current = clock.elapsedTime;
+      }
+      for (const listener of frameListeners) listener();
+      return;
+    }
 
     const spotOf = (x: number, z: number, radius: number): ScreenSpot | null => {
       const depth = camera.position.distanceTo(point.current.set(x, 0, z));
@@ -643,11 +676,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
         <WarmUp />
         {/* On once behind the loading screen, so that its first use does not hold up a flight. */}
         <PlanetEffects enabled={!charted || (closeUp && resolved?.kind !== 'fleet')} />
-        {closeUp
-          ? resolved && <CloseUp resolved={resolved} bare={bare} />
-          : markers.map((marker, i) => (
-              <MapMarker key={marker.id} marker={marker} rank={i + 1} plain={plain} />
-            ))}
+        {closeUp && resolved && <CloseUp resolved={resolved} bare={bare} />}
         <PictureStudio markers={markers} idle={charted && !plain && !closeUp} />
         {!closeUp && (
           <ModelBoundary files={CIVILIAN_MODEL_PATHS}>
@@ -673,6 +702,8 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
           labels={labels}
           reticle={reticle}
         />
+        {/* Last, as they go by where the camera and everything beside them are in this frame. */}
+        {!closeUp && <MapMarkers markers={markers} plain={plain} />}
       </Canvas>
       <div className="map-overlay" aria-hidden="true">
         <div ref={reticle} className="map-reticle">

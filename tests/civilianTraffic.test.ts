@@ -28,6 +28,29 @@ describe('civilianTraffic utilities', () => {
     ).toBeGreaterThanOrEqual(20);
   });
 
+  it('can pick every pair that is far enough apart, each as likely as the others', () => {
+    const systems = Array.from({ length: 9 }, (_, i) => ({
+      id: `${i}`,
+      position: new THREE.Vector3((i * 37) % 50, 0, (i * 23) % 40),
+    }));
+    for (const minDistance of [0, 20, 35]) {
+      const pairs = systems.flatMap((a, i) =>
+        systems
+          .slice(i + 1)
+          .filter((b) => a.position.distanceTo(b.position) >= minDistance)
+          .map((b) => [a.id, b.id]),
+      );
+      const picked = pairs.map((_, n) => {
+        const rolls = [(n + 0.5) / pairs.length, 0.9];
+        const { origin, destination } = selectRouteEndpoints(systems, minDistance, () =>
+          rolls.shift()!,
+        )!;
+        return [origin.id, destination.id];
+      });
+      expect(picked).toEqual(pairs);
+    }
+  });
+
   it('samples quadratic bezier endpoints and tangent direction', () => {
     const start = new THREE.Vector3(0, 0, 0);
     const control = new THREE.Vector3(5, 0, 10);

@@ -78,6 +78,34 @@ export const calculateDensityPlan = (
   return { spawnCount: 0, trimCount: 0 };
 };
 
+interface RouteCount {
+  minDistance: number;
+  /** For each place, how many of those after it are far enough away. */
+  after: number[];
+  total: number;
+}
+/** Every ship that arrives asks again, and with a thousand places there are half a million pairs. */
+const routeCounts = new WeakMap<readonly RouteAnchor[], RouteCount>();
+
+const isFar = (a: RouteAnchor, b: RouteAnchor, minDistance: number) =>
+  a.position.distanceTo(b.position) >= minDistance;
+
+function countRoutes(systems: readonly RouteAnchor[], minDistance: number): RouteCount {
+  const known = routeCounts.get(systems);
+  if (known?.minDistance === minDistance) return known;
+  const after = systems.map((from, i) => {
+    let count = 0;
+    for (let j = i + 1; j < systems.length; j++) {
+      if (isFar(from, systems[j], minDistance)) count++;
+    }
+    return count;
+  });
+  const counted = { minDistance, after, total: after.reduce((sum, count) => sum + count, 0) };
+  routeCounts.set(systems, counted);
+  return counted;
+}
+
+/** The places are remembered by their list, so a list may not be changed afterwards. */
 export const selectRouteEndpoints = (
   systems: readonly RouteAnchor[],
   minDistance: number,
@@ -85,17 +113,13 @@ export const selectRouteEndpoints = (
 ): RouteSelection | null => {
   if (systems.length < 2) return null;
 
-  const viablePairs: Array<[RouteAnchor, RouteAnchor]> = [];
-  for (let i = 0; i < systems.length - 1; i++) {
-    for (let j = i + 1; j < systems.length; j++) {
-      if (systems[i].position.distanceTo(systems[j].position) >= minDistance) {
-        viablePairs.push([systems[i], systems[j]]);
-      }
-    }
-  }
-
-  if (viablePairs.length > 0) {
-    const [a, b] = viablePairs[Math.floor(rng() * viablePairs.length)];
+  const { after, total } = countRoutes(systems, minDistance);
+  if (total > 0) {
+    let left = Math.floor(rng() * total);
+    let i = 0;
+    while (left >= after[i]) left -= after[i++];
+    const a = systems[i];
+    const b = systems.slice(i + 1).filter((place) => isFar(a, place, minDistance))[left];
     return rng() > 0.5 ? { origin: a, destination: b } : { origin: b, destination: a };
   }
 

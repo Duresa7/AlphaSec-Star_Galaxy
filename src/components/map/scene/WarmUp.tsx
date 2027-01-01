@@ -16,6 +16,7 @@ import { WORLD_KINDS } from '@/config/worlds';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { getPlanetModelPath } from '@/utils/planetModels';
 import { createTableMaterial } from '../upclose/tableMaterial';
+import { markerMaterial } from './markerDrawing';
 import { developer, pictureMaterial, sheet as flat } from './markerShapes';
 
 /** Any planet with a model of its own. They are all drawn the same way. */
@@ -115,14 +116,21 @@ function Table({ bloomed }: { bloomed: boolean }) {
   return null;
 }
 
-let sheet: THREE.Mesh | undefined;
-const buildSheet = () => (sheet ??= new THREE.Mesh(flat, pictureMaterial()));
+let samples: THREE.Group | undefined;
+const buildMarkers = () =>
+  (samples ??= new THREE.Group().add(
+    ...[
+      markerMaterial(),
+      pictureMaterial(),
+      new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }),
+    ].map((paint) => new THREE.Mesh(flat, paint)),
+  ));
 let paper: THREE.Mesh | undefined;
 const buildPaper = () => (paper ??= new THREE.Mesh(flat, developer()));
 
-/** Showing a picture on a marker, and turning one that was just taken into a picture. */
+/** Drawing markers, arriving from one, placing one, and taking the pictures they show. */
 function MarkerPictures() {
-  usePrepared(buildSheet, false);
+  usePrepared(buildMarkers, false);
   usePrepared(buildPaper, true, true);
   return null;
 }
