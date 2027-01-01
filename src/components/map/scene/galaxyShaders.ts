@@ -6,7 +6,10 @@ const TWIST = '1.9';
 
 const NOISE = /* glsl */ `
   float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+    // In whole numbers, or an NVIDIA chip gets another result for the same corner from each side of
+    // it, and the clouds fall apart into squares.
+    float corner = floor(dot(p, vec2(1271.0, 3117.0)) + 0.5);
+    return fract(sin(corner * 0.1) * 43758.5453123);
   }
 
   float noise(vec2 p) {

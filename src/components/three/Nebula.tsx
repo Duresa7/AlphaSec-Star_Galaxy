@@ -26,7 +26,10 @@ const FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vDir;
 
   float hash(vec3 p) {
-    return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453123);
+    // In whole numbers, or an NVIDIA chip gets another result for the same corner from each side of
+    // it, and the clouds fall apart into squares.
+    float corner = floor(dot(p, vec3(1271.0, 3117.0, 747.0)) + 0.5);
+    return fract(sin(corner * 0.1) * 43758.5453123);
   }
 
   float noise(vec3 p) {
