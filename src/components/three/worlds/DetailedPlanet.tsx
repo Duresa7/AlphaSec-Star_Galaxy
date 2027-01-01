@@ -149,7 +149,7 @@ export function DetailedPlanet({
       shared.uHome.value.set(home.x, home.y, home.z, matrixWorld.getMaxScaleOnAxis());
       shared.uRingUp.value.copy(RING_UP).applyAxisAngle(UPRIGHT, -spin.current.rotation.y);
     }
-    if (!workshopOf(gl).isReady(appearance.world.kind)) return;
+    if (!workshopOf(gl).isReady(appearance.world.kind, true)) return;
 
     const now = progress.current;
     const show = (loan: Loan) => {
