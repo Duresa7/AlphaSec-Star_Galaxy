@@ -217,7 +217,7 @@ function Projector({
     camera.updateMatrixWorld();
     // While nothing moves everything is where it was, and only who listens has to hear of it.
     const { carrying, hoveredId, look, placement, searchQuery, showLabels } = ui;
-    const goesBy: unknown[] = [
+    const rested = rests.current(camera, dt, [
       markers,
       plain,
       sides,
@@ -225,9 +225,6 @@ function Projector({
       selectedId,
       viewMode,
       galaxyDistance(),
-    ];
-    if (isResized(labelBoxes, labels.current)) resized.current += 1;
-    goesBy.push(
       resized.current,
       carrying,
       hoveredId,
@@ -236,8 +233,11 @@ function Projector({
       landing.point,
       searchQuery,
       showLabels,
-    );
-    if (rests.current(camera, dt, goesBy)) {
+    ]);
+    // Names are measured anyway while something moves. This wakes the next frames as well.
+    const wakes = rested && isResized(labelBoxes, labels.current);
+    if (wakes) resized.current += 1;
+    if (rested && !wakes) {
       // Names would have come out the same, and keep the rhythm in which they are looked at.
       if (clock.elapsedTime - lastSort.current > LABEL_SORT_SECONDS) {
         lastSort.current = clock.elapsedTime;

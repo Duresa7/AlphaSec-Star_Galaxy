@@ -202,6 +202,14 @@ describe('a map that nobody touches', () => {
     expect(middle()).toBeCloseTo(was, 0);
   });
 
+  it('chooses names anew when there is no longer room for all of them', () => {
+    open(...[-40, -24, -8, 8, 24, 40].map((x) => place(`at ${x}`, x)));
+    expect(named()).toHaveLength(6);
+    size.width = 400;
+    frame(SOON);
+    expect(named().length).toBeLessThan(6);
+  });
+
   it('draws its markers after everything around them has its place', () => {
     vi.spyOn(window, 'matchMedia').mockImplementation(
       (query) =>
