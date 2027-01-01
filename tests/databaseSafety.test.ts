@@ -91,6 +91,104 @@ it('blocks standalone faction deletes and transfers only the removed faction and
   await expect(db.query("update custom_fleets set faction='former'")).rejects.toThrow();
 });
 
+it('returns only systems with a matching owner or share key, even in mixed planet lists', async () => {
+  await db.exec('begin');
+  try {
+    await db.exec(`
+      insert into custom_factions(id,label,marker_color,bar_color) values ('42','42','red','red');
+      insert into custom_systems(id,name,planets) values
+        ('owner','1','[null,7,{"faction":42,"factionControl":["42"]},"42"]'),
+        ('share','2','[{"faction":"neutral","factionControl":{"42":"25","neutral":10}}]'),
+        ('empty','3','[{"factionControl":{"42":null}}]'),
+        ('object','4','{"faction":"42"}'),
+        ('unrelated','5','[{"factionControl":["42"]},{"factionControl":"42"},
+          {"factionControl":{"neutral":"42"}},{"nested":{"faction":"42"}}]');
+    `);
+    const { rows } = await db.query(`
+      select s->>'id' as id, s->'planets' as planets
+      from jsonb_array_elements(delete_faction_and_reassign('42')->'systems') s order by 1
+    `);
+    expect(rows).toEqual([
+      { id: 'empty', planets: [{ factionControl: {} }] },
+      { id: 'owner', planets: [null, 7, { faction: 'neutral', factionControl: ['42'] }, '42'] },
+      { id: 'share', planets: [{ faction: 'neutral', factionControl: { neutral: 35 } }] },
+    ]);
+  } finally {
+    await db.exec('rollback');
+  }
+});
+
+it('removes a faction exactly as before the faster check, which can be applied twice and undone', async () => {
+  const migration = (name: string) => readFileSync(`supabase/migrations/${name}.sql`, 'utf8');
+  const faster = migration('20261231143500_speed_up_faction_removal');
+  // This is also the statement that undoes the faster one.
+  const earlier = migration('20261230120000_atomic_faction_removal')
+    .match(/create function app_private\.delete_faction_and_reassign[\s\S]*?\$\$;/)![0]
+    .replace('create function', 'create or replace function');
+  const ids = ['drop', 'other', '42', '', 'null', 'neutral'];
+  const owners = [undefined, null, 42, false, {}, ['drop'], ...ids];
+  const shares = [0, '0', 25, '25', -5, 'abc', null, {}];
+  const controls = [
+    ...[undefined, null, 42, 'drop', ['drop'], [], {}, { nested: { drop: 5 } }],
+    ...shares.flatMap((share) => [{ drop: share }, { drop: share, 42: 30, neutral: '10' }]),
+  ];
+  const lists = [
+    ...[null, 7, 'drop', {}, { faction: 'drop' }, [], [null, 7, 'drop', ['drop'], {}]],
+    ...owners.flatMap((faction) =>
+      controls.map((factionControl) => [null, { faction: 'neutral' }, { faction, factionControl }]),
+    ),
+  ];
+  await db.exec('reset role; begin');
+  try {
+    // Stamps from the future move on by one microsecond, so they can be compared as well.
+    await db.exec(`
+      set local session_replication_role = replica;
+      truncate custom_systems, custom_fleets;
+      insert into custom_fleets(id,name,faction,updated_at)
+        select i, i, i, '2100-01-01' from unnest(array['drop','other','42','neutral']) i;
+    `);
+    await db.query(
+      `insert into custom_factions(id,label,marker_color,bar_color)
+        select value, value, 'red', 'red' from jsonb_array_elements_text($1) on conflict do nothing`,
+      [JSON.stringify(ids)],
+    );
+    await db.query(
+      `insert into custom_systems(id,name,planets,updated_at)
+        select n, n, value, '2100-01-01' from jsonb_array_elements($1) with ordinality as l(value, n)`,
+      [JSON.stringify(lists)],
+    );
+    await db.exec('set local session_replication_role = origin');
+    const outcomes = [];
+    for (const definition of [earlier, faster, faster, earlier]) {
+      await db.exec(definition);
+      const outcome: unknown[] = [
+        (
+          await db.query(`select to_jsonb(p) - 'prosrc' as settings from pg_proc p
+            where oid = 'app_private.delete_faction_and_reassign(text)'::regprocedure`)
+        ).rows,
+      ];
+      for (const id of ['drop', '42', '', 'null']) {
+        await db.exec('savepoint removal; set local role authenticated');
+        outcome.push((await db.query('select delete_faction_and_reassign($1) as r', [id])).rows);
+        await db.exec('reset role');
+        for (const table of ['custom_systems', 'custom_fleets', 'custom_factions']) {
+          outcome.push(
+            (await db.query(`select to_jsonb(t) as r from ${table} t order by id`)).rows,
+          );
+        }
+        await db.exec('rollback to removal');
+      }
+      outcomes.push(outcome);
+    }
+    for (const outcome of outcomes) expect(outcome).toEqual(outcomes[0]);
+    const removed = outcomes[0][1] as { r: { systems: unknown[]; fleets: unknown[] } }[];
+    expect(removed[0].r.systems.length).toBeGreaterThan(100);
+    expect(removed[0].r.fleets).toHaveLength(1);
+  } finally {
+    await db.exec('rollback');
+  }
+});
+
 it.each([
   [
     { gone1: null, neutral: 35, other: 65 },
