@@ -120,6 +120,10 @@ class Workshop {
     }),
   };
   private ready = new Map<string, Promise<void> | true>();
+  /** Two of the tools are the same for every kind, and are built only with the first. */
+  private built = new Set<Tool>();
+  /** The kind a planet cannot be shown without just now. */
+  private wanted?: WorldKind;
   table: THREE.WebGLCubeRenderTarget | null = null;
   private atTable: object | null = null;
   private clearing?: number;
@@ -127,9 +131,13 @@ class Workshop {
 
   constructor(readonly gl: THREE.WebGLRenderer) {}
 
-  /** Whether everything for a kind of land has been built. Asking for it starts the work. */
-  isReady(kind: WorldKind) {
+  /**
+   * Whether everything for a kind of land has been built. Asking for it starts the work, which takes
+   * no breaks while a planet is waiting for it.
+   */
+  isReady(kind: WorldKind, waiting = false) {
     if (this.ready.get(kind) === true) return true;
+    if (waiting) this.wanted = kind;
     if (!this.ready.has(kind)) this.ready.set(kind, this.build(kind));
     return false;
   }
@@ -148,6 +156,7 @@ class Workshop {
       [land, HalfFloatType, RGBAFormat],
       [color, UnsignedByteType, RGBAFormat],
     ] as const) {
+      if (this.built.has(tool)) continue;
       const { scene, material } = tool;
       await buildAhead(this.gl, scene, flat);
       const { currentProgram } = this.gl.properties.get(material) as {
@@ -160,7 +169,8 @@ class Workshop {
       const dot = cube(1, type, format, false);
       this.draw(tool, dot, 0, { x: 0, y: 0, side: 1 }, false);
       letGo(this.gl, dot);
-      await new Promise((done) => window.setTimeout(done, BREATHER_MS));
+      this.built.add(tool);
+      if (this.wanted !== kind) await new Promise((done) => window.setTimeout(done, BREATHER_MS));
     }
     this.ready.set(kind, true);
   }

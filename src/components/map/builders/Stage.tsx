@@ -66,6 +66,34 @@ function Dissolve({ on }: { on: string }) {
   return null;
 }
 
+/** How long nobody has touched anything before the kinds of land that may never be chosen are built. */
+const LEFT_ALONE_MS = 2500;
+const TOUCHES = ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const;
+
+/**
+ * Builds the kinds of land one could choose next. Each of them stops the picture for a moment, so
+ * that waits until the builder has been left alone. The planet itself builds the one it is made of.
+ */
+export function KindsToChoose() {
+  const [alone, setAlone] = useState(false);
+  useEffect(() => {
+    let timer = 0;
+    const wait = () => {
+      setAlone(false);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setAlone(true), LEFT_ALONE_MS);
+    };
+    wait();
+    for (const kind of TOUCHES)
+      window.addEventListener(kind, wait, { capture: true, passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      for (const kind of TOUCHES) window.removeEventListener(kind, wait, { capture: true });
+    };
+  }, []);
+  return alone && <KindsAhead kinds={WORLD_KINDS} />;
+}
+
 export function PlanetStage({
   appearance,
   name,
@@ -86,7 +114,7 @@ export function PlanetStage({
         <PlanetTable planet={{ faction, factionControl: control }} targets={stageTargets} />
       </group>
       <PlanetEffects />
-      <KindsAhead kinds={WORLD_KINDS} />
+      <KindsToChoose />
     </Stage>
   );
 }
