@@ -22,10 +22,9 @@ const OCTAVES = /* glsl */ `
   }
 `;
 
-/** Half the width of the two pictures below, on the map. The gas churns a little past its own edge. */
+/** Half the width of the picture below, on the map. The gas churns a little past its own edge. */
 const REACH = 240;
 export const COARSE_SIZE = 1024;
-export const CHURN_SIZE = 1024;
 
 /** The coarse noise in the gas that does not change by itself. Painted once. */
 export const COARSE = /* glsl */ `
@@ -40,19 +39,6 @@ export const COARSE = /* glsl */ `
       octaves(q * 0.2 + 11.0, 0, 1),
       octaves(q * 0.045 + 3.0, 0, 4)
     );
-  }
-`;
-
-/** How the gas churns at this moment, painted for every frame. Each number takes two channels to be exact enough. */
-export const CHURN = /* glsl */ `
-  uniform float uTime;
-  varying vec2 v;
-  ${GRID_NOISE}
-  ${OCTAVES}
-  void main() {
-    vec2 p = v * ${REACH}.0 * 0.021;
-    vec2 churn = vec2(fbm(p + uTime * 0.018), fbm(p - uTime * 0.015 + 7.0)) * 255.0;
-    gl_FragColor = vec4(floor(churn) / 255.0, fract(churn));
   }
 `;
 
@@ -76,7 +62,7 @@ export const GAS_VERTEX = /* glsl */ `
 export const GAS = /* glsl */ `
   uniform float uTime, uTurn, uLight;
   uniform vec3 uCore, uInner, uMid, uOuter, uRose;
-  uniform sampler2D uCoarse, uChurn;
+  uniform sampler2D uCoarse;
   varying vec2 v;
   ${GRID_NOISE}
   ${OCTAVES}
@@ -88,8 +74,7 @@ export const GAS = /* glsl */ `
     float c = cos(uTurn), s = sin(uTurn);
     vec2 p = mat2(c, s, -s, c) * v;
     // The gas also churns within the arms.
-    vec4 parts = textureLod(uChurn, p / ${REACH * 2}.0 + 0.5, 0.0);
-    vec2 churn = parts.xy + parts.zw / 255.0 - 0.5;
+    vec2 churn = vec2(fbm(p * 0.021 + uTime * 0.018), fbm(p * 0.021 - uTime * 0.015 + 7.0)) - 0.5;
     vec2 q = p + churn * 26.0 * smoothstep(0.05, 0.4, r);
 
     float ang = atan(q.y, q.x), lr = log(max(length(q) / ${RADIUS}.0, 0.004));

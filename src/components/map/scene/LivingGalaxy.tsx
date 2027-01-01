@@ -4,11 +4,9 @@ import { useReducedMotion } from 'framer-motion';
 import * as THREE from 'three';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
-import { createPainting, usePainting } from '@/components/three/noiseGrid';
+import { usePainting } from '@/components/three/noiseGrid';
 import {
   BATTLE,
-  CHURN,
-  CHURN_SIZE,
   COARSE,
   COARSE_SIZE,
   COMET,
@@ -79,12 +77,6 @@ function starField() {
 function Wheel({ shared, colors }: { shared: Shared; colors: GalaxyColors }) {
   const { core, inner, mid, outer, rose } = colors;
   const coarse = usePainting(COARSE_SIZE, THREE.RGBAFormat, COARSE);
-  const churn = useMemo(
-    () => createPainting(CHURN_SIZE, THREE.RGBAFormat, CHURN, { ...shared }),
-    [shared],
-  );
-  useEffect(() => () => churn.dispose(), [churn]);
-  useFrame(({ gl }) => churn.paint(gl));
   const gas = useMaterial(
     () =>
       new THREE.ShaderMaterial({
@@ -94,7 +86,6 @@ function Wheel({ shared, colors }: { shared: Shared; colors: GalaxyColors }) {
         uniforms: {
           ...shared,
           uCoarse: { value: coarse },
-          uChurn: { value: churn.texture },
           uCore: color(core),
           uInner: color(inner),
           uMid: color(mid),
@@ -104,7 +95,7 @@ function Wheel({ shared, colors }: { shared: Shared; colors: GalaxyColors }) {
         vertexShader: GAS_VERTEX,
         fragmentShader: GAS,
       }),
-    [shared, coarse, churn, core, inner, mid, outer, rose],
+    [shared, coarse, core, inner, mid, outer, rose],
   );
   const stars = useMaterial(
     () =>

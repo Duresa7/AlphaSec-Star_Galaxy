@@ -54,15 +54,9 @@ const FILL_VERTEX = /* glsl */ `
 `;
 
 /** A square picture painted by a shader, in which `v` goes from -1 to 1, for other shaders to read. */
-export function createPainting(
-  size: number,
-  format: THREE.PixelFormat,
-  fragmentShader: string,
-  uniforms: Record<string, THREE.IUniform> = {},
-) {
+function createPainting(size: number, format: THREE.PixelFormat, fragmentShader: string) {
   const target = new THREE.WebGLRenderTarget(size, size, { format, depthBuffer: false });
   const material = new THREE.ShaderMaterial({
-    uniforms,
     vertexShader: FILL_VERTEX,
     fragmentShader,
     blending: THREE.NoBlending,
