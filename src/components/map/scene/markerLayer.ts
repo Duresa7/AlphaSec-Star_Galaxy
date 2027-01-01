@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { markerMatches } from '../core/search';
+import { strongOf } from '../upclose/light';
 import { asideOf } from './berths';
 import { closeUpBefore, forgetMarker, noteMarker } from './continuity';
 import { createPictureHolder } from './heldPicture';
-import { createClose, type Close } from './markerClose';
+import { createDrawing, PART, type Drawn } from './markerDrawing';
 import { drawnRadius, insideBand, showsReal, sizeAt, soonReal } from './markerPictures';
 import { mapView, middlePixel, paintedRadius } from './mapView';
 import { screenSpots, type Marker } from './markers';
-import { createSigns, hasHalo, type Run } from './markerSigns';
 import { PICTURE_SIDES } from './pictureStore';
 import { LOOKS_AGAIN, watchView } from './stillness';
 
@@ -32,6 +32,10 @@ const patienceOf = (id: string) => {
   return spot ? Math.hypot(spot.x - middle.x, spot.y - middle.y) / spot.r : Infinity;
 };
 
+/** A ship is narrow, so it may be longer than the arrow it takes the place of. */
+const SHIP = 1.12;
+/** How dark it is behind the thing itself. A ship leaves some of its sign to be seen. */
+const WELL = { system: 1, fleet: 0.72 };
 /** Leaves a dark edge between a planet and its band. */
 const APART = 0.93;
 const HOVER = 1.18;
@@ -52,10 +56,11 @@ export interface Scene {
 }
 
 /** One marker as it is drawn just now, which follows what it should be. */
-interface Follower {
+interface Follower extends Drawn {
   marker: Marker;
-  slot: number;
   color: THREE.Color;
+  /** Its colour as strong as it gets, for the band. */
+  strong: THREE.Color;
   matched: boolean;
   target: number;
   grown: number;
@@ -66,11 +71,7 @@ interface Follower {
   extra: number | null;
   aside: { x: number; z: number };
   note: ReturnType<typeof noteMarker> | null;
-  picture: ReturnType<typeof createPictureHolder>;
-  /** While any of the real thing is showing. Otherwise it is one of the signs. */
-  close: Close | null;
-  /** Whether it may be on the screen. */
-  inView: boolean;
+  held: ReturnType<typeof createPictureHolder>;
   /** Whether it is still on its way, and would come out differently in the next frame. */
   busy: boolean;
 }
@@ -78,7 +79,10 @@ interface Follower {
 const follow = (marker: Marker, slot: number): Follower => ({
   marker,
   slot,
+  parts: 0,
+  picture: null,
   color: new THREE.Color(marker.color),
+  strong: strongOf(marker.color),
   matched: true,
   target: 1,
   grown: 1,
@@ -87,55 +91,59 @@ const follow = (marker: Marker, slot: number): Follower => ({
   extra: null,
   aside: { x: 0, z: 0 },
   note: null,
-  picture: createPictureHolder(),
-  close: null,
-  inView: true,
+  held: createPictureHolder(),
   busy: true,
 });
 
 /** Nothing of a marker reaches further than this, for a sign with a radius of one. */
 const REACHES = 3;
 
+/** Which parts there are to see of a marker, by how much of the real thing is showing. */
+const partsOf = ({ kind, contested, custom }: Marker, share: number) => {
+  const planet = kind === 'system';
+  return (
+    PART.face |
+    (share < 1 ? PART.back | (planet && custom ? PART.halo : 0) : 0) |
+    (share > 0
+      ? PART.backing | PART.band | PART.well | PART.real | (planet && contested ? PART.gaps : 0)
+      : 0)
+  );
+};
+
 /**
  * Moves and draws all markers. What cannot have changed since the last frame is left as it is,
  * which on a map that nobody touches is everything.
  */
 export function createMarkerLayer(root: THREE.Object3D) {
-  const signs = createSigns(root);
+  const drawing = createDrawing(root);
   const viewChanged = watchView();
   let inOrder: Follower[] = [];
   let last: Scene | null = null;
   let since = 0;
-  /** Those not in use. Making one takes longer than keeping it. */
-  const spare: Close[] = [];
   const at = new THREE.Vector3();
 
-  const putAway = (follower: Follower) => {
-    if (!follower.close) return;
-    follower.close.group.removeFromParent();
-    spare.push(follower.close);
-    follower.close = null;
-  };
-  const leave = (follower: Follower) => {
-    putAway(follower);
-    follower.picture.letGo();
-    forgetMarker(follower.marker.id);
+  const leave = ({ held, marker }: Follower) => {
+    held.letGo();
+    forgetMarker(marker.id);
   };
 
   const take = (markers: Marker[]) => {
     const before = new Map(inOrder.map((follower) => [follower.marker.id, follower]));
     const gone = new Set(inOrder);
-    inOrder = markers.map((marker, slot) => {
+    const slots = drawing.slotsFor(markers.map(({ kind }) => kind));
+    inOrder = markers.map((marker, i) => {
+      const slot = slots[i];
       const known = before.get(marker.id);
       if (!known || !gone.delete(known)) return follow(marker, slot);
-      if (known.marker.color !== marker.color) known.color.set(marker.color);
+      if (known.marker.color !== marker.color) {
+        known.color.set(marker.color);
+        known.strong = strongOf(marker.color);
+      }
       known.marker = marker;
       known.slot = slot;
       return known;
     });
     for (const follower of gone) leave(follower);
-    signs.lay(markers.map((m) => ({ fleet: m.kind === 'fleet', halo: hasHalo(m) })));
-    for (const { slot, color } of inOrder) signs.paint(slot, color);
   };
 
   const step = (
@@ -170,7 +178,7 @@ export function createMarkerLayer(root: THREE.Object3D) {
       (!plain && matched && soonReal(marker.kind, marker.size, height));
     const pixels = 2 * (picture?.reach ?? 1) * drawn * ratio;
     const sharp = pixels > PICTURE_SIDES.small ? 'large' : 'small';
-    const texture = follower.picture.ask(picture, soon && inSight(marker.id) ? sharp : null, () =>
+    const texture = follower.held.ask(picture, soon && inSight(marker.id) ? sharp : null, () =>
       patienceOf(marker.id),
     );
 
@@ -197,47 +205,33 @@ export function createMarkerLayer(root: THREE.Object3D) {
       follower.extra !== 1 ||
       follower.share !== goal ||
       follower.share !== shareBefore ||
-      !follower.picture.settled;
+      !follower.held.settled;
 
-    if (texture && follower.share > 0) {
-      if (!follower.close) {
-        follower.close = spare.pop() ?? createClose();
-        root.add(follower.close.group);
-      }
-      const { close } = follower;
-      close.wear(marker, follower.slot);
-      close.group.position.copy(at);
-      close.group.scale.setScalar(size);
-      close.group.quaternion.copy(camera.quaternion);
-      close.show(texture, alpha, follower.share, room, inner);
-      return;
-    }
-    putAway(follower);
-    // Facing the camera, all that is left of how it is seen is where it is.
+    const share = texture ? follower.share : 0;
     const view = camera.matrixWorldInverse.elements;
     const x = view[0] * at.x + view[8] * at.z + view[12];
     const y = view[1] * at.x + view[9] * at.z + view[13];
     const z = view[2] * at.x + view[10] * at.z + view[14];
-    signs.place(follower.slot, x, y, z, size, alpha);
+    drawing.set(follower.slot, {
+      x,
+      y,
+      z,
+      size,
+      color: follower.color,
+      strong: follower.strong,
+      room,
+      reach: inner * (picture?.reach ?? 1) * (fleet ? SHIP : 1),
+      alpha,
+      share,
+      well: WELL[marker.kind],
+    });
     const lens = camera.projectionMatrix.elements;
-    const reach = size * REACHES;
-    follower.inView =
-      Math.abs(lens[0] * x + lens[8] * z) <= -z + lens[0] * reach &&
-      Math.abs(lens[5] * y + lens[9] * z) <= -z + lens[5] * reach;
-  };
-
-  /** Signs are drawn together up to where something else lies between them. */
-  const showSigns = () => {
-    const runs: Run[] = [];
-    let run: Run | null = null;
-    for (const { slot, close, inView } of inOrder) {
-      if (close) run = null;
-      else if (inView) {
-        if (!run) runs.push((run = [slot, slot + 1]));
-        run[1] = slot + 1;
-      }
-    }
-    signs.show(runs);
+    const edge = size * REACHES;
+    const inView =
+      Math.abs(lens[0] * x + lens[8] * z) <= -z + lens[0] * edge &&
+      Math.abs(lens[5] * y + lens[9] * z) <= -z + lens[5] * edge;
+    follower.parts = inView ? partsOf(marker, share) : 0;
+    follower.picture = texture;
   };
 
   return {
@@ -276,12 +270,11 @@ export function createMarkerLayer(root: THREE.Object3D) {
           changed = true;
         } else if (follower.note) follower.note.at = now;
       }
-      if (changed) showSigns();
+      if (changed) drawing.show(inOrder);
     },
     dispose() {
       for (const follower of inOrder) leave(follower);
-      for (const close of spare) close.dispose();
-      signs.dispose();
+      drawing.dispose();
     },
   };
 }

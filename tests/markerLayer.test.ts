@@ -6,16 +6,19 @@ vi.mock('@/lib/supabase', () => ({ supabase: null, supabaseConfigured: false }))
 import { stepAsides, forgetAsides } from '../src/components/map/scene/berths';
 import { markerBefore, noteCloseUp } from '../src/components/map/scene/continuity';
 import { createMarkerLayer, type Scene } from '../src/components/map/scene/markerLayer';
-import { base, chevron, disc, ring } from '../src/components/map/scene/markerShapes';
+import { base, chevron, disc, ring, sheet } from '../src/components/map/scene/markerShapes';
 import {
-  createSigns,
-  EDGE,
-  mergeSigns,
-  signMaterial,
-} from '../src/components/map/scene/markerSigns';
+  createDrawing,
+  markerMaterial,
+  PART,
+  PICTURES,
+  shapesFor,
+  type Drawn,
+} from '../src/components/map/scene/markerDrawing';
 import { screenSpots, type Marker } from '../src/components/map/scene/markers';
 import { MAP_FOV, mapView, wholeGalaxy } from '../src/components/map/scene/mapView';
 import { hangPicture } from '../src/components/map/scene/pictureStore';
+import { strongOf } from '../src/components/map/upclose/light';
 import { createRest, watchView } from '../src/components/map/scene/stillness';
 import { useGalaxyDataStore } from '../src/store/galaxyDataStore';
 import type { StarSystem } from '../src/types';
@@ -66,41 +69,71 @@ const frame = (camera: THREE.Camera, more: Partial<Scene> = {}, times = 1) => {
   for (let i = 0; i < times; i++) layer.step(camera, FRAME, scene);
 };
 
-/** What is drawn, in the order three would draw it. */
-const stack = () => {
-  const groups = [...root.children].sort((a, b) => a.renderOrder - b.renderOrder);
-  return groups.map((group) => {
-    const mesh = group.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-    if (mesh.material !== signMaterial()) return { close: group.renderOrder - 1 };
-    mesh.onBeforeRender(...([] as unknown as Parameters<THREE.Mesh['onBeforeRender']>));
-    const { start, count } = mesh.geometry.drawRange;
-    const position = mesh.geometry.attributes.position;
-    const index = mesh.geometry.index!;
-    const slots = new Set<number>();
-    for (let i = start; i < start + count; i++) {
-      slots.add(Math.floor(position.getZ(index.getX(i)) / 3));
-    }
-    return { signs: [...slots] };
-  });
+type Sheet = THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+/** Each draw with its corners and pictures, in the order three makes them. */
+const drawsOf = (from: THREE.Object3D) =>
+  (from.children[0].children as Sheet[])
+    .slice()
+    .sort((a, b) => a.renderOrder - b.renderOrder)
+    .map((mesh) => {
+      mesh.onBeforeRender(...([] as unknown as Parameters<THREE.Mesh['onBeforeRender']>));
+      const { drawRange, index, attributes } = mesh.geometry;
+      const corners = Array.from({ length: drawRange.count }, (_, i) =>
+        index!.getX(drawRange.start + i),
+      ).map((corner) => new THREE.Vector3().fromBufferAttribute(attributes.position, corner));
+      const pictures = mesh.material.uniforms.uPictures.value as Array<THREE.Texture | null>;
+      return { corners, pictures };
+    });
+const draws = () => drawsOf(root);
+/** The marker in a slot: first all planets, and after some room all fleets. */
+const nameIn = (slot: number) => {
+  const of = (kind: string) => scene.markers.filter((m) => m.kind === kind);
+  return (slot < 64 ? of('system')[slot] : of('fleet')[slot - 64]).id;
 };
-const table = () => signMaterial().uniforms.uSigns.value as THREE.DataTexture;
-/** The numbers of one sign, as the chip reads them. */
+/** Everything that is drawn from the bottom to the top: whose it is, and which parts. */
+const stack = () => {
+  const list: Array<[string, number]> = [];
+  let last = -1;
+  for (const { corners } of draws()) {
+    for (const { z: piece } of corners) {
+      if (piece === last) continue;
+      const [id, bit] = [nameIn(Math.floor(piece / 8)), 1 << (piece % 8)];
+      const top = list[list.length - 1];
+      if (last >= 0 && top[0] === id) top[1] |= bit;
+      else list.push([id, bit]);
+      last = piece;
+    }
+  }
+  return list;
+};
+const SIGN = PART.back | PART.face;
+const REAL = PART.backing | PART.band | PART.face | PART.well | PART.real;
+const signs = (...ids: string[]) => ids.map((id) => [id, SIGN]);
+const table = () => {
+  const { value } = markerMaterial().uniforms.uTable;
+  return value as THREE.DataTexture;
+};
+/** The numbers of one marker, as the chip reads them. */
 const row = (slot: number) => {
-  stack();
+  draws();
   const data = table().image.data as unknown as Float32Array;
-  const n = [...data.slice(slot * 12, slot * 12 + 12)];
+  const n = [...data.slice(slot * 20, slot * 20 + 20)];
   return {
     at: n.slice(0, 3),
     size: n[3],
     color: n.slice(4, 7),
     alpha: n[7],
-    edge: n[8],
-    edgeAlpha: n[9],
-    haloAlpha: n[10],
+    strong: n.slice(8, 11),
+    share: n[11],
+    edge: n[12],
+    edgeAlpha: n[16],
+    backing: n[17],
+    well: n[18],
+    haloAlpha: n[19],
   };
 };
 const version = () => {
-  stack();
+  draws();
   return table().version;
 };
 const onScreen = (...markers: Marker[]) => {
@@ -121,43 +154,75 @@ afterEach(() => {
 });
 
 describe('signs drawn together', () => {
-  it('have every corner of their shapes, one sign after the other', () => {
-    const shapes = [
-      { fleet: false, halo: true },
-      { fleet: true, halo: false },
-      { fleet: false, halo: false },
-    ];
-    const { position, index, starts } = mergeSigns(shapes);
-    const parts = [
-      [disc, disc, ring],
-      [chevron, chevron],
-      [disc, disc],
-    ];
-    let step = 0;
-    parts.forEach((list, slot) => {
-      expect(starts[slot]).toBe(step);
-      list.forEach((shape, part) => {
-        for (let i = 0; i < shape.index!.count; i++, step++) {
-          const from = shape.index!.getX(i);
-          const to = index[step];
-          expect(position[to * 3]).toBe(shape.attributes.position.getX(from));
-          expect(position[to * 3 + 1]).toBe(shape.attributes.position.getY(from));
-          expect(position[to * 3 + 2]).toBe(slot * 3 + part);
-        }
-      });
-    });
-    expect(starts[3]).toBe(step);
-    expect(index.length).toBe(step);
+  const ALL = 255;
+  const SHAPES = {
+    system: [
+      disc,
+      base.planet.backing,
+      base.planet.band,
+      disc,
+      base.planet.gaps,
+      disc,
+      sheet,
+      ring,
+    ],
+    fleet: [chevron, base.fleet.backing, base.fleet.band, chevron, null, chevron, sheet, null],
+  };
+
+  it('have every corner of all their shapes, one marker after the other', () => {
+    const drawing = createDrawing(root);
+    const own = root.children[root.children.length - 1];
+    const kinds = ['system', 'fleet', 'system'] as const;
+    const slots = drawing.slotsFor([...kinds]);
+    const picture = new THREE.Texture();
+    drawing.show(slots.map((slot) => ({ slot, parts: ALL, picture })));
+    const [{ corners }, ...more] = drawsOf({ children: [own] } as unknown as THREE.Object3D);
+    expect(more).toEqual([]);
+    const expected = kinds.flatMap((kind, i) =>
+      SHAPES[kind].flatMap((shape, part) =>
+        Array.from(shape?.index!.array ?? [], (corner) =>
+          new THREE.Vector3()
+            .fromBufferAttribute(shape!.attributes.position, corner)
+            .setZ(slots[i] * 8 + part),
+        ),
+      ),
+    );
+    expect(corners.length).toBe(expected.length);
+    expect(corners.every((corner, i) => corner.equals(expected[i]))).toBe(true);
+    drawing.dispose();
   });
 
-  it('keep the numbers of thousands of signs apart', () => {
-    const signs = createSigns(new THREE.Group());
-    signs.lay(Array.from({ length: 3000 }, () => ({ fleet: false, halo: false })));
-    for (let i = 0; i < 3000; i++) signs.place(i, i, 0, 0, 1, 1);
-    signs.dispose();
-    // The last corner of the last sign, which has to be exact in the numbers of the chip.
-    const last = mergeSigns(Array.from({ length: 3000 }, () => ({ fleet: false, halo: true })));
-    expect(last.position[last.position.length - 1]).toBe(2999 * 3 + 2);
+  it('are told apart exactly, also when there are thousands', () => {
+    const corners = shapesFor(3000, 1000);
+    expect(corners[corners.length - 1]).toBe(3999 * 8 + 6);
+    expect(Math.fround(3999 * 8 + 6)).toBe(3999 * 8 + 6);
+  });
+
+  it('hand over their pictures a few at a time, and each picture once', () => {
+    const own = new THREE.Group();
+    const drawing = createDrawing(own);
+    const pictures = Array.from({ length: PICTURES + 2 }, () => new THREE.Texture());
+    const all = [...pictures, pictures[PICTURES + 1], pictures[PICTURES]];
+    const slots = drawing.slotsFor(all.map(() => 'system'));
+    const drawn: Drawn[] = all.map((picture, i) => ({ slot: slots[i], parts: REAL, picture }));
+    // One that is only a sign needs none.
+    drawn[1].parts = SIGN;
+    drawing.show(drawn);
+    const made = drawsOf(own);
+    expect(made.map((draw) => draw.pictures.filter(Boolean))).toEqual([
+      [pictures[0], ...pictures.slice(2, PICTURES + 1)],
+      [pictures[PICTURES + 1], pictures[PICTURES]],
+    ]);
+    const data = table().image.data as unknown as Float32Array;
+    expect(slots.slice(-3).map((slot) => data[slot * 20 + 15])).toEqual([0, 0, 1]);
+    const order = made.flatMap((draw) => draw.corners.map(({ z }) => Math.floor(z / 8)));
+    expect([...new Set(order)]).toEqual(slots);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    drawing.show([drawn[1]]);
+    expect(drawsOf(own)).toHaveLength(1);
+    drawing.show([]);
+    expect(own.children[0].children).toHaveLength(0);
+    drawing.dispose();
   });
 
   it('are where a shape that faces the camera would be', () => {
@@ -177,10 +242,10 @@ describe('signs drawn together', () => {
         camera.matrixWorldInverse,
         mesh.matrixWorld,
       ).elements;
-      const sign = row(slot);
+      const sign = row(slot ? 64 : 0);
       expect(sign.at).toEqual([seen[12], seen[13], seen[14]].map(Math.fround));
       expect(sign.size).toBe(Math.fround(seen[0]));
-      expect(sign.edge).toBe(Math.fround(size * EDGE));
+      expect(sign.edge).toBe(Math.fround(size * 1.22));
       for (const i of [1, 2, 4, 6, 8, 9]) expect(Math.abs(seen[i])).toBeLessThan(1e-12);
     });
   });
@@ -194,16 +259,16 @@ describe('signs drawn together', () => {
       edgeAlpha: Math.fround(0.7),
       haloAlpha: Math.fround(0.55),
     });
-    expect(signMaterial().toneMapped).toBe(true);
-    expect(signMaterial()).toMatchObject({ transparent: true, depthWrite: false });
+    expect(markerMaterial().toneMapped).toBe(true);
+    expect(markerMaterial()).toMatchObject({ transparent: true, depthWrite: false });
   });
 
   it('leave out only what is off the screen', () => {
     const markers = [-400, -20, 0, 20, 400].map((x, i) => marker(`m${i}`, { x }));
     frame(cameraAt(60), { markers });
-    expect(stack()).toEqual([{ signs: [1, 2, 3] }]);
+    expect(stack()).toEqual(signs('m1', 'm2', 'm3'));
     frame(cameraAt(60, 400), {});
-    expect(stack()).toEqual([{ signs: [4] }]);
+    expect(stack()).toEqual(signs('m4'));
   });
 });
 
@@ -288,11 +353,11 @@ describe('a map that nobody touches', () => {
     const camera = cameraAt(FAR);
     frame(camera, { markers: [fleet] });
     expect(quiet(camera)).toBe(true);
-    const before = row(0).at;
+    const before = row(64).at;
     const berth = { fleet, around: [marker('p')] };
     stepAsides([berth], NEAR, () => 1, { dt: FRAME, carried: null, still: true });
     frame(camera);
-    expect(row(0).at).not.toEqual(before);
+    expect(row(64).at).not.toEqual(before);
   });
 
   it('takes on new colours, places and neighbours', () => {
@@ -300,7 +365,7 @@ describe('a map that nobody touches', () => {
     frame(camera, { markers });
     const blue = { ...markers[5], color: '#0000ff' };
     frame(camera, { markers: [marker('new', { custom: true }), blue, markers[2]] });
-    expect(stack()).toEqual([{ signs: [0, 1, 2] }]);
+    expect(stack()).toEqual([['new', SIGN | PART.halo], ...signs('m5', 'm2')]);
     expect(row(1).color).toEqual([0, 0, 1]);
     expect(row(2).color).toEqual(new THREE.Color('#ff8800').toArray().map(Math.fround));
     frame(camera, { markers: [] });
@@ -310,9 +375,10 @@ describe('a map that nobody touches', () => {
   it('draws two that share an ID by mistake, and lets go of both', () => {
     const camera = cameraAt(FAR);
     frame(camera, { markers: [marker('a'), marker('a', { x: 9 })] });
-    expect(stack()).toEqual([{ signs: [0, 1] }]);
+    expect(stack()).toEqual([['a', SIGN]]);
+    expect(row(1).at[0]).toBeCloseTo(9);
     frame(camera, { markers: [marker('a')] });
-    expect(stack()).toEqual([{ signs: [0] }]);
+    expect(stack()).toEqual(signs('a'));
   });
 });
 
@@ -329,43 +395,35 @@ describe('markers close by', () => {
     for (const id of pictured) develop(id);
     return camera;
   };
-  const closeOf = (slot: number) =>
-    root.children.find((g) => g.renderOrder === slot + 1 && g.children.length > 1)!;
-  const parts = (slot: number) =>
-    closeOf(slot).children.filter((p) => p.visible) as THREE.Mesh<
-      THREE.BufferGeometry,
-      THREE.MeshBasicMaterial
-    >[];
 
-  it('lie between the signs below and above them, and no frame is without them', () => {
+  it('lie between the ones below and above them, and no frame is without them', () => {
     const camera = closeBy(['b']);
-    expect(stack()).toEqual([{ signs: [0, 1, 2, 3] }]);
+    expect(stack()).toEqual(signs('a', 'b', 'c', 'd'));
     frame(camera);
-    expect(stack()).toEqual([{ signs: [0] }, { close: 1 }, { signs: [2, 3] }]);
+    const [a, c, d] = signs('a', 'c', 'd');
+    expect(stack()).toEqual([a, ['b', REAL | PART.back], c, d]);
+    frame(camera, {}, 120);
+    expect(stack()).toEqual([a, ['b', REAL], c, d]);
     frame(camera, { searchQuery: 'nothing' }, 120);
-    expect(stack()).toEqual([{ signs: [0, 1, 2, 3] }]);
+    expect(stack()).toEqual(signs('a', 'b', 'c', 'd'));
   });
 
   it('fade from the sign into the thing itself', () => {
     const camera = closeBy(['b']);
     frame(camera);
-    const opacity = () =>
-      parts(1).map(({ renderOrder, material }) => [renderOrder, material.opacity]);
     const share = 1 - Math.exp(-FRAME * 11);
-    const fading = new Map(opacity() as [number, number][]);
-    expect(fading.get(1)).toBeCloseTo(0.7 * (1 - share));
-    expect(fading.get(2)).toBeCloseTo(0.7 * share);
-    expect(fading.get(3)).toBeCloseTo(share);
-    expect(fading.get(4)).toBe(1);
+    const fading = row(1);
+    expect(fading.alpha).toBe(1);
+    expect(fading.share).toBeCloseTo(share);
+    expect(fading.edgeAlpha).toBeCloseTo(0.7 * (1 - share));
+    expect(fading.haloAlpha).toBeCloseTo(0.55 * (1 - share));
+    expect(fading.backing).toBeCloseTo(0.7 * share);
+    expect(fading.well).toBeCloseTo(share);
     frame(camera, {}, 120);
-    expect(
-      parts(1)
-        .map((p) => p.renderOrder)
-        .sort(),
-    ).toEqual([2, 3, 4, 6, 7]);
+    expect(row(1)).toMatchObject({ share: 1, edgeAlpha: 0, haloAlpha: 0, well: 1 });
   });
 
-  it('are built from the shapes of their kind, with gaps where contested and a ring if added', () => {
+  it('have gaps where contested and a ring if added, and fleets have neither', () => {
     const special = [
       marker('p', { contested: true, custom: true }),
       marker('f', { kind: 'fleet', contested: true, custom: true }),
@@ -375,28 +433,25 @@ describe('markers close by', () => {
     frame(camera, { markers: special });
     for (const { id } of special) develop(id);
     frame(camera);
-    const shapes = (slot: number) =>
-      new Map(parts(slot).map(({ renderOrder, geometry }) => [renderOrder, geometry]));
-    expect([...shapes(0).keys()].sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-    expect(shapes(0).get(5)).toBe(base.planet.gaps);
-    expect(shapes(0).get(8)).toBe(ring);
-    expect([...shapes(1).keys()].sort()).toEqual([1, 2, 3, 4, 6, 7]);
-    expect(shapes(1).get(4)).toBe(chevron);
-    expect(shapes(1).get(3)).toBe(base.fleet.band);
+    expect(stack()).toEqual([
+      ['p', 255],
+      ['f', REAL | PART.back],
+    ]);
+    frame(camera, {}, 120);
+    expect(stack()).toEqual([
+      ['p', REAL | PART.gaps],
+      ['f', REAL],
+    ]);
+    expect(row(64).well).toBe(Math.fround(0.72));
   });
 
-  it('wear the right colours when they are used for another one', () => {
+  it('wear the strong colour of a new side at once', () => {
     const camera = closeBy(['a']);
     frame(camera, {}, 60);
-    frame(camera, { searchQuery: 'nothing' }, 120);
-    const other = [marker('z', { kind: 'fleet', color: '#00ff00' })];
-    onScreen(...other);
-    frame(camera, { markers: other, searchQuery: '' });
-    develop('z');
-    frame(camera);
-    const face = parts(0).find((p) => p.renderOrder === 4)!;
-    expect(face.geometry).toBe(chevron);
-    expect(face.material.color.getHexString()).toBe('00ff00');
+    expect(row(0).strong).toEqual(strongOf('#ff8800').toArray().map(Math.fround));
+    frame(camera, { markers: markers.map((m) => ({ ...m, color: '#004400' })) });
+    expect(row(0).strong).toEqual(strongOf('#004400').toArray().map(Math.fround));
+    expect(row(0).color).toEqual(new THREE.Color('#004400').toArray().map(Math.fround));
   });
 
   it('stay signs on a phone, except for a planet that was designed', () => {
@@ -404,27 +459,23 @@ describe('markers close by', () => {
     onScreen(...designed);
     const camera = cameraAt(NEAR);
     frame(camera, { markers: designed, plain: true });
-    develop('c');
-    frame(camera);
-    expect(stack()).toEqual([{ signs: [0, 1] }, { close: 2 }, { signs: [3] }]);
+    for (const { id } of designed) develop(id);
+    frame(camera, {}, 120);
+    const [a, b, d] = signs('a', 'b', 'd');
+    expect(stack()).toEqual([a, b, ['c', REAL], d]);
   });
 
   it('start at the size of the close-up someone comes back from, and settle', () => {
-    onScreen(...markers);
     closeBy(['b']);
     layer.dispose();
     layer = createMarkerLayer(root);
     const camera = cameraAt(NEAR);
     noteCloseUp('b', 20);
     frame(camera, { markers });
-    const first = closeOf(1).scale.x;
-    expect(
-      parts(1)
-        .map((p) => p.renderOrder)
-        .sort(),
-    ).toEqual([2, 3, 4, 6, 7]);
+    const first = row(1).size;
+    expect(stack()[1]).toEqual(['b', REAL]);
     frame(camera, {}, 300);
-    expect(first).toBeGreaterThan(closeOf(1).scale.x * 2);
+    expect(first).toBeGreaterThan(row(1).size * 2);
   });
 
   it('can be opened after the map has been still for long', () => {
