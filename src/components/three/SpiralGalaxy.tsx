@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import * as THREE from 'three';
-import { GRID_NOISE } from './noiseGrid';
+import { FINE_NOISE, GRID_NOISE, usePainting } from './noiseGrid';
 
 /**
  * The galactic disc, drawn as a shaded plane rather than stacked circles.
@@ -17,7 +17,41 @@ const VERTEX_SHADER = /* glsl */ `
   }
 `;
 
+/** Octaves of noise, each half as strong and about twice as fine as the one before. */
+const octaves = (noise: string) => /* glsl */ `
+  float octaves(vec2 p, int from, int to) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < to; i++) {
+      if (i >= from) v += a * ${noise}(p);
+      p *= 2.07;
+      a *= 0.5;
+    }
+    return v / 0.96875;
+  }
+`;
+
+/** Pixels along each side of the picture with the coarse octaves. It takes 4 MB. */
+const COARSE_SIZE = 1024;
+
+/** The galaxy never changes, so its coarse noise is painted once. The fine grain would need far too large a picture. */
+const coarse = (radius: number) => /* glsl */ `
+  varying vec2 v;
+  ${FINE_NOISE}
+  ${octaves('fineNoise')}
+  void main() {
+    vec2 p = v * ${radius.toFixed(1)};
+    gl_FragColor = vec4(
+      octaves(p * 0.02, 0, 5),
+      octaves(p * 0.075, 0, 3),
+      octaves(p * 0.22, 0, 2),
+      1.0
+    );
+  }
+`;
+
 const FRAGMENT_SHADER = /* glsl */ `
+  uniform sampler2D uCoarse;
   uniform float uRadius;
   uniform float uArms;
   uniform float uTwist;
@@ -32,19 +66,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   varying vec2 vPos;
 
   ${GRID_NOISE}
-  float fbm(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    float total = 0.0;
-    for (int i = 0; i < 5; i++) {
-      v += a * noise(p);
-      total += a;
-      p *= 2.07;
-      a *= 0.5;
-    }
-    return v / total;
-  }
-
+  ${octaves('noise')}
   void main() {
     float r = length(vPos) / uRadius;
     if (r > 1.0) discard;
@@ -63,12 +85,13 @@ const FRAGMENT_SHADER = /* glsl */ `
 
     // Perfect arms read as a logo. Three noise scales — clumps, filaments,
     // grain — are what turn them into structure.
-    arm *= 0.35 + 1.2 * fbm(vPos * 0.02);
-    arm *= 0.55 + 0.9 * fbm(vPos * 0.075);
-    arm *= 0.70 + 0.6 * fbm(vPos * 0.22);
+    vec3 rough = textureLod(uCoarse, vPos / uRadius * 0.5 + 0.5, 0.0).rgb;
+    arm *= 0.35 + 1.2 * rough.r;
+    arm *= 0.55 + 0.9 * (rough.g + octaves(vPos * 0.075, 3, 5));
+    arm *= 0.70 + 0.6 * (rough.b + octaves(vPos * 0.22, 2, 5));
 
-    // Star-forming knots: rare bright spots strung along the arms.
-    float knot = pow(fbm(vPos * 0.3 + 11.0), 6.0) * arm * smoothstep(0.08, 0.25, r);
+    // Star-forming knots: rare bright spots strung along the arms. Too sharp for the coarse picture.
+    float knot = pow(octaves(vPos * 0.3 + 11.0, 0, 5), 6.0) * arm * smoothstep(0.08, 0.25, r);
 
     // Three separate falloffs: a tight white core, a broad central glow, and
     // the disc itself. One curve cannot be both a bulge and a spiral.
@@ -125,11 +148,14 @@ export function SpiralGalaxy({
   midColor = '#3f7fd8',
   outerColor = '#3a1f7a',
 }: SpiralGalaxyProps) {
+  const shader = useMemo(() => coarse(radius), [radius]);
+  const rough = usePainting(COARSE_SIZE, THREE.RGBAFormat, shader);
   const material = useMemo(
     () =>
       new THREE.ShaderMaterial({
         uniforms: {
           uGrid: { value: grid },
+          uCoarse: { value: rough },
           uRadius: { value: radius },
           uArms: { value: arms },
           uTwist: { value: twist },
@@ -150,6 +176,7 @@ export function SpiralGalaxy({
       }),
     [
       grid,
+      rough,
       radius,
       arms,
       twist,

@@ -1,21 +1,61 @@
 /** How the living galaxy is painted. Its arms turn as one pattern, and all of it shares one clock. */
 
-import { GRID_NOISE } from '@/components/three/noiseGrid';
+import { FINE_NOISE, GRID_NOISE } from '@/components/three/noiseGrid';
 
 export const RADIUS = 220;
 const ARMS = '4.0';
 const TWIST = '1.9';
 
-const NOISE = /* glsl */ `
-  ${GRID_NOISE}
-  float fbm(vec2 p) {
+const octaves = (noise: string, name: string) => /* glsl */ `
+  float ${name}(vec2 p, int from, int to) {
     float v = 0.0, a = 0.5;
-    for (int i = 0; i < 5; i++) {
-      v += a * noise(p);
+    for (int i = 0; i < to; i++) {
+      if (i >= from) v += a * ${noise}(p);
       p = p * 2.07 + 3.1;
       a *= 0.5;
     }
     return v / 0.97;
+  }
+`;
+
+const NOISE = /* glsl */ `
+  ${GRID_NOISE}
+  ${octaves('noise', 'octaves')}
+  float fbm(vec2 p) {
+    return octaves(p, 0, 5);
+  }
+`;
+
+/** Half the width of the two pictures below, on the map. The gas churns a little past its own edge. */
+const REACH = 240;
+export const COARSE_SIZE = 1024;
+export const CHURN_SIZE = 1024;
+
+/** The coarse noise in the gas that does not change by itself. Painted once. */
+export const COARSE = /* glsl */ `
+  varying vec2 v;
+  ${FINE_NOISE}
+  ${octaves('fineNoise', 'octaves')}
+  void main() {
+    vec2 q = v * ${REACH}.0;
+    gl_FragColor = vec4(
+      octaves(q * 0.021, 0, 5),
+      octaves(q * 0.23, 0, 2),
+      octaves(q * 0.2 + 11.0, 0, 1),
+      octaves(q * 0.045 + 3.0, 0, 4)
+    );
+  }
+`;
+
+/** How the gas churns at this moment, painted for every frame. Each number takes two channels to be exact enough. */
+export const CHURN = /* glsl */ `
+  uniform float uTime;
+  varying vec2 v;
+  ${NOISE}
+  void main() {
+    vec2 p = v * ${REACH}.0 * 0.021;
+    vec2 churn = vec2(fbm(p + uTime * 0.018), fbm(p - uTime * 0.015 + 7.0)) * 255.0;
+    gl_FragColor = vec4(floor(churn) / 255.0, fract(churn));
   }
 `;
 
@@ -39,6 +79,7 @@ export const GAS_VERTEX = /* glsl */ `
 export const GAS = /* glsl */ `
   uniform float uTime, uTurn, uLight;
   uniform vec3 uCore, uInner, uMid, uOuter, uRose;
+  uniform sampler2D uCoarse, uChurn;
   varying vec2 v;
   ${NOISE}
 
@@ -49,20 +90,23 @@ export const GAS = /* glsl */ `
     float c = cos(uTurn), s = sin(uTurn);
     vec2 p = mat2(c, s, -s, c) * v;
     // The gas also churns within the arms.
-    vec2 churn = vec2(fbm(p * 0.021 + uTime * 0.018), fbm(p * 0.021 - uTime * 0.015 + 7.0)) - 0.5;
+    vec4 parts = textureLod(uChurn, p / ${REACH * 2}.0 + 0.5, 0.0);
+    vec2 churn = parts.xy + parts.zw / 255.0 - 0.5;
     vec2 q = p + churn * 26.0 * smoothstep(0.05, 0.4, r);
 
     float ang = atan(q.y, q.x), lr = log(max(length(q) / ${RADIUS}.0, 0.004));
     float phase = ang * ${ARMS} - ${TWIST} * lr * ${ARMS};
     float arm = pow(0.5 + 0.5 * cos(phase), 2.2);
     arm = max(arm, pow(0.5 + 0.5 * cos(phase * 2.0 + 1.3), 3.0) * 0.4);
-    arm *= 0.3 + 1.25 * fbm(q * 0.021);
+    vec4 rough = textureLod(uCoarse, q / ${REACH * 2}.0 + 0.5, 0.0);
+    arm *= 0.3 + 1.25 * rough.r;
     arm *= 0.5 + 1.0 * fbm(q * 0.08 + uTime * 0.02);
-    arm *= 0.7 + 0.6 * fbm(q * 0.23);
+    arm *= 0.7 + 0.6 * (rough.g + octaves(q * 0.23, 2, 5));
 
     // Waves of new stars run outwards along the arms.
     float wave = pow(0.5 + 0.5 * sin(lr * 7.0 - uTime * 0.55), 6.0);
-    float knot = pow(fbm(q * 0.2 + 11.0), 5.5) * pow(fbm(q * 0.045 + 3.0), 1.5) * arm
+    float knot = pow(rough.b + octaves(q * 0.2 + 11.0, 1, 5), 5.5)
+      * pow(rough.a + octaves(q * 0.045 + 3.0, 4, 5), 1.5) * arm
       * smoothstep(0.12, 0.34, r) * (0.5 + 2.6 * wave);
     float breath = 1.0 + 0.07 * sin(uTime * 0.7) + 0.04 * sin(uTime * 1.9);
     float bulge = exp(-r * r * 90.0 / breath), inner = exp(-r * r * 9.0), disc = exp(-r * 1.25);
@@ -126,16 +170,7 @@ const EVENT = /* glsl */ `
 /** A cloud with lightning in it. */
 export const STORM = /* glsl */ `
   ${EVENT}
-  float fineFbm(vec2 p) {
-    float v = 0.0, a = 0.5;
-    for (int i = 0; i < 5; i++) {
-      v += a * fineNoise(p);
-      p = p * 2.07 + 3.1;
-      a *= 0.5;
-    }
-    return v / 0.97;
-  }
-
+${octaves('fineNoise', 'fineOctaves')}
   void main() {
     float r = length(v);
     if (r > 1.0) discard;
@@ -149,8 +184,8 @@ export const STORM = /* glsl */ `
     float vein = 0.0;
     // Most of the time there is no lightning to be seen, and the rest of the cloud is soft.
     if (strike > 0.001) {
-      p = v + (vec2(fineFbm(p), fineFbm(q)) - 0.5) * 0.9;
-      vein = exp(-abs(fineFbm(p * 4.0 + beat) - 0.5) * 60.0) * near;
+      p = v + (vec2(fineOctaves(p, 0, 5), fineOctaves(q, 0, 5)) - 0.5) * 0.9;
+      vein = exp(-abs(fineOctaves(p * 4.0 + beat, 0, 5) - 0.5) * 60.0) * near;
     } else {
       p = v + (vec2(fbm(p), fbm(q)) - 0.5) * 0.9;
     }
