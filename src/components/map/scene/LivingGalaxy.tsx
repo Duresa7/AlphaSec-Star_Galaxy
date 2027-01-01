@@ -31,6 +31,7 @@ interface Shared {
   uTime: { value: number };
   uTurn: { value: number };
   uLight: { value: number };
+  uGrid: { value: THREE.Texture };
 }
 
 /** Seconds for the arms to go round once. */
@@ -257,16 +258,23 @@ export function LivingGalaxy({
   colors,
   light,
   closeUp,
+  grid,
 }: {
   colors: GalaxyColors;
   light: number;
   closeUp: boolean;
+  grid: THREE.Texture;
 }) {
   const still = useReducedMotion() ?? false;
   const shared = useMemo<Shared>(
-    () => ({ uTime: { value: 0 }, uTurn: { value: 0 }, uLight: { value: light } }),
+    () => ({
+      uTime: { value: 0 },
+      uTurn: { value: 0 },
+      uLight: { value: light },
+      uGrid: { value: grid },
+    }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the light follows every frame
-    [],
+    [grid],
   );
   useFrame((_, dt) => {
     // Held up by loading, it goes on from where it was instead of leaping ahead.

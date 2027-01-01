@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import * as THREE from 'three';
+import { GRID_NOISE } from './noiseGrid';
 
 /**
  * The galactic disc, drawn as a shaded plane rather than stacked circles.
@@ -30,18 +31,7 @@ const FRAGMENT_SHADER = /* glsl */ `
 
   varying vec2 vPos;
 
-  float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-  }
-
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
-  }
-
+  ${GRID_NOISE}
   float fbm(vec2 p) {
     float v = 0.0;
     float a = 0.5;
@@ -106,6 +96,7 @@ const FRAGMENT_SHADER = /* glsl */ `
 `;
 
 export interface SpiralGalaxyProps {
+  grid: THREE.Texture;
   radius?: number;
   /** Number of spiral arms. */
   arms?: number;
@@ -122,6 +113,7 @@ export interface SpiralGalaxyProps {
 }
 
 export function SpiralGalaxy({
+  grid,
   radius = 260,
   arms = 4,
   twist = 1.9,
@@ -137,6 +129,7 @@ export function SpiralGalaxy({
     () =>
       new THREE.ShaderMaterial({
         uniforms: {
+          uGrid: { value: grid },
           uRadius: { value: radius },
           uArms: { value: arms },
           uTwist: { value: twist },
@@ -155,7 +148,19 @@ export function SpiralGalaxy({
         side: THREE.DoubleSide,
         fog: false,
       }),
-    [radius, arms, twist, dust, brightness, opacity, coreColor, innerColor, midColor, outerColor],
+    [
+      grid,
+      radius,
+      arms,
+      twist,
+      dust,
+      brightness,
+      opacity,
+      coreColor,
+      innerColor,
+      midColor,
+      outerColor,
+    ],
   );
 
   return (

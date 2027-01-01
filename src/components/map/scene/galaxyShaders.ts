@@ -1,20 +1,13 @@
 /** How the living galaxy is painted. Its arms turn as one pattern, and all of it shares one clock. */
 
+import { GRID_NOISE } from '@/components/three/noiseGrid';
+
 export const RADIUS = 220;
 const ARMS = '4.0';
 const TWIST = '1.9';
 
 const NOISE = /* glsl */ `
-  float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-  }
-
-  float noise(vec2 p) {
-    vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
-  }
-
+  ${GRID_NOISE}
   float fbm(vec2 p) {
     float v = 0.0, a = 0.5;
     for (int i = 0; i < 5; i++) {
@@ -133,19 +126,36 @@ const EVENT = /* glsl */ `
 /** A cloud with lightning in it. */
 export const STORM = /* glsl */ `
   ${EVENT}
+  float fineFbm(vec2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 5; i++) {
+      v += a * fineNoise(p);
+      p = p * 2.07 + 3.1;
+      a *= 0.5;
+    }
+    return v / 0.97;
+  }
+
   void main() {
     float r = length(v);
     if (r > 1.0) discard;
-    vec2 p = v + (vec2(fbm(v * 2.0 + uSeed + uTime * 0.03), fbm(v * 2.0 - uSeed)) - 0.5) * 0.9;
-    float edge = smoothstep(1.0, 0.25, r);
-    float gas = smoothstep(0.38, 0.85, fbm(p * 2.6 + uSeed)) * edge;
-
     float beat = floor(uTime * 0.9 + uSeed), f = fract(uTime * 0.9 + uSeed);
     float strike = step(0.55, hash(vec2(beat, uSeed)))
       * (exp(-f * 14.0) + 0.7 * exp(-abs(f - 0.17) * 30.0));
     vec2 at = vec2(hash(vec2(beat, 2.0)), hash(vec2(beat, 5.0))) - 0.5;
     float near = exp(-dot(v - at, v - at) * 7.0);
-    float vein = exp(-abs(fbm(p * 4.0 + beat) - 0.5) * 60.0) * near;
+
+    vec2 p = v * 2.0 + uSeed + uTime * 0.03, q = v * 2.0 - uSeed;
+    float vein = 0.0;
+    // Most of the time there is no lightning to be seen, and the rest of the cloud is soft.
+    if (strike > 0.001) {
+      p = v + (vec2(fineFbm(p), fineFbm(q)) - 0.5) * 0.9;
+      vein = exp(-abs(fineFbm(p * 4.0 + beat) - 0.5) * 60.0) * near;
+    } else {
+      p = v + (vec2(fbm(p), fbm(q)) - 0.5) * 0.9;
+    }
+    float edge = smoothstep(1.0, 0.25, r);
+    float gas = smoothstep(0.38, 0.85, fbm(p * 2.6 + uSeed)) * edge;
 
     vec3 color = mix(uColor, vec3(0.9, 0.95, 1.0), clamp(strike * (near + vein), 0.0, 0.9));
     float a = gas * 0.58 + strike * (gas * near * 1.3 + vein * 0.8) * edge;
