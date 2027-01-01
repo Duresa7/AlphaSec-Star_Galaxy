@@ -1,6 +1,6 @@
-import { loadMapRow } from '@/data/supabaseStorage';
 import type { Fleet, StarSystem } from '@/types';
 import { logger } from '@/utils/logger';
+import { readTogether } from './readTogether';
 
 export type MarkerKind = 'system' | 'fleet';
 
@@ -9,6 +9,17 @@ const RETRY_MS = [1000, 4000, 10_000];
 /** Rows being read now. Forgetting an entry drops whatever its read brings back. */
 const reads = new Map<string, { again: boolean }>();
 const keyOf = (kind: MarkerKind, id: string) => `${kind}:${id}`;
+
+const pauses = new Map<number, Promise<void>>();
+/** Rows that failed in the same turn share one timer, so that they are asked for together again. */
+function pause(ms: number) {
+  const begun = pauses.get(ms);
+  if (begun) return begun;
+  const over = new Promise<void>((resolve) => setTimeout(resolve, ms));
+  pauses.set(ms, over);
+  queueMicrotask(() => pauses.delete(ms));
+  return over;
+}
 
 /**
  * Reads one row of the shared map. Asking again during a read makes for one more read after it,
@@ -39,7 +50,7 @@ export async function refetch(
   while (read.again) {
     read.again = false;
     try {
-      const item = await loadMapRow(kind, id);
+      const item = await readTogether(kind, id, dropped);
       if (dropped()) return;
       failures = 0;
       onRow(item);
@@ -51,7 +62,7 @@ export async function refetch(
         return;
       }
       logger.warn(`Could not read ${key}, trying again.`, error);
-      await new Promise((resolve) => setTimeout(resolve, RETRY_MS[failures++]));
+      await pause(RETRY_MS[failures++]);
       if (dropped()) return;
       read.again = true;
     }
