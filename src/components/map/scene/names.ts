@@ -21,28 +21,94 @@ export interface Ranking {
   room: Map<string, number>;
 }
 
+interface Point {
+  marker: Marker;
+  rank: number;
+}
+
+type Tree = { first: number } & (
+  { points: Point[] } | { axis: 'x' | 'z'; split: number; left: Tree; right: Tree }
+);
+
+const byX = (a: Point, b: Point) => a.marker.x - b.marker.x;
+const byZ = (a: Point, b: Point) => a.marker.z - b.marker.z;
+
+/** A balanced k-d tree. Split the longer side, even for a line of markers. */
+function indexPlaces(points: Point[]): Tree {
+  if (points.length <= 8) return { first: 0, points };
+  let minX = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxZ = -Infinity;
+  for (const { marker } of points) {
+    const { x, z } = marker;
+    // A non-finite coordinate defeats spatial pruning. Keep the original full scan.
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return { first: 0, points };
+    minX = Math.min(minX, x);
+    minZ = Math.min(minZ, z);
+    maxX = Math.max(maxX, x);
+    maxZ = Math.max(maxZ, z);
+  }
+  const axis = maxX - minX >= maxZ - minZ ? 'x' : 'z';
+  points.sort(axis === 'x' ? byX : byZ);
+  const mid = Math.floor(points.length / 2);
+  return {
+    first: 0,
+    axis,
+    split: points[mid].marker[axis],
+    left: indexPlaces(points.slice(0, mid)),
+    right: indexPlaces(points.slice(mid)),
+  };
+}
+
+/** After sorting, each branch knows the earliest name it contains. */
+function setFirst(tree: Tree): number {
+  tree.first =
+    'points' in tree
+      ? tree.points.reduce((first, p) => Math.min(first, p.rank), Infinity)
+      : Math.min(setFirst(tree.left), setFirst(tree.right));
+  return tree.first;
+}
+
+function nearest(of: Marker, tree: Tree, before = Infinity, best = Infinity): number {
+  if (tree.first >= before) return best;
+  if ('points' in tree) {
+    for (const { marker, rank } of tree.points) {
+      if (rank < before && marker !== of) {
+        best = Math.min(best, Math.hypot(marker.x - of.x, marker.z - of.z));
+      }
+    }
+    return best;
+  }
+  // Nothing across the split can be closer than the split itself.
+  const delta = of[tree.axis] - tree.split;
+  best = nearest(of, delta < 0 ? tree.left : tree.right, before, best);
+  if (Math.abs(delta) >= best) return best;
+  return nearest(of, delta < 0 ? tree.right : tree.left, before, best);
+}
+
 /** Major places first, then the ones that stand alone, which nobody could mistake. */
 export function rankNames(markers: Marker[]): Ranking {
-  const away = (a: Marker, b: Marker) => Math.hypot(a.x - b.x, a.z - b.z);
-  const nearest = (of: Marker, others: Marker[], count = others.length) => {
-    let least = Infinity;
-    for (let i = 0; i < count; i++) {
-      if (others[i] !== of) least = Math.min(least, away(others[i], of));
-    }
-    return least;
-  };
-  const alone = new Map(markers.map((m) => [m.id, nearest(m, markers)]));
+  // Everyone is eligible for the first pass. Assign ranks only after isolation is known.
+  const points = markers.map((marker) => ({ marker, rank: 0 }));
+  const tree = indexPlaces([...points]);
+  const alone = new Map(markers.map((m) => [m.id, nearest(m, tree)]));
   const order = (a: Marker, b: Marker) =>
     b.standing - a.standing ||
     Number(b.kind === 'system') - Number(a.kind === 'system') ||
     b.weight - a.weight ||
     alone.get(b.id)! - alone.get(a.id)! ||
     a.id.localeCompare(b.id);
-  const ordered = [...markers].sort(order);
+  points.sort((a, b) => order(a.marker, b.marker));
+  const ordered = points.map((point, i) => {
+    point.rank = i;
+    return point.marker;
+  });
+  setFirst(tree);
   const room = new Map(
     ordered.map((m, i) => {
       if (m.standing) return [m.id, Infinity];
-      const fromBetter = nearest(m, ordered, i);
+      const fromBetter = nearest(m, tree, i);
       const own = m.kind === 'system' ? alone.get(m.id)! / ALONE : 0;
       return [m.id, Math.max(fromBetter, own)];
     }),
