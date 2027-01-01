@@ -42,6 +42,7 @@ import { LaneCard } from '../lanes/LaneCard';
 import { Lanes } from '../lanes/Lanes';
 import { lanePointer } from '../lanes/pointed';
 import { mapHandlers } from './handlers';
+import { labelCollisions, type Box } from './labelCollisions';
 import { comesFirst, farOut, hasRoom, rankNames } from './names';
 import { MapMarker } from './MapMarker';
 import { chevron, disc, ring } from './markerShapes';
@@ -157,7 +158,6 @@ type Side = 'below' | 'above' | 'right' | 'left';
 const SIDES: Side[] = ['below', 'above', 'right', 'left'];
 /** Where names were on the map that Classic keeps. */
 const CLASSIC_SIDES: Side[] = ['above', 'below', 'right', 'left'];
-type Box = [x: number, y: number, w: number, h: number];
 
 /** Top-left corner of a label on one side of its marker. */
 function labelCorner(spot: ScreenSpot, w: number, h: number, side: Side): [number, number] {
@@ -258,13 +258,14 @@ function Projector({
     const elapsed = clock.elapsedTime - lastSort.current;
     if (elapsed > LABEL_SORT_SECONDS || elapsed < 0 || (!onMap && shown.current.size)) {
       lastSort.current = clock.elapsedTime;
-      const taken: Box[] = [];
+      let collisions: ReturnType<typeof labelCollisions> | undefined;
       const next = new Map<string, Side>();
       const consider = (m: Marker, force: boolean) => {
         const spot = screenSpots.get(m.id);
         const el = labels.current.get(m.id);
         if (!spot || !el || spot.x < -80 || spot.x > w + 80 || spot.y < -40 || spot.y > h + 40)
           return;
+        collisions ??= labelCollisions(screenSpots, w, h);
         const [lw, lh] = [el.offsetWidth, el.offsetHeight];
         const was = shown.current.get(m.id);
         // The side a name is already on is tried first and made a little easier to keep, so names
@@ -272,23 +273,9 @@ function Projector({
         let choice: { box: Box; side: Side; hides: number } | null = null;
         for (const side of was ? [was, ...sides.filter((x) => x !== was)] : sides) {
           const [x, y] = labelCorner(spot, lw, lh, side);
-          const pad = was === side ? -2 : 3;
-          const clash = taken.some(
-            ([tx, ty, tw, th]) =>
-              x < tx + tw + pad && x + lw + pad > tx && y < ty + th + pad && y + lh + pad > ty,
-          );
+          const clash = collisions.clashes(x, y, lw, lh, was === side);
           if (clash && !(force && side === sides[0])) continue;
-          const slack = was === side ? 5 : 0;
-          let hides = 0;
-          for (const [id, o] of screenSpots) {
-            const covered =
-              id !== m.id &&
-              o.x + o.r - slack > x &&
-              o.x - o.r + slack < x + lw &&
-              o.y + o.r - slack > y &&
-              o.y - o.r + slack < y + lh;
-            if (covered) hides += o.r;
-          }
+          const hides = collisions.hiddenRadius(m.id, x, y, lw, lh, was === side);
           if (!choice || hides < choice.hides) choice = { box: [x, y, lw, lh], side, hides };
           if (!hides) break;
         }
@@ -297,7 +284,7 @@ function Projector({
         const waits = !force && !ui.searchQuery && !(ranking && comesFirst(m));
         if (choice?.hides && waits && m.weight < enough) return;
         if (!choice) return;
-        taken.push(choice.box);
+        collisions.take(choice.box);
         next.set(m.id, choice.side);
       };
       if (onMap) {
