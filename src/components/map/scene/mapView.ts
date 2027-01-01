@@ -148,13 +148,33 @@ function extent(values: number[]): [number, number] {
   return [near[0], near[near.length - 1]];
 }
 
+type Charted = Pick<ReturnType<typeof useGalaxyDataStore.getState>, 'systems' | 'fleets'>;
+
+function areaOf({ systems, fleets }: Charted) {
+  const points = [...systems, ...fleets].map((item) => item.position);
+  if (!points.length) return null;
+  return { x: extent(points.map((p) => p.x)), z: extent(points.map((p) => p.z)) };
+}
+
+let measured: (Charted & { area: ReturnType<typeof areaOf> }) | undefined;
+
+/** Where the charted galaxy lies. Asked in every frame, and it only changes with what is on it. */
+function chartedArea() {
+  const { systems, fleets } = useGalaxyDataStore.getState();
+  if (measured?.systems !== systems || measured.fleets !== fleets) {
+    measured = { systems, fleets, area: areaOf({ systems, fleets }) };
+  }
+  return measured.area;
+}
+
 /** Straight above the charted galaxy, close enough to fill the uncovered area. */
 export function wholeGalaxy(): CameraPose {
-  const { systems, fleets } = useGalaxyDataStore.getState();
-  const points = [...systems, ...fleets].map((item) => item.position);
-  if (!points.length) return DEFAULT_MAP_POSE;
-  const [x0, x1] = extent(points.map((p) => p.x));
-  const [z0, z1] = extent(points.map((p) => p.z));
+  const area = chartedArea();
+  if (!area) return DEFAULT_MAP_POSE;
+  const {
+    x: [x0, x1],
+    z: [z0, z1],
+  } = area;
   const free = freeArea(mapView.insets);
   const perPixel = Math.max((x1 - x0 + EDGE * 2) / free.width, (z1 - z0 + EDGE * 2) / free.height);
   return {

@@ -16,7 +16,9 @@ import { WORLD_KINDS } from '@/config/worlds';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { getPlanetModelPath } from '@/utils/planetModels';
 import { createTableMaterial } from '../upclose/tableMaterial';
-import { developer, pictureMaterial, sheet as flat } from './markerShapes';
+import { closePaints } from './markerClose';
+import { developer, sheet as flat } from './markerShapes';
+import { signMaterial } from './markerSigns';
 
 /** Any planet with a model of its own. They are all drawn the same way. */
 const MODEL_PLANET = 'tatooine-prime';
@@ -115,14 +117,17 @@ function Table({ bloomed }: { bloomed: boolean }) {
   return null;
 }
 
-let sheet: THREE.Mesh | undefined;
-const buildSheet = () => (sheet ??= new THREE.Mesh(flat, pictureMaterial()));
+let samples: THREE.Group | undefined;
+const buildMarkers = () =>
+  (samples ??= new THREE.Group().add(
+    ...[signMaterial(), ...closePaints()].map((paint) => new THREE.Mesh(flat, paint)),
+  ));
 let paper: THREE.Mesh | undefined;
 const buildPaper = () => (paper ??= new THREE.Mesh(flat, developer()));
 
-/** Showing a picture on a marker, and turning one that was just taken into a picture. */
+/** Drawing markers from afar and close by, and turning what was just taken into a picture. */
 function MarkerPictures() {
-  usePrepared(buildSheet, false);
+  usePrepared(buildMarkers, false);
   usePrepared(buildPaper, true, true);
   return null;
 }

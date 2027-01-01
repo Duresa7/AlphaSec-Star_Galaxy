@@ -27,10 +27,13 @@ const fresh = (note: Note | null | undefined, id: string) =>
     ? note
     : null;
 
-export function noteMarker(id: string, size: number, aside = HERE) {
+/** The note can be kept, and dated anew for as long as the marker stays as it is. */
+export function noteMarker(id: string, size: number, aside = HERE): Note {
+  const now = { id, size, aside, at: performance.now() };
   const note = markers.get(id);
-  if (note) Object.assign(note, { size, aside, at: performance.now() });
-  else markers.set(id, { id, size, aside, at: performance.now() });
+  if (note) return Object.assign(note, now);
+  markers.set(id, now);
+  return now;
 }
 
 export const forgetMarker = (id: string) =>
