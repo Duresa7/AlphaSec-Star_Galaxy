@@ -6,21 +6,17 @@ export const RADIUS = 220;
 const ARMS = '4.0';
 const TWIST = '1.9';
 
-const octaves = (noise: string, name: string) => /* glsl */ `
-  float ${name}(vec2 p, int from, int to) {
+const OCTAVES = /* glsl */ `
+  float octaves(vec2 p, int from, int to) {
     float v = 0.0, a = 0.5;
     for (int i = 0; i < to; i++) {
-      if (i >= from) v += a * ${noise}(p);
+      if (i >= from) v += a * noise(p);
       p = p * 2.07 + 3.1;
       a *= 0.5;
     }
     return v / 0.97;
   }
-`;
 
-const NOISE = /* glsl */ `
-  ${GRID_NOISE}
-  ${octaves('noise', 'octaves')}
   float fbm(vec2 p) {
     return octaves(p, 0, 5);
   }
@@ -35,7 +31,7 @@ export const CHURN_SIZE = 1024;
 export const COARSE = /* glsl */ `
   varying vec2 v;
   ${FINE_NOISE}
-  ${octaves('fineNoise', 'octaves')}
+  ${OCTAVES}
   void main() {
     vec2 q = v * ${REACH}.0;
     gl_FragColor = vec4(
@@ -51,7 +47,8 @@ export const COARSE = /* glsl */ `
 export const CHURN = /* glsl */ `
   uniform float uTime;
   varying vec2 v;
-  ${NOISE}
+  ${GRID_NOISE}
+  ${OCTAVES}
   void main() {
     vec2 p = v * ${REACH}.0 * 0.021;
     vec2 churn = vec2(fbm(p + uTime * 0.018), fbm(p - uTime * 0.015 + 7.0)) * 255.0;
@@ -81,7 +78,8 @@ export const GAS = /* glsl */ `
   uniform vec3 uCore, uInner, uMid, uOuter, uRose;
   uniform sampler2D uCoarse, uChurn;
   varying vec2 v;
-  ${NOISE}
+  ${GRID_NOISE}
+  ${OCTAVES}
 
   void main() {
     float r = length(v) / ${RADIUS}.0;
@@ -164,34 +162,26 @@ const EVENT = /* glsl */ `
   uniform float uTime, uSeed, uLight;
   uniform vec3 uColor;
   varying vec2 v;
-  ${NOISE}
+  ${FINE_NOISE}
+  ${OCTAVES}
 `;
 
 /** A cloud with lightning in it. */
 export const STORM = /* glsl */ `
   ${EVENT}
-${octaves('fineNoise', 'fineOctaves')}
   void main() {
     float r = length(v);
     if (r > 1.0) discard;
+    vec2 p = v + (vec2(fbm(v * 2.0 + uSeed + uTime * 0.03), fbm(v * 2.0 - uSeed)) - 0.5) * 0.9;
+    float edge = smoothstep(1.0, 0.25, r);
+    float gas = smoothstep(0.38, 0.85, fbm(p * 2.6 + uSeed)) * edge;
+
     float beat = floor(uTime * 0.9 + uSeed), f = fract(uTime * 0.9 + uSeed);
     float strike = step(0.55, hash(vec2(beat, uSeed)))
       * (exp(-f * 14.0) + 0.7 * exp(-abs(f - 0.17) * 30.0));
     vec2 at = vec2(hash(vec2(beat, 2.0)), hash(vec2(beat, 5.0))) - 0.5;
     float near = exp(-dot(v - at, v - at) * 7.0);
-
-    vec2 p = v * 2.0 + uSeed + uTime * 0.03, q = v * 2.0 - uSeed;
-    float vein = 0.0;
-    // Most of a cloud is soft, and only lightning shows a difference. Asking about the strike alone
-    // makes some drivers work its random numbers out anew, and the lightning jumps.
-    if (strike * near > 0.001) {
-      p = v + (vec2(fineOctaves(p, 0, 5), fineOctaves(q, 0, 5)) - 0.5) * 0.9;
-      vein = exp(-abs(fineOctaves(p * 4.0 + beat, 0, 5) - 0.5) * 60.0) * near;
-    } else {
-      p = v + (vec2(fbm(p), fbm(q)) - 0.5) * 0.9;
-    }
-    float edge = smoothstep(1.0, 0.25, r);
-    float gas = smoothstep(0.38, 0.85, fbm(p * 2.6 + uSeed)) * edge;
+    float vein = exp(-abs(fbm(p * 4.0 + beat) - 0.5) * 60.0) * near;
 
     vec3 color = mix(uColor, vec3(0.9, 0.95, 1.0), clamp(strike * (near + vein), 0.0, 0.9));
     float a = gas * 0.58 + strike * (gas * near * 1.3 + vein * 0.8) * edge;

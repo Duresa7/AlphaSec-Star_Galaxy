@@ -13,8 +13,7 @@ import * as THREE from 'three';
 const SIZE = 2048;
 const HALF = SIZE / 2;
 
-/** `fineNoise` works everything out in full. */
-export const FINE_NOISE = /* glsl */ `
+const HASH = /* glsl */ `
   float hash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
   }
@@ -23,19 +22,23 @@ export const FINE_NOISE = /* glsl */ `
     return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
                mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
   }
+`;
 
-  float fineNoise(vec2 p) {
-    vec2 i = floor(p), f = p - i;
+/** `noise`, worked out in full. */
+export const FINE_NOISE = /* glsl */ `
+  ${HASH}
+  float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
     return blend(i, f * f * (3.0 - 2.0 * f));
   }
 `;
 
-/** `noise` is the same from the grid, which the uniforms need as `uGrid`. Only very thin lines show a difference. */
+/** The same `noise`, looked up in the grid that the uniforms need as `uGrid`. Too coarse for thin lines. */
 export const GRID_NOISE = /* glsl */ `
   uniform sampler2D uGrid;
-  ${FINE_NOISE}
+  ${HASH}
   float noise(vec2 p) {
-    vec2 i = floor(p), f = p - i, u = f * f * (3.0 - 2.0 * f);
+    vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
     // Off the grid, where the clouds drift to after about half an hour, there is nothing to look up.
     if (max(abs(i.x + 0.5), abs(i.y + 0.5)) > ${HALF - 1}.0) return blend(i, u);
     return textureLod(uGrid, (i + u + ${HALF}.5) / ${SIZE}.0, 0.0).r;
@@ -108,7 +111,7 @@ export function usePainting(size: number, format: THREE.PixelFormat, shader: str
 }
 
 const FILL = /* glsl */ `
-  ${FINE_NOISE}
+  ${HASH}
   void main() {
     gl_FragColor = vec4(hash(floor(gl_FragCoord.xy) - ${HALF}.0), 0.0, 0.0, 1.0);
   }

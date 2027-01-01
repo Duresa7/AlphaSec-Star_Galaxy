@@ -18,12 +18,12 @@ const VERTEX_SHADER = /* glsl */ `
 `;
 
 /** Octaves of noise, each half as strong and about twice as fine as the one before. */
-const octaves = (noise: string) => /* glsl */ `
+const OCTAVES = /* glsl */ `
   float octaves(vec2 p, int from, int to) {
     float v = 0.0;
     float a = 0.5;
     for (int i = 0; i < to; i++) {
-      if (i >= from) v += a * ${noise}(p);
+      if (i >= from) v += a * noise(p);
       p *= 2.07;
       a *= 0.5;
     }
@@ -38,7 +38,7 @@ const COARSE_SIZE = 1024;
 const coarse = (radius: number) => /* glsl */ `
   varying vec2 v;
   ${FINE_NOISE}
-  ${octaves('fineNoise')}
+  ${OCTAVES}
   void main() {
     vec2 p = v * ${radius.toFixed(1)};
     gl_FragColor = vec4(
@@ -66,7 +66,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   varying vec2 vPos;
 
   ${GRID_NOISE}
-  ${octaves('noise')}
+  ${OCTAVES}
   void main() {
     float r = length(vPos) / uRadius;
     if (r > 1.0) discard;
