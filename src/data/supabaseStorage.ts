@@ -6,6 +6,7 @@ import { starSystems } from './galaxyData';
 import * as THREE from 'three';
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
+import { askAgain } from '@/utils/askAgain';
 import { withTimeout } from '@/utils/withTimeout';
 import { logger } from '@/utils/logger';
 import type {
@@ -403,9 +404,12 @@ export async function tryMapRows(kind: 'system' | 'fleet', ids: string[], signal
 // must tell them apart. Never upsert a draft, even when the last insert may have committed
 // without a response.
 export async function loadMapRow(kind: 'system' | 'fleet', id: string, signal?: AbortSignal) {
-  const query = supabase.from(tableOf(kind)).select('*').eq('id', id);
-  const { data, error } = await (signal ? query.abortSignal(signal) : query).maybeSingle();
-  if (error) throw error;
+  const data = await askAgain(async (one) => {
+    const query = supabase.from(tableOf(kind)).select('*').eq('id', id).abortSignal(one);
+    const answer = await query.maybeSingle();
+    if (answer.error) throw answer.error;
+    return answer.data;
+  }, signal);
   if (!data) {
     await believeNothing();
     return null;
@@ -415,14 +419,11 @@ export async function loadMapRow(kind: 'system' | 'fleet', id: string, signal?: 
 
 const MAP_ROLES = ['galaxy_user', 'admin', 'bossman'];
 
-async function ownRole() {
+async function ownRole(signal?: AbortSignal) {
   const { data: auth } = await supabase.auth.getSession();
   if (!auth.session) return null;
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', auth.session.user.id)
-    .maybeSingle();
+  const query = supabase.from('profiles').select('role').eq('id', auth.session.user.id);
+  const { data, error } = await (signal ? query.abortSignal(signal) : query).maybeSingle();
   if (error) throw error;
   return String(data?.role);
 }
@@ -432,7 +433,7 @@ async function ownRole() {
  * counts as gone, make sure that this is not the reason.
  */
 async function believeNothing() {
-  if (!MAP_ROLES.includes((await ownRole()) ?? '')) {
+  if (!MAP_ROLES.includes((await askAgain(ownRole)) ?? '')) {
     throw new Error('This account may not see the map, so an empty answer says nothing.');
   }
 }
@@ -460,11 +461,14 @@ async function loadAll<T extends { id: string }>(
   let last: string | undefined;
   let left = 0;
   for (;;) {
-    let query = supabase.from(table).select(columns, { count: 'exact' });
-    if (last !== undefined) query = query.gt('id', last);
-    if (signal) query = query.abortSignal(signal);
-    const { data, error, count } = await query.order('id').limit(PAGE).returns<T[]>();
-    if (error) throw error;
+    const after = last;
+    const { data, count } = await askAgain(async (page) => {
+      let query = supabase.from(table).select(columns, { count: 'exact' }).abortSignal(page);
+      if (after !== undefined) query = query.gt('id', after);
+      const answer = await query.order('id').limit(PAGE).returns<T[]>();
+      if (answer.error) throw answer.error;
+      return answer;
+    }, signal);
     for (const row of data) {
       if (rows.has(row.id)) throw new Error(`${table} came back out of order.`);
       rows.set(row.id, row);
@@ -512,8 +516,13 @@ export async function loadMapRows(
     let left = ids.slice(at, at + IDS_AT_ONCE);
     // A server can send fewer rows at once than were asked for.
     while (left.length) {
-      const { data, error } = await supabase.from(tableOf(kind)).select('*').in('id', left);
-      if (error) throw error;
+      const ids = left;
+      const data = await askAgain(async (page) => {
+        const query = supabase.from(tableOf(kind)).select('*').in('id', ids);
+        const answer = await query.abortSignal(page);
+        if (answer.error) throw answer.error;
+        return answer.data;
+      });
       if (!data.length) break;
       for (const row of data) {
         items.push(kind === 'system' ? dbToSystem(row as DbSystem) : dbToFleet(row as DbFleet));
@@ -694,12 +703,12 @@ export async function deleteCustomFleet(id: string, updatedAt: string | undefine
 
 export async function loadSetting(key: string, signal?: AbortSignal): Promise<unknown> {
   if (!supabaseConfigured) return null;
-  const query = supabase.from('app_settings').select('value').eq('key', key);
-  const { data, error } = await (signal ? query.abortSignal(signal) : query).maybeSingle();
-  if (error) {
-    throw error;
-  }
-  return data?.value ?? null;
+  return askAgain(async (one) => {
+    const query = supabase.from('app_settings').select('value').eq('key', key).abortSignal(one);
+    const { data, error } = await query.maybeSingle();
+    if (error) throw error;
+    return data?.value ?? null;
+  }, signal);
 }
 
 export async function updateSetting(key: string, value: number, expected: number, userId: string) {

@@ -5,6 +5,7 @@ export function answers(rows: unknown[], error: unknown = null) {
     order: () => query,
     limit: () => query,
     returns: () => query,
+    abortSignal: () => query,
     then: (done: (result: unknown) => unknown, failed?: (reason: unknown) => unknown) =>
       Promise.resolve({ data: error ? null : rows, error, count: rows.length }).then(done, failed),
   };
