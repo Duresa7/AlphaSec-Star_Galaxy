@@ -1,12 +1,18 @@
-import { useMemo } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useLayoutEffect, useMemo } from 'react';
+import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 
 /**
  * A soft cloud band on the inside of a sphere, sitting behind the starfield.
  * Gives the empty sky some colour and depth so it does not read as flat black
  * with dots on it.
+ *
+ * The clouds are soft: their finest grain is over half a degree wide. So they are worked out on a
+ * small sheet, as the camera sees them in that frame, and that is stretched over the sky.
  */
+
+/** Height of the sheet in pixels. The finest grain still gets at least three of them. */
+const SHEET_HEIGHT = 360;
 
 const VERTEX_SHADER = /* glsl */ `
   varying vec3 vDir;
@@ -17,11 +23,8 @@ const VERTEX_SHADER = /* glsl */ `
   }
 `;
 
-const FRAGMENT_SHADER = /* glsl */ `
+const CLOUDS = /* glsl */ `
   uniform float uTime;
-  uniform float uOpacity;
-  uniform vec3 uColorA;
-  uniform vec3 uColorB;
 
   varying vec3 vDir;
 
@@ -71,8 +74,30 @@ const FRAGMENT_SHADER = /* glsl */ `
     float band = 1.0 - smoothstep(0.05, 0.6, abs(d.y));
     density *= mix(0.08, 1.0, band);
 
-    vec3 rgb = mix(uColorA, uColorB, detail);
-    gl_FragColor = vec4(rgb, density * uOpacity);
+    gl_FragColor = vec4(detail, density, 0.0, 1.0);
+  }
+`;
+
+const SKY_VERTEX = /* glsl */ `
+  varying vec4 vAt;
+
+  void main() {
+    vAt = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    gl_Position = vAt;
+  }
+`;
+
+const SKY = /* glsl */ `
+  uniform sampler2D uSheet;
+  uniform float uOpacity;
+  uniform vec3 uColorA;
+  uniform vec3 uColorB;
+
+  varying vec4 vAt;
+
+  void main() {
+    vec2 clouds = textureLod(uSheet, vAt.xy / vAt.w * 0.5 + 0.5, 0.0).rg;
+    gl_FragColor = vec4(mix(uColorA, uColorB, clouds.r), clouds.g * uOpacity);
   }
 `;
 
@@ -90,33 +115,70 @@ export function Nebula({
   colorA = '#2a4d8f',
   colorB = '#6b2f7a',
 }: NebulaProps) {
+  const scene = useThree((s) => s.scene);
+  const clock = useThree((s) => s.clock);
+
+  const sky = useMemo(() => new THREE.SphereGeometry(radius, 32, 32), [radius]);
+  useLayoutEffect(() => () => sky.dispose(), [sky]);
+
+  const { sheet, clouds } = useMemo(() => {
+    const material = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 } },
+      vertexShader: VERTEX_SHADER,
+      fragmentShader: CLOUDS,
+      side: THREE.BackSide,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const clouds = new THREE.Mesh(sky, material);
+    clouds.frustumCulled = false;
+    const sheet = new THREE.WebGLRenderTarget(1, 1, {
+      format: THREE.RGFormat,
+      depthBuffer: false,
+    });
+    return { sheet, clouds };
+  }, [sky]);
+
   const material = useMemo(
     () =>
       new THREE.ShaderMaterial({
         uniforms: {
-          uTime: { value: 0 },
+          uSheet: { value: sheet.texture },
           uOpacity: { value: opacity },
           uColorA: { value: new THREE.Color(colorA) },
           uColorB: { value: new THREE.Color(colorB) },
         },
-        vertexShader: VERTEX_SHADER,
-        fragmentShader: FRAGMENT_SHADER,
+        vertexShader: SKY_VERTEX,
+        fragmentShader: SKY,
         side: THREE.BackSide,
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         fog: false,
       }),
-    [opacity, colorA, colorB],
+    [sheet, opacity, colorA, colorB],
   );
+  useLayoutEffect(() => () => material.dispose(), [material]);
 
-  useFrame((state) => {
-    material.uniforms.uTime.value = state.clock.elapsedTime;
-  });
+  useLayoutEffect(() => {
+    const size = new THREE.Vector2();
+    // Right before the map is drawn, when nothing moves the camera any more.
+    scene.onBeforeRender = (gl, _scene, camera) => {
+      gl.getDrawingBufferSize(size);
+      const height = Math.min(SHEET_HEIGHT, size.y);
+      sheet.setSize(Math.max(1, Math.round((size.x / size.y) * height)), height);
+      clouds.material.uniforms.uTime.value = clock.elapsedTime;
+      const before = gl.getRenderTarget();
+      gl.setRenderTarget(sheet);
+      gl.render(clouds, camera);
+      gl.setRenderTarget(before);
+    };
+    return () => {
+      scene.onBeforeRender = () => {};
+      sheet.dispose();
+      clouds.material.dispose();
+    };
+  }, [scene, clock, sheet, clouds]);
 
-  return (
-    <mesh material={material} renderOrder={-1} frustumCulled={false}>
-      <sphereGeometry args={[radius, 32, 32]} />
-    </mesh>
-  );
+  return <mesh geometry={sky} material={material} renderOrder={-1} frustumCulled={false} />;
 }

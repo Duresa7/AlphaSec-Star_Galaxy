@@ -4,8 +4,11 @@ import { useReducedMotion } from 'framer-motion';
 import * as THREE from 'three';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
+import { usePainting } from '@/components/three/noiseGrid';
 import {
   BATTLE,
+  COARSE,
+  COARSE_SIZE,
   COMET,
   GAS,
   GAS_VERTEX,
@@ -31,6 +34,7 @@ interface Shared {
   uTime: { value: number };
   uTurn: { value: number };
   uLight: { value: number };
+  uGrid: { value: THREE.Texture };
 }
 
 /** Seconds for the arms to go round once. */
@@ -72,6 +76,7 @@ function starField() {
 /** The arms turn as one pattern, and stars light up as they stream through them. */
 function Wheel({ shared, colors }: { shared: Shared; colors: GalaxyColors }) {
   const { core, inner, mid, outer, rose } = colors;
+  const coarse = usePainting(COARSE_SIZE, THREE.RGBAFormat, COARSE);
   const gas = useMaterial(
     () =>
       new THREE.ShaderMaterial({
@@ -80,6 +85,7 @@ function Wheel({ shared, colors }: { shared: Shared; colors: GalaxyColors }) {
         side: THREE.DoubleSide,
         uniforms: {
           ...shared,
+          uCoarse: { value: coarse },
           uCore: color(core),
           uInner: color(inner),
           uMid: color(mid),
@@ -89,7 +95,7 @@ function Wheel({ shared, colors }: { shared: Shared; colors: GalaxyColors }) {
         vertexShader: GAS_VERTEX,
         fragmentShader: GAS,
       }),
-    [shared, core, inner, mid, outer, rose],
+    [shared, coarse, core, inner, mid, outer, rose],
   );
   const stars = useMaterial(
     () =>
@@ -257,16 +263,23 @@ export function LivingGalaxy({
   colors,
   light,
   closeUp,
+  grid,
 }: {
   colors: GalaxyColors;
   light: number;
   closeUp: boolean;
+  grid: THREE.Texture;
 }) {
   const still = useReducedMotion() ?? false;
   const shared = useMemo<Shared>(
-    () => ({ uTime: { value: 0 }, uTurn: { value: 0 }, uLight: { value: light } }),
+    () => ({
+      uTime: { value: 0 },
+      uTurn: { value: 0 },
+      uLight: { value: light },
+      uGrid: { value: grid },
+    }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the light follows every frame
-    [],
+    [grid],
   );
   useFrame((_, dt) => {
     // Held up by loading, it goes on from where it was instead of leaping ahead.

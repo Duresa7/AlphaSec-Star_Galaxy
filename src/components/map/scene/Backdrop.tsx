@@ -4,6 +4,7 @@ import { Environment, Lightformer } from '@react-three/drei';
 import * as THREE from 'three';
 import { SpiralGalaxy } from '@/components/three/SpiralGalaxy';
 import { Starfield } from '@/components/three/Starfield';
+import { useNoiseGrid } from '@/components/three/noiseGrid';
 import { ProceduralSkybox } from '@/components/three/ProceduralSkybox';
 import { ClassicGrid } from './ClassicGrid';
 import { SUN_POSITION } from '@/config/lightingConfig';
@@ -78,7 +79,7 @@ function Grid({ color }: { color: string }) {
 const CLOSE_UP_LIGHT = 0.2;
 
 /** The galaxy as it was before there was a choice of looks. It only sways a little. */
-function ClassicGalaxy({ light }: { light: number }) {
+function ClassicGalaxy({ light, grid }: { light: number; grid: THREE.Texture }) {
   const spin = useRef<THREE.Group>(null);
   useFrame(({ clock }) => {
     if (spin.current) spin.current.rotation.z = Math.sin(clock.elapsedTime * 0.02) * 0.012;
@@ -86,6 +87,7 @@ function ClassicGalaxy({ light }: { light: number }) {
   return (
     <group renderOrder={-10} ref={spin} rotation={[-Math.PI / 2, 0, 0]} position={[0, -5, 0]}>
       <SpiralGalaxy
+        grid={grid}
         radius={220}
         arms={4}
         twist={1.9}
@@ -112,6 +114,7 @@ function ClassicGalaxy({ light }: { light: number }) {
 
 export function Backdrop({ look, closeUp }: { look: MapLook; closeUp: boolean }) {
   const { background, living, brightness, grid } = THEMES[look];
+  const noise = useNoiseGrid();
   const light = brightness * (closeUp ? CLOSE_UP_LIGHT : 1);
   return (
     <>
@@ -121,9 +124,9 @@ export function Backdrop({ look, closeUp }: { look: MapLook; closeUp: boolean })
         <ProceduralSkybox />
       </group>
       {living ? (
-        <LivingGalaxy colors={living} light={light} closeUp={closeUp} />
+        <LivingGalaxy colors={living} light={light} closeUp={closeUp} grid={noise} />
       ) : (
-        <ClassicGalaxy light={light} />
+        <ClassicGalaxy light={light} grid={noise} />
       )}
       {grid && !closeUp && <Grid color={grid} />}
       {look === 'classic' && !closeUp && <ClassicGrid />}
