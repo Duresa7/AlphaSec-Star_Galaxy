@@ -227,6 +227,10 @@ function Projector({
     ];
     goesBy.push(carrying, hoveredId, look, placement, landing.point, searchQuery, showLabels);
     if (rests.current(camera, dt, goesBy)) {
+      // Names would have come out the same, and keep the rhythm in which they are looked at.
+      if (clock.elapsedTime - lastSort.current > LABEL_SORT_SECONDS) {
+        lastSort.current = clock.elapsedTime;
+      }
       for (const listener of frameListeners) listener();
       return;
     }

@@ -69,7 +69,7 @@ const createMaterial = () =>
   new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    // The colours that come out are already as strong as they are to be seen.
+    // The colours that come out are already as strong as they are to be seen, as in the pictures.
     blending: THREE.CustomBlending,
     blendSrc: THREE.OneFactor,
     blendDst: THREE.OneMinusSrcAlphaFactor,
