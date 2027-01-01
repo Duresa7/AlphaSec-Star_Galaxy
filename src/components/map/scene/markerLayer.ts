@@ -129,11 +129,13 @@ export function createMarkerLayer(root: THREE.Object3D) {
 
   const take = (markers: Marker[]) => {
     const before = new Map(inOrder.map((follower) => [follower.marker.id, follower]));
-    const gone = new Set(inOrder);
+    const old = inOrder;
+    const gone = new Set(old);
     const slots = drawing.slotsFor(markers.map(({ kind }) => kind));
     inOrder = markers.map((marker, i) => {
       const slot = slots[i];
-      const known = before.get(marker.id);
+      // Two that share an ID by mistake are told apart by their place.
+      const known = old[i]?.marker.id === marker.id ? old[i] : before.get(marker.id);
       if (!known || !gone.delete(known)) return follow(marker, slot);
       if (known.marker.color !== marker.color) {
         known.color.set(marker.color);

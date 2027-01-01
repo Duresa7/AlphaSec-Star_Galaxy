@@ -17,7 +17,7 @@ import {
 } from '../src/components/map/scene/markerDrawing';
 import { screenSpots, type Marker } from '../src/components/map/scene/markers';
 import { MAP_FOV, mapView, wholeGalaxy } from '../src/components/map/scene/mapView';
-import { hangPicture } from '../src/components/map/scene/pictureStore';
+import { hangPicture, nextSitting } from '../src/components/map/scene/pictureStore';
 import { strongOf } from '../src/components/map/upclose/light';
 import { createRest, isResized, watchView } from '../src/components/map/scene/stillness';
 import { useGalaxyDataStore } from '../src/store/galaxyDataStore';
@@ -33,6 +33,8 @@ const keyOf = (id: string) => `${id} of ${roll}`;
 /** Hands in the picture of a marker, in the size that markers have at this height. */
 const develop = (id: string) =>
   hangPicture(`${keyOf(id)} small`, new THREE.Texture(), () => undefined);
+/** Who of this test waits for a picture. */
+const sitting = () => nextSitting(({ key }) => key.includes(` of ${roll}`));
 
 const marker = (id: string, more: Partial<Marker> = {}): Marker => ({
   id,
@@ -88,7 +90,7 @@ const draws = () => drawsOf(root);
 /** The marker in a slot: first all planets, and after some room all fleets. */
 const nameIn = (slot: number) => {
   const of = (kind: string) => scene.markers.filter((m) => m.kind === kind);
-  return (slot < 64 ? of('system')[slot] : of('fleet')[slot - 64]).id;
+  return (of('system')[slot] ?? of('fleet')[slot - 64]).id;
 };
 /** Everything that is drawn from the bottom to the top: whose it is, and which parts. */
 const stack = () => {
@@ -131,6 +133,19 @@ const row = (slot: number) => {
     well: n[18],
     haloAlpha: n[19],
   };
+};
+/** The picture that each marker shows, as the chip looks it up. */
+const shownBy = () => {
+  const found = new Map<string, THREE.Texture | null>();
+  const all = draws();
+  const data = table().image.data as unknown as Float32Array;
+  for (const { corners, pictures } of all) {
+    for (const { z: piece } of corners) {
+      const slot = Math.floor(piece / 8);
+      if (1 << (piece % 8) === PART.real) found.set(nameIn(slot), pictures[data[slot * 20 + 15]]);
+    }
+  }
+  return found;
 };
 const version = () => {
   draws();
@@ -263,6 +278,25 @@ describe('signs drawn together', () => {
     expect(markerMaterial()).toMatchObject({ transparent: true, depthWrite: false });
   });
 
+  // No chip here to ask, so this holds on to the lines that say so.
+  it('hand over each colour as strong as it is to be seen, which is how it is laid on', () => {
+    const { vertexShader, fragmentShader, ...material } = markerMaterial();
+    expect(material.blending).toBe(THREE.CustomBlending);
+    expect(material.blendSrc).toBe(THREE.OneFactor);
+    expect(material.blendDst).toBe(THREE.OneMinusSrcAlphaFactor);
+    expect(fragmentShader).toMatch(
+      /#include <colorspace_fragment>\s+gl_FragColor\.rgb \*= gl_FragColor\.a;/,
+    );
+    const branch = (part: number) =>
+      new RegExp(`part == ${part}\\) \\{([^}]*)\\}`).exec(vertexShader)![1];
+    expect(branch(PART.back)).toContain('vPaint.a = shares.x;');
+    expect(branch(PART.backing)).toContain('vPaint.a = shares.y;');
+    expect(branch(PART.well)).toContain('vPaint.a = shares.z;');
+    expect(branch(PART.halo)).toContain('vPaint = vec4(color.rgb, shares.w);');
+    expect(branch(PART.face)).toContain('vPaint = color;');
+    expect(branch(PART.band)).toContain('vPaint = strong;');
+  });
+
   it('leave out only what is off the screen', () => {
     const markers = [-400, -20, 0, 20, 400].map((x, i) => marker(`m${i}`, { x }));
     frame(cameraAt(60), { markers });
@@ -374,7 +408,12 @@ describe('a map that nobody touches', () => {
 
   it('draws two that share an ID by mistake, and lets go of both', () => {
     const camera = cameraAt(FAR);
-    frame(camera, { markers: [marker('a'), marker('a', { x: 9 })] });
+    const twins = () => [marker('a'), marker('a', { x: 9 })];
+    frame(camera, { markers: twins(), hoveredId: 'a' }, 90);
+    const grown = row(0).size;
+    frame(camera, { markers: twins() });
+    expect([row(0).size, row(1).size]).toEqual([grown, grown]);
+    frame(camera, { markers: twins(), hoveredId: null }, 90);
     expect(stack()).toEqual([['a', SIGN]]);
     expect(row(1).at[0]).toBeCloseTo(9);
     frame(camera, { markers: [marker('a')] });
@@ -421,6 +460,56 @@ describe('markers close by', () => {
     expect(fading.well).toBeCloseTo(share);
     frame(camera, {}, 120);
     expect(row(1)).toMatchObject({ share: 1, edgeAlpha: 0, haloAlpha: 0, well: 1 });
+  });
+
+  it('trade their picture for a sharper one once it is there, and let go of the small one', () => {
+    vi.useFakeTimers();
+    const big = marker('big', { size: 4 });
+    onScreen(big);
+    const pictures = { small: new THREE.Texture(), large: new THREE.Texture() };
+    const freed: string[] = [];
+    const sit = () => {
+      const { key, size } = sitting()!;
+      hangPicture(key, pictures[size], () => void freed.push(size));
+      return size;
+    };
+    frame(cameraAt(110), { markers: [big] });
+    expect(sit()).toBe('small');
+    frame(cameraAt(20), { ratio: 2 }, 60);
+    expect(shownBy().get('big')).toBe(pictures.small);
+    expect(sit()).toBe('large');
+    frame(cameraAt(20));
+    expect(shownBy().get('big')).toBe(pictures.large);
+    vi.advanceTimersByTime(11_000);
+    expect(freed).toEqual(['small']);
+    frame(cameraAt(20), { markers: [] });
+    vi.advanceTimersByTime(11_000);
+    expect(freed).toEqual(['small', 'large']);
+  });
+
+  it('keep their own picture, whoever comes and goes around them', () => {
+    vi.useFakeTimers();
+    const all = Array.from({ length: 90 }, (_, i) =>
+      marker(`m${i}`, { x: (i % 15) - 7, z: Math.floor(i / 15) - 3 }),
+    );
+    onScreen(...all);
+    const own = new Map(all.map(({ id }) => [id, new THREE.Texture()]));
+    let freed = 0;
+    for (let round = 0; round < 12; round++) {
+      // Each round another few of them, in another order.
+      const some = all.map((_, i) => all[(i * 37 + round * 11) % 90]).slice(0, 15 + round * 6);
+      const now = some.map((m) => ({ ...m }));
+      frame(cameraAt(NEAR), { markers: now });
+      for (const { id } of now) {
+        hangPicture(`${keyOf(id)} small`, own.get(id)!, () => void freed++);
+      }
+      frame(cameraAt(NEAR), {}, 2);
+      expect(shownBy()).toEqual(new Map(now.map(({ id }) => [id, own.get(id)!])));
+    }
+    frame(cameraAt(NEAR), { markers: [] });
+    vi.advanceTimersByTime(11_000);
+    expect(freed).toBe(90);
+    expect(sitting()).toBeNull();
   });
 
   it('have gaps where contested and a ring if added, and fleets have neither', () => {
