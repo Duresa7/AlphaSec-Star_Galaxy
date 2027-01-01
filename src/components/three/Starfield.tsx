@@ -210,7 +210,7 @@ export function Starfield({
           uOpacity: { value: opacity },
           uSpikes: { value: spikes },
           uGlow: { value: glow },
-          uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
+          uPixelRatio: { value: 1 },
         },
         vertexShader: VERTEX_SHADER,
         fragmentShader: FRAGMENT_SHADER,
@@ -233,6 +233,8 @@ export function Starfield({
 
   useFrame((state) => {
     material.uniforms.uTime.value = state.clock.elapsedTime;
+    // Stars keep their size when a slow chip gets a less sharp picture.
+    material.uniforms.uPixelRatio.value = state.gl.getPixelRatio();
     if (sway && pointsRef.current) {
       // Drifts left and right rather than turning: a continuous spin reads as
       // the map itself moving, which fights the camera the user is driving.

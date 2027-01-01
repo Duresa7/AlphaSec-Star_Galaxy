@@ -98,12 +98,14 @@ function Wheel({ shared, colors }: { shared: Shared; colors: GalaxyColors }) {
         depthWrite: false,
         depthTest: false,
         blending: THREE.AdditiveBlending,
-        uniforms: { ...shared, uRatio: { value: Math.min(window.devicePixelRatio || 1, 2) } },
+        uniforms: { ...shared, uRatio: { value: 1 } },
         vertexShader: STARS_VERTEX,
         fragmentShader: STARS,
       }),
     [shared],
   );
+  // Stars keep their size when a slow chip gets a less sharp picture.
+  useFrame(({ gl }) => void (stars.uniforms.uRatio.value = gl.getPixelRatio()));
   const field = useMemo(starField, []);
   useEffect(() => () => field.dispose(), [field]);
   return (

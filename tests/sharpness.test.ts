@@ -23,6 +23,10 @@ describe('the sharpness of a slow picture', () => {
     expect(run((level) => 12 / level, 60).now.level).toBeCloseTo(0.55);
   });
 
+  it('takes a step for a chip that only just falls short, and then runs smoothly', () => {
+    expect(run((level) => Math.min(60, 52 / level ** 2), 6).now.level).toBeCloseTo(0.85);
+  });
+
   it('does not go back and forth when a sharper picture is just too much', () => {
     const { changes } = run((level) => (level > 0.9 ? 40 : 60), 240);
     expect(changes).toBeLessThanOrEqual(10);
@@ -31,7 +35,7 @@ describe('the sharpness of a slow picture', () => {
   it('comes back once there is room again', () => {
     const { now } = run(() => 40, 2);
     expect(now.level).toBeLessThan(1);
-    expect(run(() => 60, 60, now).now.level).toBe(1);
+    expect(run(() => 60, 90, now).now.level).toBe(1);
   });
 
   it('keeps the whole picture when fewer pixels make no difference', () => {

@@ -16,6 +16,7 @@ import { PlanetEffects } from '@/components/three/PlanetEffects';
 import { ModelBoundary } from '@/components/three/models';
 import { useSharpness } from '@/components/three/sharpness';
 import { SpeedWatch } from '@/components/three/SpeedWatch';
+import { useArrival } from '@/components/map/arrival/arrival';
 import { CivilianTrafficLayer } from '@/components/galaxy/CivilianTrafficLayer';
 import { CIVILIAN_MODEL_PATHS } from '@/utils/civilianModels';
 import {
@@ -412,7 +413,11 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
   const uiHidden = useGalaxyUIStore((s) => s.uiHidden);
   const setHovered = useGalaxyUIStore((s) => s.setHovered);
   const setCarrying = useGalaxyUIStore((s) => s.setCarrying);
-  const { dpr, sample, restore } = useSharpness();
+  // Ships are cheaper to draw than the map and the planets, so each finds its own sharpness.
+  const wide = useSharpness();
+  const ship = useSharpness();
+  const arrived = useArrival((s) => s.screen === null);
+  const atShip = closeUp && resolved?.kind === 'fleet';
   const surface = useRef<HTMLDivElement>(null);
   const reticle = useRef<HTMLDivElement>(null);
   const labels = useRef(new Map<string, HTMLElement>());
@@ -624,7 +629,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
         eventSource={surface as RefObject<HTMLElement>}
         frameloop={covered ? 'never' : 'always'}
         camera={{ fov: MAP_FOV, near: 0.1, far: 3200, position: [0, 170, 0.2] }}
-        dpr={dpr}
+        dpr={atShip ? ship.dpr : wide.dpr}
         gl={{
           antialias: true,
           alpha: false,
@@ -652,7 +657,11 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
           </ModelBoundary>
         )}
         {/* Right behind a ship its flames fill the screen, which is more than some chips can do. */}
-        {closeUp && resolved?.kind === 'fleet' && <SpeedWatch onSample={sample} onGone={restore} />}
+        {atShip ? (
+          <SpeedWatch key="ship" onSample={ship.sample} onGone={ship.restore} />
+        ) : (
+          arrived && <SpeedWatch key="wide" onSample={wide.sample} />
+        )}
         {!closeUp && <Landing plain={plain} />}
         <CameraController />
         <Framing />

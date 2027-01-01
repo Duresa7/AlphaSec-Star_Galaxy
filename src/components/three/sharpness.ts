@@ -2,11 +2,11 @@ import { useCallback, useState } from 'react';
 import { clamp } from '@/utils/math';
 
 /** Frames a second below which a view is slow, and from which there is room to spare. */
-const SLOW = 50;
+const SLOW = 55;
 const SMOOTH = 57;
 const STEP = 0.15;
 const LEAST = 0.55;
-/** Smooth samples before a sharper picture is tried. Each time it proves too much, twice as many. */
+/** Smooth samples before a sharper picture is tried. Each time it proves too much, four times as many. */
 const PATIENCE = 4;
 
 export interface Sharpness {
@@ -44,7 +44,9 @@ export function adjustSharpness(now: Sharpness, fps: number): Sharpness {
     if (wasted >= 2) return { ...SHARP, settled: true };
     if (now.level <= LEAST) return { ...now, slow: 0, smooth: 0 };
     const level = Math.max(LEAST, now.level - STEP);
-    return { ...now, level, slow: 0, smooth: 0, patience: now.patience * 2, before: fps, wasted };
+    // Further down on the same way is not another failed try.
+    const patience = now.before ? now.patience : now.patience * 4;
+    return { ...now, level, slow: 0, smooth: 0, patience, before: fps, wasted };
   }
   if (smooth >= now.patience && now.level < 1) {
     // What was measured before no longer says anything about a sharper picture.
