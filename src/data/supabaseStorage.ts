@@ -383,6 +383,23 @@ const holds = (row: object, columns: Record<string, Presence>) => {
 export const isWholeSystem = (row: Partial<DbSystem>): row is DbSystem => holds(row, WHOLE_SYSTEM);
 export const isWholeFleet = (row: Partial<DbFleet>): row is DbFleet => holds(row, WHOLE_FLEET);
 
+/**
+ * As many of these rows as one request brings. It is not sent again when it gets lost. Rows that are
+ * not there or cannot be read are left out, and `loadMapRow` says which of the two it is.
+ */
+export async function tryMapRows(kind: 'system' | 'fleet', ids: string[], signal: AbortSignal) {
+  const query = supabase.from(tableOf(kind)).select('*').in('id', ids);
+  const { data, error } = await query.retry(false).abortSignal(signal);
+  if (error) throw error;
+  return data.flatMap((row): Array<StarSystem | Fleet> => {
+    try {
+      return [kind === 'system' ? dbToSystem(row as DbSystem) : dbToFleet(row as DbFleet)];
+    } catch {
+      return [];
+    }
+  });
+}
+
 // One row as it is stored now. An absent row is null, and a failed read throws, because a retry
 // must tell them apart. Never upsert a draft, even when the last insert may have committed
 // without a response.

@@ -1,6 +1,6 @@
-import { loadMapRow, loadMapRows } from '@/data/supabaseStorage';
 import type { Fleet, StarSystem } from '@/types';
 import { logger } from '@/utils/logger';
+import { readTogether } from './readTogether';
 
 export type MarkerKind = 'system' | 'fleet';
 
@@ -10,37 +10,15 @@ const RETRY_MS = [1000, 4000, 10_000];
 const reads = new Map<string, { again: boolean }>();
 const keyOf = (kind: MarkerKind, id: string) => `${kind}:${id}`;
 
-// Keep each request independent and its URL short, even for a large turn of live messages.
-const BATCH_SIZE = 50;
-type Batch = {
-  waiting: Map<string, () => boolean>;
-  rows: Promise<Map<string, StarSystem | Fleet>>;
-};
-const pending = new Map<MarkerKind, Batch>();
-
-async function readTogether(kind: MarkerKind, id: string, dropped: () => boolean) {
-  // Longer IDs or ones needing quoting in an IN filter can still use the original equality query.
-  if (!/^[\w-]{1,36}$/.test(id)) return loadMapRow(kind, id);
-
-  let batch = pending.get(kind);
-  if (!batch || batch.waiting.size === BATCH_SIZE) {
-    const waiting = new Map<string, () => boolean>();
-    // Let the rest of this turn join without waiting for another timer.
-    const rows = Promise.resolve().then(async () => {
-      if (pending.get(kind)?.waiting === waiting) pending.delete(kind);
-      const ids = [...waiting].filter(([, cancelled]) => !cancelled()).map(([id]) => id);
-      const items = ids.length > 1 ? await loadMapRows(kind, ids) : [];
-      return new Map(items.map((item) => [item.id, item]));
-    });
-    batch = { waiting, rows };
-    pending.set(kind, batch);
-  }
-  batch.waiting.set(id, dropped);
-  const rows = await batch.rows;
-  if (dropped()) return null;
-  // For a singleton or a missing result, only the single-row reader verifies access before
-  // treating an empty answer as a deletion.
-  return rows.get(id) ?? loadMapRow(kind, id);
+const pauses = new Map<number, Promise<void>>();
+/** Rows that failed in the same turn share one timer, so that they are asked for together again. */
+function pause(ms: number) {
+  const begun = pauses.get(ms);
+  if (begun) return begun;
+  const over = new Promise<void>((resolve) => setTimeout(resolve, ms));
+  pauses.set(ms, over);
+  queueMicrotask(() => pauses.delete(ms));
+  return over;
 }
 
 /**
@@ -84,7 +62,7 @@ export async function refetch(
         return;
       }
       logger.warn(`Could not read ${key}, trying again.`, error);
-      await new Promise((resolve) => setTimeout(resolve, RETRY_MS[failures++]));
+      await pause(RETRY_MS[failures++]);
       if (dropped()) return;
       read.again = true;
     }

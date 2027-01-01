@@ -2550,22 +2550,189 @@ describe('a burst of incomplete live messages', () => {
     expect(server.requests).toHaveLength(2);
   });
 
-  it('keeps local work when a dropped request succeeds on retry', async () => {
+  const fleetReads = () =>
+    server.requests.filter((r) => r.table === 'custom_fleets').map((r) => r.params.get('id')!);
+  const fixtures = (count: number) => {
+    const ids = Array.from({ length: count }, (_, i) => `fixture-${i}`);
+    server.tables.custom_fleets.push(...ids.map((id) => FLEET(id, id)));
+    return ids;
+  };
+  const editAll = (ids: string[], commander = 'Remote') => {
+    for (const id of ids) server.edit('custom_fleets', id, { commander });
+  };
+  const behind = (ids: string[], commander = 'Remote') =>
+    ids.filter((id) => fleet(id)?.commander !== commander);
+  const lose = () => {
+    throw new TypeError('Failed to fetch');
+  };
+  const refuse = (): Answer => ({ status: 500, body: { code: 'XX000', message: 'No' } });
+  const silent = () => new Promise<Answer>(() => {});
+  const refuseLate = () =>
+    new Promise<Answer>((resolve) => setTimeout(() => resolve(refuse()), 9000));
+
+  it('keeps local work when a dropped request is made up for', async () => {
     await listen();
     act(() => data().updateFleetStats('dawn', { commander: 'Local' }));
     server.intercept = () => {
       server.intercept = null;
-      throw new TypeError('Failed to fetch');
+      return lose();
     };
-    for (const id of ['dawn', 'dusk']) server.edit('custom_fleets', id, { commander: 'Remote' });
-    await wait(200);
-    expect(fleet('dusk')?.commander).toBe('Old');
-    await wait(5000);
+    editAll(['dawn', 'dusk']);
+    await wait(150);
     expect(fleet('dusk')?.commander).toBe('Remote');
     expect(fleet()?.commander).toBe('Local');
     expect(data().conflicts).toMatchObject([{ id: 'dawn', deleted: false }]);
     expect(data().loadError).toBeNull();
-    expect(server.requests.map((r) => r.method)).toEqual(['GET', 'GET']);
+    expect(fleetReads()).toEqual(['in.(dawn,dusk)', 'in.(dawn)', 'in.(dusk)']);
+  });
+
+  it.each([
+    ['gets lost', lose, 150],
+    ['fails', refuse, 150],
+    ['is very slow', refuseLate, 1150],
+    ['gets no answer', silent, 1150],
+  ])('shows everything soon when a request %s', async (_, fault, soon) => {
+    const ids = fixtures(50);
+    await listen();
+    server.intercept = () => {
+      server.intercept = null;
+      return fault();
+    };
+    editAll(ids);
+    await wait(soon);
+    expect(behind(ids)).toEqual([]);
+    expect(fleetReads()).toHaveLength(9);
+    await wait(20_000);
+    expect(fleetReads()).toHaveLength(9);
+    expect(data().loadError).toBeNull();
+  });
+
+  it('lets the first message, which is read alone, and the others not wait for each other', async () => {
+    const ids = fixtures(51);
+    await listen();
+    await wait(1000);
+    let asked = 0;
+    server.intercept = (_, go) => (++asked <= 2 ? silent() : go());
+    editAll(ids);
+    await wait(50);
+    expect(fleetReads()).toEqual(['eq.fixture-0']);
+    await wait(1200);
+    expect(behind(ids)).toEqual(['fixture-0']);
+    expect(fleetReads()).toHaveLength(1 + 1 + 8);
+  });
+
+  it('takes no empty answer for a deletion when smaller requests follow a lost one', async () => {
+    const ids = fixtures(9);
+    await listen();
+    server.intercept = () => {
+      server.intercept = null;
+      return lose();
+    };
+    editAll(ids);
+    server.tables.profiles[0].role = 'user';
+    await wait(300);
+    expect(data().fleets).toHaveLength(11);
+    server.tables.profiles[0].role = 'admin';
+    server.tables.custom_fleets = server.tables.custom_fleets.filter((f) => f.id !== 'fixture-3');
+    await wait(1500);
+    expect(fleet('fixture-3')).toBeUndefined();
+    expect(data().fleets).toHaveLength(10);
+    expect(behind(ids)).toEqual(['fixture-3']);
+    expect(data().loadError).toBeNull();
+  });
+
+  it('lets one row that the server fails on hold up no other', async () => {
+    const ids = fixtures(50);
+    await listen();
+    server.intercept = ({ params }, go) =>
+      /fixture-7[,)]|fixture-7$/.test(params.get('id') ?? '') ? refuse() : go();
+    editAll(ids);
+    await wait(150);
+    expect(behind(ids)).toEqual(['fixture-7']);
+    expect(fleetReads()).toHaveLength(1 + 8 + 7);
+    await wait(20_000);
+    expect(data().loadError).not.toBeNull();
+  });
+
+  it('leaves a row that cannot be read to itself', async () => {
+    const ids = fixtures(50);
+    await listen();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    editAll(ids);
+    server.tables.custom_fleets.find((f) => f.id === 'fixture-7')!.position_x = null;
+    await wait(150);
+    expect(behind(ids)).toEqual(['fixture-7']);
+    expect(fleetReads()).toHaveLength(2);
+    server.tables.custom_fleets.find((f) => f.id === 'fixture-7')!.position_x = 3;
+    await wait(1100);
+    expect(behind(ids)).toEqual([]);
+  });
+
+  it('asks a server that is down seldom, and for all of them once it is back', async () => {
+    const ids = fixtures(50);
+    await listen();
+    server.intercept = lose;
+    editAll(ids);
+    await wait(20_000);
+    expect(behind(ids)).toHaveLength(50);
+    // By themselves they would have been 500.
+    expect(fleetReads().length).toBeLessThan(40);
+    expect(data().loadError).toBeNull();
+    server.intercept = null;
+    await wait(15_000);
+    expect(behind(ids)).toEqual([]);
+    expect(data().loadError).toBeNull();
+  });
+
+  it('waits for answers that all take long, and says so when none come at all', async () => {
+    const ids = fixtures(50);
+    await listen();
+    server.intercept = async (_, go) => {
+      const answer = go();
+      await new Promise((resolve) => setTimeout(resolve, 8000));
+      return answer;
+    };
+    editAll(ids);
+    await wait(8150);
+    expect(behind(ids)).toEqual([]);
+    expect(fleetReads()).toHaveLength(10);
+    server.intercept = lose;
+    editAll(ids, 'Later');
+    await wait(60_000);
+    expect(data().loadError).not.toBeNull();
+    expect(behind(ids, 'Remote')).toEqual([]);
+  });
+
+  it('takes no late answer over a newer message, a deletion or work of its own', async () => {
+    const ids = fixtures(4);
+    const [whole, cut, gone, mine] = ids;
+    await listen();
+    const answers: Array<() => void> = [];
+    server.intercept = (_, go) => {
+      const answer = go();
+      return new Promise((resolve) => answers.push(() => resolve(answer)));
+    };
+    editAll(ids, 'First');
+    await wait(1200);
+    // One for all of them, and then two for two each.
+    expect(answers).toHaveLength(3);
+    server.intercept = null;
+    act(() => data().updateFleetStats(mine, { commander: 'Mine' }));
+    editAll([cut, mine], 'Second');
+    server.remove('custom_fleets', gone);
+    vi.mocked(server.told).mockRestore();
+    editAll([whole], 'Second');
+    await wait(150);
+    expect(fleet(whole)?.commander).toBe('Second');
+    for (const answer of answers.reverse()) answer();
+    await wait();
+    expect(fleet(whole)?.commander).toBe('Second');
+    expect(fleet(cut)?.commander).toBe('Second');
+    expect(fleet(gone)).toBeUndefined();
+    expect(fleet(mine)?.commander).toBe('Mine');
+    expect(data().conflicts).toMatchObject([{ id: mine, deleted: false }]);
+    act(() => data().resolveConflict(data().conflicts[0], 'remote'));
+    expect(fleet(mine)?.commander).toBe('Second');
   });
 
   it('drops deleted and superseded results and repeats only the row asked for again', async () => {
