@@ -1,4 +1,4 @@
-import { act, render } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 import { Command } from 'cmdk';
 import * as THREE from 'three';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -22,9 +22,15 @@ vi.mock('@react-three/fiber', () => ({
 
 import { LoadHighlighted } from '../src/components/map/core/LoadHighlighted';
 import { findPlaces } from '../src/components/map/core/search';
-import { choose, clearSelection, loadSoon } from '../src/components/map/core/selection';
+import {
+  choose,
+  clearSelection,
+  loadSoon,
+  useLoadHovered,
+} from '../src/components/map/core/selection';
 import { WarmUp } from '../src/components/map/scene/WarmUp';
 import { useGalaxyDataStore } from '../src/store/galaxyDataStore';
+import { useGalaxyUIStore } from '../src/store/galaxyUIStore';
 
 const systems = useGalaxyDataStore.getState().systems;
 const atImport = loader.preload.mock.calls.length;
@@ -92,6 +98,25 @@ it('loads the model of a place someone rests on, and nothing for one they only p
   vi.advanceTimersByTime(60);
   rest();
   expect(loaded()).toEqual(['/models/planets/tatooine.glb']);
+});
+
+it('loads the model of a marker the pointer rests on, but not when the map is dragged by it', () => {
+  vi.useFakeTimers();
+  const { setHovered } = useGalaxyUIStore.getState();
+  const { result, unmount } = renderHook(() => useLoadHovered());
+  setHovered('hoth');
+  vi.advanceTimersByTime(60);
+  result.current();
+  vi.advanceTimersByTime(1000);
+  expect(loader.preload).not.toHaveBeenCalled();
+  setHovered('tatooine');
+  vi.advanceTimersByTime(120);
+  expect(loaded()).toEqual(['/models/planets/tatooine.glb']);
+  setHovered('hoth');
+  unmount();
+  vi.advanceTimersByTime(1000);
+  setHovered(null);
+  expect(loaded()).toHaveLength(1);
 });
 
 it('loads one model at most before a system of several is chosen', () => {

@@ -1,7 +1,8 @@
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { Fleet, Planet, StarSystem } from '@/types';
 import { useGalaxyDataStore } from '@/store/galaxyDataStore';
 import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
+import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { hasPlanetModel, preloadPlanetModel } from '@/utils/planetModels';
 import { getOpenPlanet } from '@/utils/places';
 
@@ -46,6 +47,27 @@ export function useLoadSoon(selection: Selection | undefined) {
   const id = system?.id;
   const planetId = system?.planetId;
   useEffect(() => (id ? loadSoon({ kind: 'system', id, planetId }) : undefined), [id, planetId]);
+}
+
+/**
+ * Does so for the marker under the pointer. Returns how to call it off when a button goes down: a
+ * click asks for the model by itself, and while the map is dragged, unpacking would hold it up.
+ */
+export function useLoadHovered() {
+  const callOff = useRef<() => void>(undefined);
+  // Listens by itself: the whole map would be drawn anew if it followed the pointer.
+  useEffect(() => {
+    const stop = useGalaxyUIStore.subscribe(({ hoveredId }, before) => {
+      if (hoveredId === before.hoveredId) return;
+      callOff.current?.();
+      callOff.current = hoveredId ? loadSoon({ kind: 'system', id: hoveredId }) : undefined;
+    });
+    return () => {
+      stop();
+      callOff.current?.();
+    };
+  }, []);
+  return useCallback(() => callOff.current?.(), []);
 }
 
 /** Chooses something without moving, or flies to it when `closeUp` is set. */

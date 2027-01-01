@@ -31,7 +31,7 @@ import { useGalaxySelectionStore } from '@/store/galaxySelectionStore';
 import { useGalaxyUIStore } from '@/store/galaxyUIStore';
 import { cancelMarkerMove, commitMarkerMove, previewMarkerMove } from '../core/actions';
 import { usePlainMarkers } from '../core/hooks';
-import { choose, isCloseUp, loadSoon, useCloseUp, useResolved } from '../core/selection';
+import { choose, isCloseUp, useCloseUp, useLoadHovered, useResolved } from '../core/selection';
 import { markerMatches } from '../core/search';
 import { closeUpTargets } from '../upclose/targets';
 import { Backdrop, Lights } from './Backdrop';
@@ -418,19 +418,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
   const reticle = useRef<HTMLDivElement>(null);
   const labels = useRef(new Map<string, HTMLElement>());
 
-  // Listens by itself: the whole map would be drawn anew if it followed the pointer.
-  useEffect(() => {
-    let callOff: (() => void) | undefined;
-    const stop = useGalaxyUIStore.subscribe(({ hoveredId }, before) => {
-      if (hoveredId === before.hoveredId) return;
-      callOff?.();
-      callOff = hoveredId ? loadSoon({ kind: 'system', id: hoveredId }) : undefined;
-    });
-    return () => {
-      stop();
-      callOff?.();
-    };
-  }, []);
+  const stopLoadingHovered = useLoadHovered();
 
   const placing = placement !== null;
   useEffect(() => {
@@ -457,6 +445,7 @@ export function MapScene({ look, charted }: { look: MapLook; charted: boolean })
   // In the capture phase, so the map knows a marker is held before it starts to pan.
   const onPointerDown = (e: React.PointerEvent) => {
     const at = local(e);
+    stopLoadingHovered();
     if (!e.isPrimary) {
       if (press.current) press.current.moved = true;
       return;
