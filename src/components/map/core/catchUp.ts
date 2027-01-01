@@ -28,6 +28,8 @@ export async function catchUpWith(
     ? await loadMapRows(
         kind,
         changed.map(([id]) => id),
+        now,
+        signal,
       )
     : [];
   if (signal.aborted) return;

@@ -44,6 +44,7 @@ import {
   undo,
   undoDeletion,
 } from '../src/components/map/core/actions';
+import { catchUpWith } from '../src/components/map/core/catchUp';
 import { FactionManager } from '../src/components/map/core/FactionManager';
 import { choose } from '../src/components/map/core/selection';
 import { landing } from '../src/components/map/scene/mapView';
@@ -614,6 +615,201 @@ describe('more than one page of planets and fleets', () => {
     expect(fullReads()).toEqual([]);
   });
 
+  it('gets all 1000 changed fleets in one slow read after a disconnect', async () => {
+    server.tables.custom_systems = [];
+    server.tables.custom_factions = [];
+    await openMap();
+    await wait(15_000);
+    server.live = false;
+    server.drop();
+    for (const row of server.tables.custom_fleets) {
+      row.ship_count = 55;
+      row.updated_at = server.stamp();
+    }
+    server.requests = [];
+    const starts: number[] = [];
+    let end = 0;
+    server.intercept = async (request, answer) => {
+      if (request.table === 'custom_fleets' && request.params.get('select') === '*') {
+        starts.push(Date.now());
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        end = Date.now();
+      }
+      return answer();
+    };
+    server.live = true;
+    await wait(40_000);
+    expect(data().fleets.filter((f) => f.shipCount === 55)).toHaveLength(1000);
+    expect(data().outOfDate).toBe(false);
+    expect(end - starts[0]).toBe(1000);
+    expect(server.requests.filter((r) => r.table === 'custom_fleets')).toHaveLength(2);
+  });
+
+  describe('catching up by ID or by page', () => {
+    beforeEach(() => {
+      server.tables.custom_systems = [];
+      server.tables.custom_factions = [];
+    });
+    const catchUp = () =>
+      catchUpWith('fleet', {
+        signal: new AbortController().signal,
+        deleted: () => false,
+        onDelete: (key) => data().applyRemoteFleetDelete(key),
+      });
+    const reads = () =>
+      server.requests
+        .filter((r) => r.table === 'custom_fleets' && r.params.get('select') === '*')
+        .map((r) => r.params.get('id'));
+
+    it.each([
+      [1, 1],
+      [50, 50],
+      [1000, 0],
+      [1000, 1],
+      [1000, 51],
+      [52, 51],
+    ])('keeps reads targeted with %i fleets and %i changes', async (total, changed) => {
+      server.tables.custom_fleets = many(total, FLEET);
+      await load();
+      for (let n = 0; n < changed; n++) server.edit('custom_fleets', id(n), { ship_count: 42 });
+      server.requests = [];
+      await catchUp();
+      const ids = Array.from({ length: changed }, (_, n) => id(n));
+      expect(reads()).toEqual(
+        [ids.slice(0, 50), ids.slice(50)]
+          .filter((batch) => batch.length)
+          .map((batch) => `in.(${batch.join(',')})`),
+      );
+      expect(data().fleets.filter((f) => f.shipCount === 42)).toHaveLength(changed);
+    });
+
+    it('handles short pages, local edits, a deletion and a row added after the version list', async () => {
+      server.tables.custom_fleets = many(101, FLEET);
+      await load();
+      data().updateFleetStats(id(0), { commander: 'Local' });
+      server.tables.custom_fleets = many(100, FLEET).map((row) => ({
+        ...row,
+        commander: 'Remote',
+      }));
+      server.maxRows = 40;
+      server.requests = [];
+      server.intercept = (request, answer) => {
+        if (
+          request.table === 'custom_fleets' &&
+          request.params.get('select') === '*' &&
+          !request.params.has('id')
+        ) {
+          server.tables.custom_fleets.push(FLEET('extra', 'Extra'));
+        }
+        return answer();
+      };
+      await catchUp();
+      expect(reads()).toEqual([null, `gt.${id(38)}`, `gt.${id(78)}`]);
+      expect(fleet('extra')).toBeUndefined();
+      expect(fleet(id(100))).toBeUndefined();
+      expect(fleet(id(0))?.commander).toBe('Local');
+      expect(data().conflicts).toMatchObject([{ id: id(0), deleted: false }]);
+      expect(data().fleets.filter((f) => f.commander === 'Remote')).toHaveLength(99);
+    });
+
+    it.each(['failure', 'lost access'])(
+      'discards partial pages on %s and can retry',
+      async (problem) => {
+        server.tables.custom_fleets = many(60, FLEET);
+        await load();
+        server.tables.custom_fleets = many(60, FLEET).map((row) => ({ ...row, ship_count: 42 }));
+        server.maxRows = 30;
+        server.requests = [];
+        server.intercept = (request, answer) => {
+          if (
+            request.table === 'custom_fleets' &&
+            request.params.get('select') === '*' &&
+            request.params.get('id')?.startsWith('gt.')
+          ) {
+            if (problem === 'failure') return { status: 400, body: { message: 'down' } };
+            server.tables.profiles[0].role = 'user';
+          }
+          return answer();
+        };
+        await expect(catchUp()).rejects.toMatchObject({
+          message: expect.stringContaining(problem === 'failure' ? 'down' : 'may not see the map'),
+        });
+        expect(data().fleets.filter((f) => f.shipCount === 12)).toHaveLength(60);
+        server.tables.profiles[0].role = 'admin';
+        server.intercept = null;
+        server.requests = [];
+        await catchUp();
+        expect(reads()).toEqual([null, `gt.${id(29)}`]);
+        expect(data().fleets.filter((f) => f.shipCount === 42)).toHaveLength(60);
+      },
+    );
+
+    // Every row changed, which is read by page, and all but one, which is read by ID.
+    describe.each([
+      ['page', 60],
+      ['ID', 59],
+    ])('by %s', (_, changed) => {
+      /** Does something once the versions are known, right before the first rows are read. */
+      const beforeRows = (act: () => void) => {
+        let done = false;
+        server.intercept = (request, answer) => {
+          if (!done && request.table === 'custom_fleets' && request.params.get('select') === '*') {
+            done = true;
+            act();
+          }
+          return answer();
+        };
+      };
+      beforeEach(async () => {
+        server.tables.custom_fleets = many(60, FLEET);
+        await load();
+        for (let n = 0; n < changed; n++) server.edit('custom_fleets', id(n), { ship_count: 42 });
+      });
+
+      it('does not take a row that is missing for a deletion until the list says so', async () => {
+        beforeRows(() => server.remove('custom_fleets', id(5)));
+        await expect(catchUp()).rejects.toThrow('Not every fleet that changed has come.');
+        expect(fleet(id(5))?.shipCount).toBe(12);
+        expect(data().fleets.filter((f) => f.shipCount === 42)).toHaveLength(changed - 1);
+        await catchUp();
+        expect(fleet(id(5))).toBeUndefined();
+        expect(data().fleets).toHaveLength(59);
+      });
+
+      it('deletes nothing when the role is lost after the version list', async () => {
+        beforeRows(() => (server.tables.profiles[0].role = 'user'));
+        await expect(catchUp()).rejects.toThrow();
+        expect(data().fleets.filter((f) => f.shipCount === 12)).toHaveLength(60);
+        server.tables.profiles[0].role = 'admin';
+        await catchUp();
+        expect(data().fleets.filter((f) => f.shipCount === 42)).toHaveLength(changed);
+      });
+    });
+
+    it.each([
+      [1000, 1000, 1],
+      [2500, 2500, 3],
+      [2500, 120, 3],
+    ])('of %i fleets reads %i in %i requests, each once', async (total, changed, requests) => {
+      server.tables.custom_fleets = many(total, FLEET);
+      await load();
+      for (let n = 0; n < changed; n++) server.edit('custom_fleets', id(n), { ship_count: 42 });
+      server.requests = [];
+      const sent: unknown[] = [];
+      server.intercept = (request, answer) => {
+        const reply = answer();
+        if (request.params.get('select') === '*') {
+          sent.push(...(reply.body as Array<{ id: string }>).map((row) => row.id));
+        }
+        return reply;
+      };
+      await catchUp();
+      expect(reads()).toHaveLength(requests);
+      expect(sent).toEqual(Array.from({ length: changed }, (_, n) => id(n)));
+      expect(data().fleets.filter((f) => f.shipCount === 42)).toHaveLength(changed);
+    });
+  });
+
   it('catches up even when the server sends fewer at a time than were asked for', async () => {
     server.maxRows = 25;
     server.tables.custom_systems = [];
@@ -779,6 +975,7 @@ describe('many changes at once', () => {
     );
     await openMap();
     await wait(15_000);
+    server.requests = [];
     server.live = false;
     server.drop();
     await wait(500);
@@ -790,6 +987,7 @@ describe('many changes at once', () => {
     server.live = true;
     await wait(40_000);
     stop();
+    expect(fullReads().map((r) => r.table)).toEqual(['custom_systems']);
     expect(system('s-149')?.name).toBe('New 149');
     expect(redrawn).toBeLessThanOrEqual(3);
   });

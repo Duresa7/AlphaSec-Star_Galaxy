@@ -491,8 +491,22 @@ export async function loadVersions(kind: 'system' | 'fleet') {
 /** An address can hold only so many IDs. */
 const IDS_AT_ONCE = 50;
 
-/** These rows as they are stored now. The ones that are no longer there are left out. */
-export async function loadMapRows(kind: 'system' | 'fleet', ids: string[]) {
+/**
+ * These rows as they are stored now. The ones that are no longer there are left out. With the
+ * version list that the IDs came from, it can tell when every row is needed.
+ */
+export async function loadMapRows(
+  kind: 'system' | 'fleet',
+  ids: string[],
+  versions?: ReadonlyMap<string, string>,
+  signal?: AbortSignal,
+) {
+  if (versions && ids.length === versions.size && ids.length > IDS_AT_ONCE) {
+    // Paging saves round trips when every row is needed. Ignore additions since the version list.
+    const all =
+      kind === 'system' ? await loadCustomSystems(signal) : await loadCustomFleets(signal);
+    return all.filter((row) => versions.has(row.id));
+  }
   const items: Array<StarSystem | Fleet> = [];
   for (let at = 0; at < ids.length; at += IDS_AT_ONCE) {
     let left = ids.slice(at, at + IDS_AT_ONCE);
