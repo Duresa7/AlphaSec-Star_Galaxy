@@ -182,8 +182,9 @@ ${octaves('fineNoise', 'fineOctaves')}
 
     vec2 p = v * 2.0 + uSeed + uTime * 0.03, q = v * 2.0 - uSeed;
     float vein = 0.0;
-    // Most of the time there is no lightning to be seen, and the rest of the cloud is soft.
-    if (strike > 0.001) {
+    // Most of a cloud is soft, and only lightning shows a difference. Asking about the strike alone
+    // makes some drivers work its random numbers out anew, and the lightning jumps.
+    if (strike * near > 0.001) {
       p = v + (vec2(fineOctaves(p, 0, 5), fineOctaves(q, 0, 5)) - 0.5) * 0.9;
       vein = exp(-abs(fineOctaves(p * 4.0 + beat, 0, 5) - 0.5) * 60.0) * near;
     } else {
