@@ -10,8 +10,17 @@ import * as THREE from 'three';
 /** How many files out of sight are kept, so that going back and forth stays quick. */
 const SPARE = 2;
 const TIDY_AFTER_MS = 1000;
+/** For how long they are. */
+const KEEP_MS = 120_000;
 
-const inUse = new Map<string, { scene: THREE.Object3D; users: number }>();
+interface ShipFile {
+  scene: THREE.Object3D;
+  /** How many places show it, on any canvas. */
+  users: number;
+  /** Lets go of it once nobody has shown it for a while. */
+  timer?: number;
+}
+const inUse = new Map<string, ShipFile>();
 /** The files nobody uses, the one left longest ago first. */
 let spare: string[] = [];
 
@@ -34,29 +43,41 @@ function partsOf(scene: THREE.Object3D) {
 export const picturesOf = (scene: THREE.Object3D) => [...partsOf(scene).pictures];
 
 function tidy() {
-  while (spare.length > SPARE) {
-    const url = spare.shift()!;
-    const file = inUse.get(url);
-    inUse.delete(url);
-    if (!file) continue;
-    useGLTF.clear(url);
-    const { shapes, pictures } = partsOf(file.scene);
-    for (const part of [...shapes, ...pictures]) part.dispose();
-  }
+  while (spare.length > SPARE) letGo(spare[0]);
+}
+
+function letGo(url: string) {
+  spare = spare.filter((other) => other !== url);
+  const file = inUse.get(url);
+  inUse.delete(url);
+  if (!file) return;
+  window.clearTimeout(file.timer);
+  useGLTF.clear(url);
+  free(file.scene);
+}
+
+function free(scene: THREE.Object3D) {
+  const { shapes, pictures } = partsOf(scene);
+  for (const part of [...shapes, ...pictures]) part.dispose();
 }
 
 /** Loads a ship's file and keeps it for as long as the component is there. */
 export function useShipFile(url: string) {
   const { scene } = useGLTF(url);
   useEffect(() => {
-    const file = inUse.get(url) ?? { scene, users: 0 };
+    const known = inUse.get(url);
+    // It may have been let go of just before this, and then be there a second time.
+    const file: ShipFile = known?.scene === scene ? known : { scene, users: 0 };
     inUse.set(url, file);
+    window.clearTimeout(file.timer);
     file.users += 1;
     spare = spare.filter((other) => other !== url);
     return () => {
       file.users -= 1;
       if (file.users) return;
+      if (inUse.get(url) !== file) return free(scene);
       spare.push(url);
+      file.timer = window.setTimeout(() => letGo(url), KEEP_MS);
       // Whatever takes its place may be about to use one of the others.
       window.setTimeout(tidy, TIDY_AFTER_MS);
     };
