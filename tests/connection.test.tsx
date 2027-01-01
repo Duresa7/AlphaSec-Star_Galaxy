@@ -2703,6 +2703,21 @@ describe('a burst of incomplete live messages', () => {
     expect(behind(ids, 'Remote')).toEqual([]);
   });
 
+  it('does not stay behind when nothing was answered for a while', async () => {
+    const ids = fixtures(50);
+    await listen();
+    server.intercept = silent;
+    editAll(ids);
+    await wait(5000);
+    expect(fleetReads()).toHaveLength(1 + 8 + 1);
+    server.intercept = null;
+    await wait(16_000);
+    expect(behind(ids)).toHaveLength(50);
+    await wait(1500);
+    expect(behind(ids)).toEqual([]);
+    expect(data().loadError).toBeNull();
+  });
+
   it('takes no late answer over a newer message, a deletion or work of its own', async () => {
     const ids = fixtures(4);
     const [whole, cut, gone, mine] = ids;

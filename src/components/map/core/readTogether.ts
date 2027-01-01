@@ -9,6 +9,8 @@ type Item = StarSystem | Fleet;
 const ROWS_AT_ONCE = 50;
 /** As long as a lost request waits before it is sent again. What answers later still counts. */
 const LATE_MS = 1000;
+/** Long enough for the client to send a lost request three more times. */
+const SILENT_MS = 20_000;
 
 interface Row {
   id: string;
@@ -89,12 +91,13 @@ async function readRows(kind: MarkerKind, rows: Row[]) {
   if (answered.includes(true)) await Promise.all(left.map(readAlone));
   else if (left.length) {
     // The server is in trouble or far away, so it is asked only once more, with all the patience.
-    try {
-      const ids = left.map(({ id }) => id);
-      deliver(left, await loadMapRows(kind, ids));
-    } catch (error) {
-      for (const { fail } of left) fail(error);
-    }
+    const ids = left.map(({ id }) => id);
+    const answer = loadMapRows(kind, ids).then(
+      (items) => deliver(left, items),
+      (error) => left.forEach(({ fail }) => fail(error)),
+    );
+    // Not even that may leave all of them out of date when it never gets an answer.
+    await withTimeout(answer, SILENT_MS, 'silent').catch(() => Promise.all(open().map(readAlone)));
   }
   // Nobody waits any more for what is still under way.
   finished.abort();
