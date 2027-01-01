@@ -631,6 +631,185 @@ describe('more than one page of planets and fleets', () => {
   });
 });
 
+describe('a read of the map that gets no answer, or a late one', () => {
+  type Ask = { table: string; params: URLSearchParams };
+  const lists = (r: Ask) => !!r.params.get('select')?.includes('updated_at');
+  const planets = (r: Ask) => r.table === 'custom_systems' && lists(r);
+  const later = <T,>(ms: number, answer: () => T) =>
+    new Promise<T>((resolve) => setTimeout(() => resolve(answer()), ms));
+  const never = () => new Promise<never>(() => {});
+  const begin = async () => {
+    await openMap();
+    await wait(15_000);
+    server.drop();
+  };
+
+  it.each<[string, (r: Ask) => boolean]>([
+    ['list of planets', planets],
+    ['list of fleets', (r) => r.table === 'custom_fleets' && lists(r)],
+    ['changed fleets', (r) => r.table === 'custom_fleets' && !lists(r)],
+    ['year', (r) => r.table === 'app_settings'],
+    ['factions', (r) => r.table === 'custom_factions'],
+    ['role', (r) => r.table === 'profiles'],
+  ])('asks for the %s again, and ignores the first answer after that', async (_, lost) => {
+    let asked = 0;
+    let release: (() => void) | undefined;
+    await begin();
+    act(() => data().updateFleetStats('dawn', { commander: 'Mine' }));
+    server.requests = [];
+    server.intercept = (request, answer) => {
+      if (!lost(request) || ++asked > 1) return answer();
+      const old = answer();
+      return new Promise((resolve) => (release = () => resolve(old)));
+    };
+    // With no planet left, it is the role that tells whether they are really gone.
+    server.remove('custom_systems', 'vhal');
+    server.edit('custom_fleets', 'dusk', { commander: 'Missed' });
+    server.edit('app_settings', 'current_year', { value: 201 });
+    server.edit('custom_factions', 'clan', { label: 'Missed' });
+    await wait(12_000);
+    expect(data().outOfDate).toBe(true);
+    // Another lost connection neither helps nor hurts.
+    server.drop();
+    await wait(21_000);
+    const isCurrent = () => {
+      expect(data().outOfDate).toBe(false);
+      expect(system()).toBeUndefined();
+      expect(fleet('dusk')?.commander).toBe('Missed');
+      expect(data().currentYear).toBe(201);
+      expect(useFactionStore.getState().getFactionLabel('clan')).toBe('Missed');
+      expect(fleet()?.commander).toBe('Mine');
+      expect(data().pendingChanges).toHaveLength(1);
+    };
+    isCurrent();
+    release!();
+    await wait(500);
+    isCurrent();
+    expect(server.requests.filter((r) => r.method !== 'GET')).toEqual([]);
+  });
+
+  it.each([29_000, 31_500, 100_000, 300_000])(
+    'takes an answer that needs %i ms as soon as it is there',
+    async (ms) => {
+      await begin();
+      server.edit('custom_systems', 'vhal', { name: 'Renamed' });
+      server.intercept = (request, answer) =>
+        request.table === 'custom_systems' ? later(ms, answer) : answer();
+      // The list and then the planet, after a second to connect.
+      await wait(1000 + 2 * ms - 1000);
+      expect(system()?.name).toBe('Vhal');
+      await wait(1500);
+      expect(system()?.name).toBe('Renamed');
+      expect(data().outOfDate).toBe(false);
+    },
+  );
+
+  it('keeps asking, with one more request at a time, until an answer comes', async () => {
+    await begin();
+    const start = Date.now();
+    const asked: number[] = [];
+    server.edit('custom_systems', 'vhal', { name: 'Renamed' });
+    server.intercept = (request, answer) => {
+      if (!planets(request)) return answer();
+      asked.push(Math.floor((Date.now() - start) / 1000));
+      return asked.length < 7 ? never() : answer();
+    };
+    await wait(935_000);
+    expect(asked).toEqual([1, 32, 92, 212, 452, 692, 932]);
+    expect(system()?.name).toBe('Renamed');
+    expect(data().outOfDate).toBe(false);
+  });
+
+  it('asks only once when every answer takes 20 seconds, however many pages there are', async () => {
+    server.tables.custom_systems = Array.from({ length: 1000 }, (_, n) => SYSTEM(`p${n}`, 'P'));
+    await openMap();
+    await wait(15_000);
+    server.maxRows = 100;
+    server.drop();
+    server.edit('custom_systems', 'p999', { name: 'Renamed' });
+    let asked = 0;
+    server.intercept = (request, answer) => {
+      if (request.table !== 'custom_systems') return answer();
+      asked++;
+      return later(20_000, answer);
+    };
+    await wait(222_000);
+    expect(system('p999')?.name).toBe('Renamed');
+    expect(data().outOfDate).toBe(false);
+    // Ten pages of the list and the one planet.
+    expect(asked).toBe(11);
+  });
+
+  it('asks again for just the page that got lost', async () => {
+    server.tables.custom_systems = Array.from({ length: 30 }, (_, n) => SYSTEM(`p${n + 10}`, 'P'));
+    await openMap();
+    await wait(15_000);
+    server.maxRows = 10;
+    server.drop();
+    server.remove('custom_systems', 'p15');
+    const asked: Array<string | null> = [];
+    server.intercept = (request, answer) => {
+      if (!planets(request)) return answer();
+      asked.push(request.params.get('id'));
+      return asked.length === 2 ? never() : answer();
+    };
+    await wait(31_000);
+    expect(data().systems.filter((s) => /^p\d/.test(s.id))).toHaveLength(30);
+    await wait(2000);
+    expect(asked).toEqual([null, 'gt.p20', 'gt.p20', 'gt.p30']);
+    expect(data().systems.filter((s) => /^p\d/.test(s.id))).toHaveLength(29);
+    expect(system('p15')).toBeUndefined();
+  });
+
+  it('does not bring back what was deleted while the second answer was on its way', async () => {
+    await begin();
+    server.edit('custom_fleets', 'dusk', { commander: 'Missed' });
+    let asked = 0;
+    server.intercept = (request, answer) => {
+      if (request.table !== 'custom_fleets' || lists(request)) return answer();
+      if (++asked === 1) return never();
+      const old = answer();
+      return later(5000, () => old);
+    };
+    await wait(34_000);
+    expect(asked).toBe(2);
+    server.remove('custom_fleets', 'dusk');
+    await wait(1000);
+    expect(fleet('dusk')).toBeUndefined();
+    await wait(20_000);
+    expect(fleet('dusk')).toBeUndefined();
+    expect(data().outOfDate).toBe(false);
+  });
+
+  it('does not wait for it before trying again after another read failed', async () => {
+    await begin();
+    let failed = 0;
+    let years = 0;
+    server.intercept = (request, answer) => {
+      if (request.table === 'app_settings' && ++years === 1) return never();
+      if (planets(request) && ++failed === 1) return { status: 400, body: { message: 'down' } };
+      return answer();
+    };
+    server.edit('app_settings', 'current_year', { value: 201 });
+    await wait(12_000);
+    expect(data().currentYear).toBe(201);
+    expect(data().outOfDate).toBe(false);
+  });
+
+  it('does not ask twice when the map opens, which is given up before that', async () => {
+    let asked = 0;
+    server.intercept = (request, answer) => {
+      if (request.table !== 'custom_systems') return answer();
+      asked++;
+      return never();
+    };
+    await openMap();
+    await wait(30_000);
+    expect(data().loadError).not.toBeNull();
+    expect(asked).toBe(1);
+  });
+});
+
 describe('a clock that is wrong', () => {
   const HOURS = 3600;
   /** Sets the clock of this computer, while the one of the server runs on. */
