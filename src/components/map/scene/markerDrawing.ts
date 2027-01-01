@@ -65,6 +65,11 @@ export function shapesFor(planets: number, fleets: number) {
   return corners;
 }
 
+/*
+ * What the corners tell the pixels is the same at all corners of a triangle, and would suit `flat`.
+ * But that makes Safari, and Chrome on a Mac, write the whole list anew for it. So it is blended
+ * like anything else, and whole numbers are rounded.
+ */
 const createMaterial = () =>
   new THREE.ShaderMaterial({
     transparent: true,
@@ -81,9 +86,8 @@ const createMaterial = () =>
     vertexShader: /* glsl */ `
       uniform sampler2D uTable;
       uniform vec3 uBacking;
-      flat varying vec4 vPaint;
-      flat varying int vPart;
-      flat varying int vPicture;
+      varying vec4 vPaint;
+      varying vec2 vKind;
       varying vec2 vUv;
       void main() {
         int piece = int(position.z);
@@ -94,26 +98,26 @@ const createMaterial = () =>
         vec4 strong = texelFetch(uTable, at + ivec2(2, 0), 0);
         vec4 sizes = texelFetch(uTable, at + ivec2(3, 0), 0);
         vec4 shares = texelFetch(uTable, at + ivec2(4, 0), 0);
-        vPart = 1 << (piece % ${PARTS});
-        vPicture = int(sizes.w);
+        int part = 1 << (piece % ${PARTS});
+        vKind = vec2(part, sizes.w);
         vUv = position.xy * 0.5 + 0.5;
         float size = place.w;
         vPaint = vec4(uBacking, strong.a);
-        if (vPart == ${PART.back}) {
+        if (part == ${PART.back}) {
           size = sizes.x;
           vPaint.a = shares.x;
-        } else if (vPart == ${PART.backing}) {
+        } else if (part == ${PART.backing}) {
           vPaint.a = shares.y;
-        } else if (vPart == ${PART.band}) {
+        } else if (part == ${PART.band}) {
           vPaint = strong;
-        } else if (vPart == ${PART.face}) {
+        } else if (part == ${PART.face}) {
           vPaint = color;
-        } else if (vPart == ${PART.well}) {
+        } else if (part == ${PART.well}) {
           size = sizes.y;
           vPaint.a = shares.z;
-        } else if (vPart == ${PART.real}) {
+        } else if (part == ${PART.real}) {
           size = sizes.z;
-        } else if (vPart == ${PART.halo}) {
+        } else if (part == ${PART.halo}) {
           vPaint = vec4(color.rgb, shares.w);
         }
         // Everything faces the camera, so all that is left of how it is seen is where it is.
@@ -122,27 +126,27 @@ const createMaterial = () =>
     `,
     fragmentShader: /* glsl */ `
       uniform sampler2D uPictures[${PICTURES}];
-      flat varying vec4 vPaint;
-      flat varying int vPart;
-      flat varying int vPicture;
+      varying vec4 vPaint;
+      varying vec2 vKind;
       varying vec2 vUv;
-      vec4 picture(vec2 dx, vec2 dy) {
+      vec4 picture(int place, vec2 dx, vec2 dy) {
         ${Array.from(
           { length: PICTURES },
-          (_, i) => `if (vPicture == ${i}) return textureGrad(uPictures[${i}], vUv, dx, dy);`,
+          (_, i) => `if (place == ${i}) return textureGrad(uPictures[${i}], vUv, dx, dy);`,
         ).join('\n        ')}
         return vec4(0.0);
       }
       void main() {
         vec2 dx = dFdx(vUv);
         vec2 dy = dFdy(vUv);
-        if (vPart == ${PART.real}) {
-          gl_FragColor = picture(dx, dy) * vPaint.a;
+        int part = int(vKind.x + 0.5);
+        if (part == ${PART.real}) {
+          gl_FragColor = picture(int(vKind.y + 0.5), dx, dy) * vPaint.a;
           return;
         }
         gl_FragColor = vPaint;
         // The band keeps its colour exactly as strong as it is.
-        if (vPart != ${PART.band}) {
+        if (part != ${PART.band}) {
           #include <tonemapping_fragment>
         }
         #include <colorspace_fragment>

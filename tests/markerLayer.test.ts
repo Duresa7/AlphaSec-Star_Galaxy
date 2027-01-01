@@ -19,7 +19,7 @@ import { screenSpots, type Marker } from '../src/components/map/scene/markers';
 import { MAP_FOV, mapView, wholeGalaxy } from '../src/components/map/scene/mapView';
 import { hangPicture } from '../src/components/map/scene/pictureStore';
 import { strongOf } from '../src/components/map/upclose/light';
-import { createRest, watchView } from '../src/components/map/scene/stillness';
+import { createRest, isResized, watchView } from '../src/components/map/scene/stillness';
 import { useGalaxyDataStore } from '../src/store/galaxyDataStore';
 import type { StarSystem } from '../src/types';
 
@@ -537,6 +537,34 @@ describe('knowing that nothing moves', () => {
     mapView.height = 800;
     expect(changed(camera)).toBe(true);
     expect(changed(camera)).toBe(false);
+  });
+});
+
+describe('a name that changes its size by itself', () => {
+  const name = (width: number, height: number) => {
+    const el = document.createElement('div');
+    Object.defineProperties(el, {
+      offsetWidth: { value: width, writable: true },
+      offsetHeight: { value: height, writable: true },
+    });
+    return el;
+  };
+
+  it('is noticed, as when its font arrives or the page is translated', () => {
+    const el = name(80, 20);
+    const names = new Map([
+      ['a', el],
+      ['never shown', name(5, 5)],
+    ]);
+    const places = new Map([
+      ['a', { w: 80, h: 20 }],
+      ['removed', { w: 9, h: 9 }],
+    ]);
+    expect(isResized(places, names)).toBe(false);
+    Object.assign(el, { offsetWidth: 91 });
+    expect(isResized(places, names)).toBe(true);
+    Object.assign(el, { offsetWidth: 80, offsetHeight: 34 });
+    expect(isResized(places, names)).toBe(true);
   });
 });
 

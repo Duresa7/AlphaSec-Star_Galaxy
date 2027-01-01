@@ -47,7 +47,7 @@ import { chevron, disc, ring } from './markerShapes';
 import { asideOf, findBerths, forgetAsides, stepAsides } from './berths';
 import { drawnRadius, sizeAt } from './markerPictures';
 import { PictureStudio } from './PictureStudio';
-import { createRest } from './stillness';
+import { createRest, isResized } from './stillness';
 import {
   frameListeners,
   framedOffset,
@@ -201,6 +201,7 @@ function Projector({
   const lastSort = useRef(0);
   const shown = useRef(new Map<string, Side>());
   const rests = useRef(createRest());
+  const resized = useRef(0);
   const byWeight = useMemo(() => [...markers].sort((a, b) => b.weight - a.weight), [markers]);
   const enough = useMemo(() => namedAnyway(byWeight), [byWeight]);
   const ranking = useMemo(() => (sparing ? rankNames(markers) : null), [markers, sparing]);
@@ -225,7 +226,17 @@ function Projector({
       viewMode,
       galaxyDistance(),
     ];
-    goesBy.push(carrying, hoveredId, look, placement, landing.point, searchQuery, showLabels);
+    if (isResized(labelBoxes, labels.current)) resized.current += 1;
+    goesBy.push(
+      resized.current,
+      carrying,
+      hoveredId,
+      look,
+      placement,
+      landing.point,
+      searchQuery,
+      showLabels,
+    );
     if (rests.current(camera, dt, goesBy)) {
       // Names would have come out the same, and keep the rhythm in which they are looked at.
       if (clock.elapsedTime - lastSort.current > LABEL_SORT_SECONDS) {

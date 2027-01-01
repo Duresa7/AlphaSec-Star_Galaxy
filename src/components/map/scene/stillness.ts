@@ -31,6 +31,21 @@ export function watchView() {
   };
 }
 
+/**
+ * Whether a name has become wider or narrower than when it got its place. Nobody tells of that: a
+ * font may arrive late, or the browser translates the page.
+ */
+export function isResized(
+  places: ReadonlyMap<string, { w: number; h: number }>,
+  names: ReadonlyMap<string, HTMLElement>,
+) {
+  for (const [id, { w, h }] of places) {
+    const name = names.get(id);
+    if (name && (name.offsetWidth !== w || name.offsetHeight !== h)) return true;
+  }
+  return false;
+}
+
 /** After so many seconds everything that eases to its place is there. */
 const SETTLES = 2;
 /** Even then it is looked at again this often, in case something changed that nobody told of. */
