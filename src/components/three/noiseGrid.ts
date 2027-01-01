@@ -86,7 +86,10 @@ function createPainting(size: number, format: THREE.PixelFormat, fragmentShader:
   };
 }
 
-/** A painting that stays as it is. */
+/**
+ * A painting that stays as it is. Painting one like this for every frame made an AMD chip under
+ * Linux freeze and start over on one page in five. Nobody knows why, so don't.
+ */
 export function usePainting(size: number, format: THREE.PixelFormat, shader: string) {
   const gl = useThree((s) => s.gl);
   const painting = useMemo(() => createPainting(size, format, shader), [size, format, shader]);
