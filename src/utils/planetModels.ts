@@ -113,10 +113,27 @@ function freeOnceDrawn(scene: THREE.Group) {
 /** Safari unpacks pictures in a way that it looks after itself. */
 const free = (picture: THREE.Texture) => (picture.image as Partial<ImageBitmap>).close?.();
 
+class Decoder extends DRACOLoader {
+  /** Its own download. Kept by the library even if it failed. */
+  declare decoderPending?: Promise<unknown>;
+}
+
+/** Reads the files. Its decoder comes along with them, so that it is there without a connection. */
+let reader: GLTFLoader | undefined;
+function readerOfModels() {
+  if (reader) return reader;
+  const decoder = new Decoder();
+  decoder.setDecoderPath(DRACO_DECODER).preload();
+  const mine = new GLTFLoader().setDRACOLoader(decoder);
+  // Next time it is downloaded again.
+  decoder.decoderPending?.catch(() => {
+    if (reader === mine) reader = undefined;
+  });
+  return (reader = mine);
+}
+
 /** Unpacks the file of a planet, downloading it first if it is not here. */
 class PlanetLoader extends THREE.Loader<THREE.Group> {
-  private reader = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath(DRACO_DECODER));
-
   override load(
     path: string,
     onLoad: (scene: THREE.Group) => void,
@@ -127,7 +144,7 @@ class PlanetLoader extends THREE.Loader<THREE.Group> {
     if (!files.has(path)) stopAhead();
     if (ahead?.path === path) ahead = undefined;
     fileOf(path)
-      .then((file) => this.reader.parseAsync(file, ''))
+      .then((file) => readerOfModels().parseAsync(file, ''))
       .then(({ scene }) => {
         freeOnceDrawn(scene);
         rest(path, { scene, users: 0 });
@@ -220,6 +237,7 @@ export function loadNextModel(planetIds: string[]) {
     (id) => planetIds.includes(id) && !files.has(getPlanetModelPath(id)),
   );
   if (!next) return;
+  readerOfModels();
   ahead = { path: getPlanetModelPath(next), stop: new AbortController() };
   void fileOf(ahead.path, ahead.stop);
 }

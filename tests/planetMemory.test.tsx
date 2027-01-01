@@ -26,6 +26,12 @@ vi.mock('three-stdlib', async (original) => {
   const real = await original<typeof import('three-stdlib')>();
   return {
     ...real,
+    DRACOLoader: class {
+      setDecoderPath() {
+        return this;
+      }
+      preload() {}
+    },
     GLTFLoader: class {
       setDRACOLoader() {
         return this;

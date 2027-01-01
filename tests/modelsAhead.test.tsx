@@ -39,12 +39,15 @@ let downloads: Array<{
   arrive: () => Promise<void>;
   fail: () => Promise<void>;
 }>;
+/** How to end each download of what reads the shapes. */
+let decoders: Array<(error: Error) => void>;
 const planets = () => downloads.map((d) => d.planet);
 const settle = () => act(() => new Promise<void>((done) => setImmediate(done)));
 
 let models: typeof import('../src/utils/planetModels');
 beforeEach(async () => {
   downloads = [];
+  decoders = [];
   vi.resetModules();
   vi.stubGlobal('fetch', (url: string, { signal }: { signal?: AbortSignal }) => {
     let resolve!: (answer: unknown) => void;
@@ -60,12 +63,17 @@ beforeEach(async () => {
     });
     return promise;
   });
+  const { DRACOLoader } = await import('three-stdlib');
+  vi.spyOn(DRACOLoader.prototype as never as { _loadLibrary: () => unknown }, '_loadLibrary')
+    // It has no part in reading these files, so it never has to arrive.
+    .mockImplementation(() => new Promise((_, fail) => decoders.push(fail)));
   models = await import('../src/utils/planetModels');
 });
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 /** What someone up close to this planet would see. */
@@ -201,6 +209,19 @@ it('lets the map itself load first, then goes on behind the loading screen', asy
   arrival.setState({ map: {} as never });
   frame();
   expect(planets()).toEqual(['hoth']);
+});
+
+it('has what reads the files there before the connection is lost, and asks again if it failed', async () => {
+  models.loadNextModel(onMap);
+  const parts = decoders.length;
+  expect(parts).toBeGreaterThan(0);
+  await downloads[0].arrive();
+  models.loadNextModel(onMap);
+  expect(decoders).toHaveLength(parts);
+  decoders.forEach((fail) => fail(new TypeError('Failed to fetch')));
+  await downloads[1].arrive();
+  models.loadNextModel(onMap);
+  expect(decoders).toHaveLength(parts * 2);
 });
 
 it('loads nothing ahead when data is to be saved', async () => {
