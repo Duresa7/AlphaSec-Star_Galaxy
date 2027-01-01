@@ -17,7 +17,7 @@ export function PlanetModel({
 }: PlanetModelProps) {
   const groupRef = useRef<THREE.Group>(null);
 
-  const { scene } = usePlanetModel(planetId);
+  const scene = usePlanetModel(planetId);
   const clonedScene = useMemo(() => scene.clone(), [scene]);
 
   return (

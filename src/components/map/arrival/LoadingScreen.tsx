@@ -32,10 +32,7 @@ function Screenful({ screen }: { screen: Screen }) {
   const ready = useArrival((s) => s.map !== null);
   const [late, setLate] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const leave = useCallback(() => {
-    setLeaving(true);
-    useArrival.setState({ opening: true });
-  }, []);
+  const leave = useCallback(() => setLeaving(true), []);
   useEffect(() => {
     const timer = window.setTimeout(() => setLate(true), LATE_MS);
     return () => window.clearTimeout(timer);

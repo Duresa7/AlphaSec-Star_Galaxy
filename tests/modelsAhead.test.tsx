@@ -5,9 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 // The libraries that load the models are the real ones, so that a change in them shows up here.
 let frame = () => {};
+const canvas = vi.hoisted(() => document.createElement('canvas'));
 vi.mock('@react-three/fiber', async (original) => ({
   ...(await original<typeof import('@react-three/fiber')>()),
   useFrame: (each: () => void) => void (frame = each),
+  useThree: (pick: (state: unknown) => unknown) => pick({ gl: { domElement: canvas } }),
 }));
 vi.mock('@/lib/supabase', () => ({ supabase: null, supabaseConfigured: false }));
 
@@ -44,15 +46,15 @@ let models: typeof import('../src/utils/planetModels');
 beforeEach(async () => {
   downloads = [];
   vi.resetModules();
-  vi.stubGlobal('fetch', (url: string, { signal }: { signal: AbortSignal }) => {
+  vi.stubGlobal('fetch', (url: string, { signal }: { signal?: AbortSignal }) => {
     let resolve!: (answer: unknown) => void;
     let reject!: (error: unknown) => void;
     const promise = new Promise((yes, no) => ([resolve, reject] = [yes, no]));
-    signal.addEventListener('abort', () => reject(signal.reason));
+    signal?.addEventListener('abort', () => reject(signal.reason));
     const planet = /(\w+)\.glb$/.exec(url)![1];
     downloads.push({
       planet,
-      stopped: () => signal.aborted,
+      stopped: () => signal?.aborted ?? false,
       arrive: () => (resolve({ ok: true, arrayBuffer: async () => modelFile(planet) }), settle()),
       fail: () => (reject(new TypeError('Failed to fetch')), settle()),
     });
@@ -68,7 +70,7 @@ afterEach(() => {
 
 /** What someone up close to this planet would see. */
 async function shown(planetId: string) {
-  const Model = () => models.usePlanetModel(planetId).scene.children[0].name;
+  const Model = () => models.usePlanetModel(planetId).children[0].name;
   const { container, unmount } = render(
     <Suspense fallback="stand-in">
       <Model />
@@ -93,21 +95,18 @@ it('loads the models of this map one at a time, the smallest first, and no other
   expect(planets()).toEqual(['hoth', 'tython', 'mirial']);
 });
 
-it('unpacks them only when told to, one after the other or all at once', async () => {
+it('unpacks a model only when someone is about to open it, without downloading it again', async () => {
+  const read = vi.spyOn((await import('three-stdlib')).GLTFLoader.prototype, 'parseAsync');
   for (let i = 0; i < 3; i++) {
     models.loadNextModel(onMap);
     await downloads[i].arrive();
   }
-  models.unpackModels(false);
-  models.unpackModels(false);
-  await settle();
-  expect(await shown('hoth-prime')).toBe('hoth');
-  expect(await shown('tython-prime')).toBe('stand-in');
-  expect(await shown('mirial-prime')).toBe('stand-in');
-  models.unpackModels(true);
+  expect(read).not.toHaveBeenCalled();
+  models.preloadPlanetModel('tython-prime');
+  models.preloadPlanetModel('tython-prime');
   await settle();
   expect(await shown('tython-prime')).toBe('tython');
-  expect(await shown('mirial-prime')).toBe('mirial');
+  expect(read).toHaveBeenCalledTimes(1);
   expect(planets()).toHaveLength(3);
 });
 
@@ -138,7 +137,6 @@ it('goes on with a model that someone chooses while it loads ahead', async () =>
 it('unpacks a model at once when someone chooses it after its file has arrived', async () => {
   models.loadNextModel(onMap);
   await downloads[0].arrive();
-  expect(await shown('hoth-prime')).toBe('stand-in');
   models.preloadPlanetModel('hoth-prime');
   await settle();
   expect(await shown('hoth-prime')).toBe('hoth');
@@ -150,7 +148,7 @@ it('keeps a file that has arrived when someone chooses another model', async () 
   await downloads[0].arrive();
   models.preloadPlanetModel('mirial-prime');
   await downloads[1].arrive();
-  models.unpackModels(false);
+  models.preloadPlanetModel('hoth-prime');
   await settle();
   expect(await shown('hoth-prime')).toBe('hoth');
   expect(await shown('mirial-prime')).toBe('mirial');
@@ -187,12 +185,11 @@ it('leaves the connection to a chosen model that failed and is asked for again',
   expect(await shown('mirial-prime')).toBe('mirial');
 });
 
-/** The map with its loading screen, and a clock that only goes on when told to. */
+/** The map with its loading screen. */
 async function openMap() {
-  vi.useFakeTimers({ now: 5000, toFake: ['performance'] });
   const { useArrival } = await import('../src/components/map/arrival/arrival');
   const { ModelsAhead } = await import('../src/components/map/scene/ModelsAhead');
-  useArrival.setState({ screen: 'hyperspace' as never, map: null, opening: false });
+  useArrival.setState({ screen: 'hyperspace' as never, map: null });
   render(<ModelsAhead />);
   return useArrival;
 }
@@ -202,34 +199,8 @@ it('lets the map itself load first, then goes on behind the loading screen', asy
   frame();
   expect(planets()).toEqual([]);
   arrival.setState({ map: {} as never });
-  window.dispatchEvent(new Event('pointermove'));
   frame();
   expect(planets()).toEqual(['hoth']);
-  await downloads[0].arrive();
-  frame();
-  await settle();
-  expect(await shown('hoth-prime')).toBe('hoth');
-});
-
-it('unpacks nothing from when the map can be seen until it has been still for a second', async () => {
-  const arrival = await openMap();
-  arrival.setState({ map: {} as never, opening: true });
-  frame();
-  await downloads[0].arrive();
-  const unpacks = async () => {
-    frame();
-    await settle();
-    return (await shown('hoth-prime')) === 'hoth';
-  };
-  expect(await unpacks()).toBe(false);
-  arrival.setState({ screen: null, map: null, opening: false });
-  vi.advanceTimersByTime(900);
-  expect(await unpacks()).toBe(false);
-  window.dispatchEvent(new Event('pointermove'));
-  vi.advanceTimersByTime(900);
-  expect(await unpacks()).toBe(false);
-  vi.advanceTimersByTime(200);
-  expect(await unpacks()).toBe(true);
 });
 
 it('loads nothing ahead when data is to be saved', async () => {

@@ -23,11 +23,9 @@ interface Arrival {
   step: Step;
   /** Set once the map can be seen. From then on the loading screen plays its ending. */
   map: MapOnScreen | null;
-  /** Set once that ending lets the map be seen. */
-  opening: boolean;
 }
 
-const AWAY = { screen: null, step: 0, map: null, opening: false } as const;
+const AWAY = { screen: null, step: 0, map: null } as const;
 
 export const useArrival = create<Arrival>(() => ({ ...AWAY, waiting: 0, visit: 0 }));
 
