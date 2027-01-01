@@ -784,7 +784,7 @@ describe('a read of the map that gets no answer, or a late one', () => {
   it('asks again for one fleet whose change came without its ships', async () => {
     await begin();
     await wait(15_000);
-    server.told = ({ composition: _, ...row }) => row;
+    vi.spyOn(server, 'told').mockImplementation(({ composition: _, ...row }) => row);
     let asked = 0;
     server.intercept = (request, answer) =>
       request.table === 'custom_fleets' && !lists(request) && ++asked === 1 ? never() : answer();
