@@ -318,6 +318,8 @@ function Projector({
       shown.current = next;
     }
 
+    // Measure every frame, but finish all layout reads before transforms invalidate styles.
+    const moves: { el: HTMLElement; left: number; top: number }[] = [];
     labelBoxes.clear();
     for (const [id, side] of shown.current) {
       const el = labels.current.get(id);
@@ -325,8 +327,11 @@ function Projector({
       if (!el || !spot) continue;
       const [lw, lh] = [el.offsetWidth, el.offsetHeight];
       const [left, top] = labelCorner(spot, lw, lh, side);
-      el.style.transform = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`;
+      moves.push({ el, left, top });
       labelBoxes.set(id, { x: left + lw / 2, y: top, w: lw, h: lh });
+    }
+    for (const { el, left, top } of moves) {
+      el.style.transform = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`;
     }
 
     if (reticle.current) {
