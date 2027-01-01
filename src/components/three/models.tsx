@@ -10,7 +10,7 @@ import { planetSurface } from '@/config/planetPresets';
 import { shipOfModel } from '@/data/shipCatalog';
 import { fleetSizes, WING } from '@/utils/formation';
 import { fetchAfresh } from '@/utils/fetchAfresh';
-import { getPlanetModelPath, hasPlanetModel } from '@/utils/planetModels';
+import { clearPlanetModel, getPlanetModelPath, hasPlanetModel } from '@/utils/planetModels';
 import type { Planet, ShipModelType } from '@/types';
 
 const ORIGIN = new THREE.Vector3();
@@ -20,7 +20,13 @@ const ORIGIN = new THREE.Vector3();
  * once more, past what the browser has stored, and again whenever it is next needed.
  */
 export class ModelBoundary extends Component<
-  { children: ReactNode; fallback?: ReactNode; files?: string[] },
+  {
+    children: ReactNode;
+    fallback?: ReactNode;
+    files?: string[];
+    /** Drops what was kept of a file, where it has a loader of its own. */
+    clear?: (file: string) => void;
+  },
   { failed: boolean }
 > {
   state = { failed: false };
@@ -36,8 +42,8 @@ export class ModelBoundary extends Component<
     this.gone = true;
   }
   componentDidCatch() {
-    const { files = [] } = this.props;
-    const forget = () => files.forEach((file) => useGLTF.clear(file));
+    const { files = [], clear = (file) => useGLTF.clear(file) } = this.props;
+    const forget = () => files.forEach(clear);
     if (this.retried || !files.length) return forget();
     this.retried = true;
     void Promise.all(files.map(fetchAfresh)).then((arrived) => {
@@ -91,7 +97,12 @@ export function PlanetUpClose({ planet, radius }: { planet: Planet; radius: numb
   if (!hasPlanetModel(planet.id)) return drawn;
   return (
     // Every model is measured anew. Another one's measurements would put it off centre.
-    <ModelBoundary key={planet.id} fallback={drawn} files={[getPlanetModelPath(planet.id)]}>
+    <ModelBoundary
+      key={planet.id}
+      fallback={drawn}
+      files={[getPlanetModelPath(planet.id)]}
+      clear={clearPlanetModel}
+    >
       <Suspense fallback={drawn}>
         <Turning>
           <Fitted size={radius * 2}>

@@ -1,4 +1,5 @@
-import { useGLTF } from '@react-three/drei';
+import { useLoader } from '@react-three/fiber';
+import { DRACOLoader, GLTFLoader, type GLTF } from 'three-stdlib';
 
 /** The smallest file first, so that most of them are soon there. */
 const PLANET_MODEL_PATHS: Record<string, string> = {
@@ -22,97 +23,116 @@ export function getPlanetModelPath(planetId: string): string {
   return PLANET_MODEL_PATHS[planetId];
 }
 
+/** What reads the shapes in some of the files. The same one the ships use, so it is fetched once. */
+const DRACO_DECODER = 'https://www.gstatic.com/draco/versioned/decoders/1.5.5/';
+
 /** The files being downloaded, each with how to stop it. */
 const underway = new Map<string, AbortController>();
 /** The files that were asked for, by someone's choice or ahead of it. */
 const asked = new Set<string>();
-/** The one that nobody has asked for yet. */
-let ahead: string | undefined;
-/** Goes on with that one once its file is here. */
-let unpack: (() => void) | undefined;
+/** Those of them that nobody has chosen yet, until they are ready. */
+const ahead = new Set<string>();
+/** How to go on with one of these, once its file is here. */
+const arrived = new Map<string, () => void>();
 /** Set once a model could not be loaded. From then on only what is chosen is. */
 let gaveUp = false;
 
-/** The same as `useGLTF.preload`, except that the download can be stopped. */
-function download(path: string) {
-  asked.add(path);
-  useGLTF.preload(path, undefined, undefined, (loader) => {
-    const { load } = loader;
-    // All files share one loader, and it is asked right after this. Only this file goes this way.
-    loader.load = (url, onLoad, _onProgress, onError) => {
-      loader.load = load;
-      const stop = new AbortController();
-      underway.set(path, stop);
-      const priority = ahead === path ? 'low' : 'auto';
-      fetch(url, { signal: stop.signal, priority })
-        .then((answer) => {
-          if (!answer.ok) throw new Error(`it was answered with ${answer.status}`);
-          return answer.arrayBuffer();
-        })
-        .finally(() => {
-          if (underway.get(path) === stop) underway.delete(path);
-        })
-        .then(async (file) => {
-          // Large pictures hold up the page for a moment, so they wait until the map is still.
-          if (ahead === path) await new Promise<void>((goOn) => (unpack = goOn));
-          return loader.parseAsync(file, '');
-        })
-        .then((model) => {
-          if (ahead === path) ahead = undefined;
-          onLoad(model);
-        })
-        .catch((error: unknown) => {
-          if (!stop.signal.aborted) {
-            // Whoever waits for this one asks for it again, and has the connection to themselves.
-            gaveUp = true;
-            if (ahead === path) forget(path);
-          }
-          onError?.(error as ErrorEvent);
-        });
-    };
-  });
+/**
+ * Planets have a loader of their own, because their downloads can be stopped, which those of the
+ * library cannot. It reads files just as `useGLTF` does.
+ */
+class PlanetLoader extends GLTFLoader {
+  constructor() {
+    super();
+    this.setDRACOLoader(new DRACOLoader().setDecoderPath(DRACO_DECODER));
+  }
+
+  override load(
+    path: string,
+    onLoad: (model: GLTF) => void,
+    _onProgress?: (event: ProgressEvent) => void,
+    onError?: (event: ErrorEvent) => void,
+  ) {
+    const stop = new AbortController();
+    asked.add(path);
+    underway.set(path, stop);
+    fetch(path, { signal: stop.signal, priority: ahead.has(path) ? 'low' : 'auto' })
+      .then((answer) => {
+        if (!answer.ok) throw new Error(`it was answered with ${answer.status}`);
+        return answer.arrayBuffer();
+      })
+      .finally(() => {
+        if (underway.get(path) === stop) underway.delete(path);
+      })
+      .then(async (file) => {
+        // Large pictures hold up the page for a moment, so they wait until nobody would notice.
+        if (ahead.has(path)) await new Promise<void>((goOn) => arrived.set(path, goOn));
+        return this.parseAsync(file, '');
+      })
+      .then((model) => {
+        ahead.delete(path);
+        onLoad(model);
+      })
+      .catch((error: unknown) => {
+        if (!stop.signal.aborted) {
+          // Whoever waits for this one asks for it again, and has the connection to themselves.
+          gaveUp = true;
+          if (ahead.has(path)) forget(path);
+        }
+        onError?.(error as ErrorEvent);
+      });
+  }
 }
+
+const download = (path: string) => useLoader.preload(PlanetLoader, path);
+
+/** The model of a planet that has one. Whatever shows it waits until it is there. */
+export const usePlanetModel = (planetId: string) =>
+  useLoader(PlanetLoader, getPlanetModelPath(planetId));
+
+/** Drops a model that could not be loaded, so that it can be asked for again. */
+export const clearPlanetModel = (path: string) => useLoader.clear(PlanetLoader, path);
 
 /** As if it was never asked for, so that whoever needs it gets it anew. */
 function forget(path: string) {
-  ahead = undefined;
+  underway.get(path)?.abort();
+  underway.delete(path);
+  ahead.delete(path);
   asked.delete(path);
-  useGLTF.clear(path);
+  clearPlanetModel(path);
+}
+
+function unpack(path: string) {
+  arrived.get(path)?.();
+  arrived.delete(path);
 }
 
 /** Loads the model of a planet someone is about to open. */
 export function preloadPlanetModel(planetId: string) {
   if (!hasPlanetModel(planetId)) return;
   const path = getPlanetModelPath(planetId);
-  if (ahead === path) {
-    ahead = undefined;
-    unpack?.();
-  }
+  ahead.delete(path);
+  unpack(path);
   download(path);
   // It has the connection to itself. What was loading ahead of time begins again later.
-  const other = ahead && underway.get(ahead);
-  if (ahead && other && underway.has(path)) {
-    other.abort();
-    underway.delete(ahead);
-    forget(ahead);
-  }
+  if (underway.has(path)) for (const other of ahead) if (underway.has(other)) forget(other);
 }
 
-/**
- * Called while the map is still. Loads one more model of these planets ahead of time, unless
- * something is still loading.
- */
+/** Downloads one more model of these planets ahead of time, unless one is on its way. */
 export function loadNextModel(planetIds: string[]) {
-  if (underway.size) return;
-  unpack?.();
-  unpack = undefined;
-  if (gaveUp || ahead) return;
+  if (gaveUp || underway.size) return;
   const next = planetIdsWithModel.find(
     (id) => planetIds.includes(id) && !asked.has(getPlanetModelPath(id)),
   );
   if (!next) return;
-  ahead = getPlanetModelPath(next);
-  download(ahead);
-  // It was here already.
-  if (!underway.has(ahead)) ahead = undefined;
+  const path = getPlanetModelPath(next);
+  ahead.add(path);
+  download(path);
+}
+
+/** Unpacks what has arrived ahead of time: all of it, or one after the other. */
+export function unpackModels(all: boolean) {
+  const busy = [...ahead].some((path) => !underway.has(path) && !arrived.has(path));
+  if (busy && !all) return;
+  for (const path of [...arrived.keys()].slice(0, all ? undefined : 1)) unpack(path);
 }

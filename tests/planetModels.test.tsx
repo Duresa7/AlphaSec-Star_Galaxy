@@ -5,19 +5,20 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 const loader = vi.hoisted(() => ({
   load: vi.fn(() => ({ scene: new THREE.Group() })),
-  preload: vi.fn((_path: string) => {}),
+  preload: vi.fn((_loader: unknown, _path: string) => {}),
 }));
-vi.mock('@react-three/drei', () => ({
-  useGLTF: Object.assign(loader.load, { preload: loader.preload }),
-}));
-const loaded = () => loader.preload.mock.calls.map(([path]) => path);
+const loaded = () => loader.preload.mock.calls.map(([, path]) => path);
 vi.mock('@/lib/supabase', () => ({ supabase: null, supabaseConfigured: false }));
 const gl = {
   getRenderTarget: () => null,
   setRenderTarget: vi.fn(),
   compileAsync: vi.fn((_subject: THREE.Object3D) => new Promise<void>(() => {})),
 };
-vi.mock('@react-three/fiber', () => ({ useThree: () => ({ gl }), useFrame: () => {} }));
+vi.mock('@react-three/fiber', () => ({
+  useThree: () => ({ gl }),
+  useFrame: () => {},
+  useLoader: Object.assign(loader.load, { preload: loader.preload }),
+}));
 
 import { LoadHighlighted } from '../src/components/map/core/LoadHighlighted';
 import { findPlaces } from '../src/components/map/core/search';
