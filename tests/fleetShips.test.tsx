@@ -19,7 +19,7 @@ vi.mock('framer-motion', () => ({ useReducedMotion: () => three.still }));
 vi.mock('../src/components/map/scene/Backdrop', () => ({ Lights: () => null }));
 vi.mock('@react-three/fiber', async () => {
   const { useEffect } = await import('react');
-  const gl = { initTexture: three.initTexture };
+  const gl = { initTexture: three.initTexture, domElement: document.createElement('canvas') };
   return {
     Canvas: ({ children, frameloop }: { children: ReactNode; frameloop: string }) => (
       <section data-testid="canvas" data-frameloop={frameloop}>
@@ -41,7 +41,11 @@ vi.mock('@/components/three/liveShip/LiveShip', () => ({
   ),
 }));
 
-import { LivePreviews, ShipPreview } from '../src/components/map/builders/ShipPreview';
+import {
+  LivePreviews,
+  PreviewCanvas,
+  ShipPreview,
+} from '../src/components/map/builders/ShipPreview';
 import { LOOKS } from '../src/components/three/liveShip/looks';
 import { Formation } from '../src/components/three/models';
 import { shipCatalog } from '../src/data/shipCatalog';
@@ -234,6 +238,78 @@ describe('a fleet up close', () => {
     expect(freed).toHaveBeenCalledWith('sith_dreadnought');
     expect(three.clear).toHaveBeenCalledWith(path('full/sith_dreadnought'));
     expect(freed).not.toHaveBeenCalledWith('hutt_cartel_cruiser');
+  });
+
+  describe('that nobody looks at any more', () => {
+    const url = path('full/valor_cruiser');
+    beforeEach(() => {
+      vi.useFakeTimers();
+      three.clear.mockImplementation((file: string) => void files.delete(file));
+      const load = three.gltf.getMockImplementation()!;
+      // As the library does: what was let go of is there again in a new copy.
+      three.gltf.mockImplementation((file: string) => {
+        if (!files.has(file)) files.set(file, model());
+        return load(file);
+      });
+    });
+    const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+    /** Tells whether the copy of the ship that is there now has been let go of. */
+    const watched = () => {
+      const freed = vi.fn();
+      const [mesh] = (files.get(url) as THREE.Group).children as THREE.Mesh[];
+      mesh.geometry.addEventListener('dispose', freed);
+      return freed;
+    };
+    const open = () => {
+      const view = render(<Formation lead="valor" escorts={[]} />);
+      frame(4);
+      expect(drawn()).toEqual(['full/valor_cruiser.glb']);
+      return view;
+    };
+
+    it('stays for a while, and not for longer', () => {
+      for (const _time of ['first', 'second']) {
+        const view = open();
+        const freed = watched();
+        wait(300_000);
+        view.unmount();
+        wait(119_000);
+        expect(freed).not.toHaveBeenCalled();
+        wait(2000);
+        expect(freed).toHaveBeenCalledTimes(1);
+        expect(files.has(url)).toBe(false);
+      }
+    });
+
+    it('stays when it is opened again just before it would be let go of', () => {
+      open().unmount();
+      wait(119_990);
+      const scene = files.get(url);
+      const again = open();
+      wait(300_000);
+      expect(three.clear).not.toHaveBeenCalledWith(url);
+      expect(files.get(url)).toBe(scene);
+      again.unmount();
+      wait(119_000);
+      expect(three.clear).not.toHaveBeenCalledWith(url);
+      wait(2000);
+      expect(three.clear).toHaveBeenCalledWith(url);
+    });
+
+    it('stays while another canvas shows it', () => {
+      const light = path('light/valor_cruiser');
+      const ship = shipCatalog.find((s) => s.modelType === 'valor')!;
+      const preview = render(<PreviewCanvas ship={ship} turning={false} onDrawn={() => {}} />);
+      const map = render(<Formation lead="thranta" escorts={['valor']} />);
+      frame(4);
+      map.unmount();
+      wait(300_000);
+      expect(three.clear).toHaveBeenCalledWith(path('full/thranta_corvette'));
+      expect(three.clear).not.toHaveBeenCalledWith(light);
+      preview.unmount();
+      wait(121_000);
+      expect(three.clear).toHaveBeenCalledWith(light);
+    });
   });
 });
 
