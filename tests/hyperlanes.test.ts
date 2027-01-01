@@ -8,8 +8,10 @@ import {
   inOrder,
   laneAt,
   laneName,
+  type LanePoint,
   type Stop,
 } from '../src/components/map/lanes/chart';
+import { laneNameGrid } from '../src/components/map/lanes/collisions';
 import { findStretch, soften } from '../src/components/map/lanes/writing';
 import type { StarSystem } from '../src/types';
 
@@ -140,6 +142,33 @@ describe('the place of a lane’s name', () => {
     ]);
   });
 
+  it('reuses just one set of samples per way while zooming', () => {
+    const way = straight();
+    const sample = (length: number) => findStretch(way, length, () => true, null)!.points;
+    const first = sample(20);
+    expect(sample(20)).toBe(first);
+    sample(21);
+    expect(sample(20)).not.toBe(first);
+  });
+
+  it('agrees with a fresh search as obstacles, width and zoom change', () => {
+    const way = straight();
+    let now: number | null = null;
+    for (const [length, steps, left] of [
+      [20, 8, 0],
+      [20, 8, 40],
+      [20, 8, 100],
+      [20.000001, 8, 20],
+      [20.000001, 10, 60],
+      [20, 8, 30],
+    ]) {
+      const free = (points: LanePoint[]) => points.every((p) => p.x >= left);
+      const found = findStretch(way, length, free, now, steps);
+      expect(found).toEqual(findStretch({ ...way }, length, free, now, steps));
+      now = found?.at ?? null;
+    }
+  });
+
   it('knows how far it leaves the lane in a sharp corner', () => {
     const corner = chartLanes([
       planet('a', 0, 0, ['Bend']),
@@ -148,5 +177,61 @@ describe('the place of a lane’s name', () => {
     ])[0];
     expect(Math.max(...soften(corner).points.map((p) => p.strays))).toBeGreaterThan(0.5);
     expect(Math.max(...straight().points.map((p) => p.strays))).toBeLessThan(0.01);
+  });
+});
+
+describe('room for the letters of a lane', () => {
+  // The last two end on the edge of a cell, and between two pixels.
+  it.each([
+    [205, 133],
+    [192, 128],
+    [205.4, 133.7],
+  ])('matches a full scan of a screen of %d by %d', (width, height) => {
+    const boxes = [
+      { x: 64, y: 9, w: 110, h: 14 },
+      { x: 210, y: 100, w: 32, h: 20 },
+    ];
+    const spots = [
+      { x: 31, y: 79, r: 16 },
+      { x: -5, y: 127, r: 6 },
+      { x: 213, y: 34, r: 8 },
+    ];
+    const space = laneNameGrid(width, height, boxes, spots);
+    const taken = [
+      { x: 110, y: 64 },
+      { x: 128.25, y: 94.75 },
+    ];
+    taken.forEach(space.take);
+
+    // Every pixel, and as close as numbers get to either side of the edges of cells.
+    const along = (size: number) => [
+      ...Array.from({ length: Math.ceil(size) + 1 }, (_, i) => i),
+      ...[32, 64, 96, 128, 160, 192, size].flatMap((at) => [
+        at * (1 - 2 ** -53),
+        at * (1 + 2 ** -52),
+      ]),
+    ];
+    const differences = [];
+    for (const y of along(height)) {
+      for (const x of along(width)) {
+        const free =
+          x > 0 &&
+          x < width &&
+          y > 0 &&
+          y < height &&
+          !boxes.some((b) => Math.abs(x - b.x) < b.w / 2 + 9 && y > b.y - 9 && y < b.y + b.h + 9) &&
+          !spots.some(
+            (s) =>
+              s.x > -s.r &&
+              s.x < width + s.r &&
+              s.y > -s.r &&
+              s.y < height + s.r &&
+              Math.hypot(s.x - x, s.y - y) < s.r * 1.5 + 9,
+          ) &&
+          !taken.some((t) => Math.hypot(t.x - x, t.y - y) < 18);
+        if (space.free({ x, y }) !== free) differences.push({ x, y });
+      }
+    }
+    expect(differences).toEqual([]);
   });
 });

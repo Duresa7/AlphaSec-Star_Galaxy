@@ -52,8 +52,15 @@ function spotAt({ points, total }: SoftWay, along: number): SoftPoint {
   const place = Math.min(1, Math.max(0, along / total)) * (points.length - 1);
   const i = Math.min(points.length - 2, Math.floor(place));
   const [a, b, f] = [points[i], points[i + 1], place - i];
-  const mix = (key: keyof SoftPoint) => a[key] + (b[key] - a[key]) * f;
-  return { along, x: mix('x'), z: mix('z'), tx: mix('tx'), tz: mix('tz'), strays: mix('strays') };
+  const mix = (from: number, to: number) => from + (to - from) * f;
+  return {
+    along,
+    x: mix(a.x, b.x),
+    z: mix(a.z, b.z),
+    tx: mix(a.tx, b.tx),
+    tz: mix(a.tz, b.tz),
+    strays: mix(a.strays, b.strays),
+  };
 }
 
 /** How many places along a lane are tried for its name. */
@@ -64,6 +71,12 @@ export interface Stretch {
   at: number;
   points: SoftPoint[];
 }
+
+type Sample = Stretch & { bend: number };
+
+// Ways never change once made, so these follow from the size alone. Which of them are free does
+// not, and is asked every time. Only the latest size is kept, as a zoom goes through many.
+const samples = new WeakMap<SoftWay, { length: number; steps: number; choices: Sample[] }>();
 
 /**
  * A stretch of the lane to write its name on: where it already is if that is still free, and
@@ -80,7 +93,7 @@ export function findStretch(
   const half = length / 2;
   const room = way.total - length;
   if (room < 0) return null;
-  const at = (middle: number): Stretch & { bend: number } => {
+  const at = (middle: number): Sample => {
     const points = Array.from({ length: steps + 1 }, (_, i) =>
       spotAt(way, middle - half + (length * i) / steps),
     );
@@ -92,14 +105,19 @@ export function findStretch(
     );
     return { at: middle, points, bend };
   };
-  const fits = (s: ReturnType<typeof at>) => s.bend <= SHARPEST && free(s.points);
+  const fits = (s: Sample) => s.bend <= SHARPEST && free(s.points);
   if (now !== null && now >= half && now <= way.total - half) {
     const same = at(now);
     if (fits(same)) return same;
   }
-  let best: ReturnType<typeof at> | null = null;
-  for (let i = 0; i <= TRIED; i++) {
-    const next = at(half + (room * i) / TRIED);
+  let cached = samples.get(way);
+  if (!cached || cached.length !== length || cached.steps !== steps) {
+    const choices = Array.from({ length: TRIED + 1 }, (_, i) => at(half + (room * i) / TRIED));
+    cached = { length, steps, choices };
+    samples.set(way, cached);
+  }
+  let best: Sample | null = null;
+  for (const next of cached.choices) {
     if ((!best || next.bend < best.bend) && fits(next)) best = next;
   }
   return best;
